@@ -1,11 +1,13 @@
 name: Verify
 
-# The one definition of "the suites pass": every pull request and push to main runs it.
+# The one definition of "the suites pass": every pull request and push to main runs it, and the
+# release workflow calls it before building.
 # macOS also runs the type check and the UI tests. Linux needs webkit2gtk from apt.
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_call:
 
 jobs:
   verify:

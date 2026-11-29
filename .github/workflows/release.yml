@@ -1,0 +1,199 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  # Nothing is released that fails the suites (verify.yml) or whose version files disagree with the tag.
+  verify:
+    uses: ./.github/workflows/verify.yml
+
+  versions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Versions match the tag
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          PKG=$(jq -r .version package.json)
+          CONF=$(jq -r .version src-tauri/tauri.conf.json)
+          CARGO=$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | head -1)
+          echo "tag=$VER package.json=$PKG tauri.conf.json=$CONF Cargo.toml=$CARGO"
+          [ "$PKG" = "$VER" ] && [ "$CONF" = "$VER" ] && [ "$CARGO" = "$VER" ]
+
+  create-release:
+    needs: [verify, versions]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.create.outputs.result }}
+    steps:
+      - uses: actions/checkout@v6
+
+      # Pull the section for this tag out of CHANGELOG.md. The lines under the
+      # matching `## [x.y.z]` heading (until the next `## [` version heading) become
+      # the release body, which tauri-action writes into latest.json `notes` → the
+      # in-app changelog. Sub-headings like `## What's new` / `## Fix` are kept.
+      - name: Extract changelog notes
+        id: notes
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          NOTES=$(awk -v ver="$VER" '
+            $0 ~ "^## \\[" ver "\\]" { grab=1; next }
+            grab && /^## \[/ { exit }
+            grab { print }
+          ' CHANGELOG.md | sed '/./,$!d')   # drop leading blank lines
+          if [ -z "$NOTES" ]; then NOTES="See the release notes for details."; fi
+          {
+            echo 'body<<CHANGELOG_EOF'
+            echo "$NOTES"
+            echo 'CHANGELOG_EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/github-script@v9
+        id: create
+        env:
+          RELEASE_BODY: ${{ steps.notes.outputs.body }}
+        with:
+          script: |
+            const tag = process.env.GITHUB_REF_NAME
+            const { data } = await github.rest.repos.createRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: tag,
+              name: `Lydra ${tag}`,
+              body: process.env.RELEASE_BODY || 'See the release notes for details.',
+              draft: true,
+              prerelease: false,
+            })
+            return data.id
+
+  build:
+    needs: create-release
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            args: --target aarch64-apple-darwin --bundles dmg,app
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+            args: --target x86_64-apple-darwin --bundles dmg,app
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: --target x86_64-pc-windows-msvc --bundles nsis
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            args: --target x86_64-unknown-linux-gnu --bundles deb
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 'lts/*'
+          cache: pnpm
+
+      - name: Install Linux system dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: pnpm install
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+          args: ${{ matrix.args }}
+
+  publish:
+    needs: [create-release, build]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rename assets, patch latest.json, publish release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          VER="${TAG#v}"
+          REPO="${{ github.repository }}"
+          BASE="https://github.com/${REPO}/releases/download/${TAG}"
+
+          # fetch asset list once; rename by arch/type pattern, not by version string
+          ASSETS=$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name')
+
+          rename_asset() {
+            local regex=$1 new_name=$2
+            local orig
+            orig=$(echo "$ASSETS" | grep -E "$regex" | head -1)
+            [ -z "$orig" ] && return
+            gh release download "$TAG" --repo "$REPO" --pattern "$orig" --output "$new_name"
+            gh release delete-asset "$TAG" "$orig" --yes --repo "$REPO"
+            gh release upload "$TAG" "$new_name" --repo "$REPO"
+          }
+
+          rename_asset '_aarch64\.dmg$'     "Lydra_${TAG}_macOS_Apple_Silicon.dmg"
+          rename_asset '_x64\.dmg$'         "Lydra_${TAG}_macOS_Intel.dmg"
+          rename_asset '_x64-setup\.exe$'   "Lydra_${TAG}_Windows_x64.exe"
+          rename_asset '_amd64\.deb$'       "Lydra_${TAG}_Linux_x64.deb"
+
+          # remove stale .sig files (signatures are embedded in latest.json)
+          for SIG in $(echo "$ASSETS" | grep -E '\.(sig)$'); do
+            gh release delete-asset "$TAG" "$SIG" --yes --repo "$REPO" 2>/dev/null || true
+          done
+
+          # patch latest.json URLs to match friendly names
+          gh release download "$TAG" --repo "$REPO" --pattern "latest.json" --output latest.json
+
+          # macOS updater uses .app.tar.gz (not DMG); those files keep original names, URLs stay correct
+          # patch Linux and Windows (both the generic key and the bundle-type-specific key Tauri v2 generates)
+          jq --arg base "$BASE" --arg tag "$TAG" '
+            if .platforms["linux-x86_64"] then
+              .platforms["linux-x86_64"].url = "\($base)/Lydra_\($tag)_Linux_x64.deb"
+            else . end |
+            if .platforms["linux-x86_64-deb"] then
+              .platforms["linux-x86_64-deb"].url = "\($base)/Lydra_\($tag)_Linux_x64.deb"
+            else . end |
+            if .platforms["windows-x86_64"] then
+              .platforms["windows-x86_64"].url = "\($base)/Lydra_\($tag)_Windows_x64.exe"
+            else . end |
+            if .platforms["windows-x86_64-nsis"] then
+              .platforms["windows-x86_64-nsis"].url = "\($base)/Lydra_\($tag)_Windows_x64.exe"
+            else . end
+          ' latest.json > latest_patched.json
+
+          # the asset MUST be named latest.json: the updater endpoint fetches
+          # /latest/download/latest.json. `file#label` only sets a cosmetic label,
+          # not the filename, so upload a file actually named latest.json.
+          mv latest_patched.json latest.json
+          gh release delete-asset "$TAG" "latest.json" --yes --repo "$REPO"
+          gh release upload "$TAG" "latest.json" --repo "$REPO"
+
+          # go live
+          gh release edit "$TAG" --draft=false --repo "$REPO"
