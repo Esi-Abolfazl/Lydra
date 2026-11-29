@@ -17,7 +17,11 @@ const base = {
   onOpen: noop,
   onSaveFrame: async () => null,
   onRemove: async () => null,
+  otherRunning: false,
 };
+
+const TASK = { id: "t1", name: "Daily report", enabled: true, kind: "code" as const, lastRunAt: "2026-10-14T11:00:00.000Z", fireAt: null, cron: "0 9 * * *", stale: false };
+const NOTE = "Quit your other Claude windows before you sign in. The sign-in can open in another account.";
 
 describe("AccountCard", () => {
   it("renders the card from a fixture status", () => {
@@ -30,6 +34,15 @@ describe("AccountCard", () => {
     expect(within(open).getByText("2")).toBeInTheDocument();
     // Frame strip uses the solid shade.
     expect(screen.getByTestId("strip")).toHaveStyle({ background: "#7629bb" });
+  });
+
+  it("shows a Use next badge only on the chosen account", () => {
+    const { rerender } = render(<AccountCard a={WORK} {...base} />);
+    expect(screen.queryByText("Use next")).not.toBeInTheDocument();
+    rerender(<AccountCard a={{ ...WORK, useNext: true }} {...base} />);
+    expect(screen.getByText("Use next")).toHaveClass("use-next");
+    rerender(<AccountCard a={WORK} {...base} />);
+    expect(screen.queryByText("Use next")).not.toBeInTheDocument();
   });
 
   it("shows each limit row with its percent and reset", () => {
@@ -205,5 +218,46 @@ describe("AccountCard", () => {
       fireEvent.change(screen.getByLabelText("Label"), { target: { value: "B" } });
       expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
     });
+  });
+
+  it("warns on an unresolved card while another account runs", () => {
+    render(<AccountCard a={{ ...HOME, resolved: false }} {...base} otherRunning />);
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+  });
+
+  it("hides the sign-in note when no other account runs", () => {
+    render(<AccountCard a={{ ...HOME, resolved: false }} {...base} />);
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it("hides the sign-in note on a resolved account", () => {
+    render(<AccountCard a={HOME} {...base} otherRunning />);
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it("shows no tasks line without tasks", () => {
+    render(<AccountCard a={WORK} {...base} />);
+    expect(screen.queryByRole("button", { name: /Scheduled tasks/ })).toBeNull();
+  });
+
+  it("collapses the tasks and expands to name, state, schedule and last run", () => {
+    const stale = { ...TASK, id: "t2", name: "Old job", stale: true };
+    const once = { ...TASK, id: "t3", name: "One shot", enabled: false, cron: null, fireAt: 1_800_000_000_000 };
+    render(<AccountCard a={{ ...WORK, tasks: [TASK, stale, once] }} {...base} />);
+    const line = screen.getByRole("button", { name: "Scheduled tasks (3)" });
+    expect(line).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Daily report")).toBeNull();
+    fireEvent.click(line);
+    expect(line).toHaveAttribute("aria-expanded", "true");
+    const item = screen.getByText("Daily report").closest("li")!;
+    expect(within(item).getByText("On")).toBeInTheDocument();
+    expect(within(item).getByText("0 9 * * *")).toBeInTheDocument();
+    expect(within(item).getByText("Last run 2 d ago")).toBeInTheDocument();
+    expect(within(screen.getByText("Old job").closest("li")!).getByText("Old account folder · never runs")).toBeInTheDocument();
+    const o = screen.getByText("One shot").closest("li")!;
+    expect(within(o).getByText("Off")).toBeInTheDocument();
+    expect(within(o).getByText(/^Once /)).toBeInTheDocument();
+    fireEvent.click(line);
+    expect(screen.queryByText("Daily report")).toBeNull();
   });
 });

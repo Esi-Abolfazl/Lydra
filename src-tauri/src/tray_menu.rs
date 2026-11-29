@@ -9,6 +9,7 @@ pub const ID_OPEN: &str = "open";
 pub const ID_SYNC_NOW: &str = "sync_now";
 pub const ID_SYNC_LINE: &str = "sync_line";
 pub const ID_SETTINGS: &str = "settings";
+pub const ID_RESTART_ALL: &str = "restart_all";
 pub const ID_QUIT: &str = "quit";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +111,15 @@ pub fn model(
         None,
     ));
     m.push(Entry::Separator);
+    // Restart quits Claude windows, which only macOS can do yet (see `system_ops.rs`).
+    if cfg!(target_os = "macos") {
+        m.push(item(
+            ID_RESTART_ALL,
+            "Restart all Claude windows".into(),
+            !accounts.is_empty(),
+            None,
+        ));
+    }
     m.push(item(ID_SETTINGS, "Settings".into(), true, None));
     m.push(item(ID_QUIT, "Quit".into(), true, None));
     m
@@ -153,6 +163,9 @@ mod tests {
             removable: true,
             limits: rows,
             split: None,
+            use_next: false,
+            running: false,
+            tasks: vec![],
         }
     }
 
@@ -176,8 +189,10 @@ mod tests {
         ))
     }
 
+    /// Without the restart row, so the lists hold on every OS; `restart_is_a_macos_only_row` covers it.
     fn ids(m: &[Entry]) -> Vec<&str> {
         m.iter()
+            .filter(|e| !matches!(e, Entry::Item { id, .. } if id == ID_RESTART_ALL))
             .map(|e| match e {
                 Entry::Separator => "-",
                 Entry::Item { id, .. } => id.as_str(),
@@ -218,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_order_is_accounts_open_sync_line_settings_quit() {
+    fn the_menu_order_is_accounts_open_sync_line_restart_settings_quit() {
         let accts = [acct("a", true, vec![]), acct("b", true, vec![])];
         let m = model(&accts, &last(false), false, &t);
         assert_eq!(
@@ -239,8 +254,25 @@ mod tests {
     }
 
     #[test]
+    fn restart_is_a_macos_only_row() {
+        let m = model(&[acct("a", true, vec![])], &last(false), false, &t);
+        let has = m
+            .iter()
+            .any(|e| matches!(e, Entry::Item { id, .. } if id == ID_RESTART_ALL));
+        assert_eq!(has, cfg!(target_os = "macos"));
+    }
+
+    #[test]
     fn no_accounts_means_no_account_rows_or_leading_separator() {
         let m = model(&[], &None, false, &t);
+        let restart = m
+            .iter()
+            .find(|e| matches!(e, Entry::Item { id, .. } if id == ID_RESTART_ALL));
+        assert!(
+            matches!(restart, Some(Entry::Item { enabled: false, .. }))
+                || !cfg!(target_os = "macos"),
+            "nothing to restart"
+        );
         assert_eq!(
             ids(&m),
             [

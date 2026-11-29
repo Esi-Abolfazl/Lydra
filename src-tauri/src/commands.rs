@@ -16,6 +16,8 @@ use tauri_plugin_notification::NotificationExt as _;
 #[serde(rename_all = "camelCase")]
 pub struct StatusPayload {
     pub accounts: Vec<AccountStatus>,
+    /// Scheduled-task problems, one line each (`status::task_warnings`).
+    pub task_warnings: Vec<String>,
     pub sync: Option<crate::scheduler::LastSync>,
     pub syncing: bool,
     pub now_ms: i64,
@@ -51,6 +53,7 @@ pub fn get_status(app: AppHandle, state: State<AppState>) -> StatusPayload {
     StatusPayload {
         sync_line: crate::tray_menu::sync_line(&sync, syncing, &crate::tray_menu::time_label),
         accounts_path: state.accounts_path.display().to_string(),
+        task_warnings: crate::claude::status::task_warnings(&accounts),
         accounts,
         sync,
         syncing,
@@ -161,6 +164,44 @@ pub fn open_blocking(app: &AppHandle, id: &str) -> Result<(), String> {
             "Claude did not quit in {QUIT_WAIT_SECS} s. Quit it to load new sessions."
         )),
     }
+}
+
+/// How long a restart waits for a running scheduled pass. Longer than Open's 10 s: a restart relaunches every
+/// window, so a missed sync would leave all of them without new sessions.
+const RESTART_LOCK_WAIT: Duration = Duration::from_secs(120);
+
+/// "Restart all Claude windows". Blocks up to `QUIT_WAIT_SECS`: call it off the main thread.
+pub fn restart_all_blocking(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let accounts = state.accounts()?;
+    let notify = notifier(app);
+    let sync_then = |after: &mut dyn FnMut()| {
+        if state
+            .run_sync_then(RESTART_LOCK_WAIT, &notify, after)
+            .is_none()
+        {
+            state.log("restart: no sync pass ran (the lock stayed busy). Claude windows relaunched without a fresh sync.");
+        }
+    };
+    let ops = SystemOps {
+        roots: accounts.iter().map(|a| a.data_dir.clone()).collect(),
+        default_root: state.default_root.clone(),
+        state_file: state.paths.state_file(),
+        sync_then: &sync_then,
+    };
+    let out = open::restart_guarded(&state.opening, &ops, &accounts, &state.default_root);
+    crate::tray::refresh(app);
+    match out? {
+        p if p.is_empty() => Ok(()),
+        p => Err(p.join(" ")),
+    }
+}
+
+#[tauri::command]
+pub async fn restart_all_claude(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || restart_all_blocking(&app))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

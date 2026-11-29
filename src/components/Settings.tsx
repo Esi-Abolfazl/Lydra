@@ -9,6 +9,8 @@ interface Props {
   /** False in a development build: Open at login cannot work there. */
   loginAvailable: boolean;
   onChange: (patch: SettingsPatch) => Promise<S>;
+  /** Resolves when done. Rejects with the line to show. */
+  onRestartAll: () => Promise<void>;
 }
 
 const INTERVALS: ReadonlyArray<readonly [number, string]> = [
@@ -21,9 +23,23 @@ const INTERVALS: ReadonlyArray<readonly [number, string]> = [
   [3600, "1 hour"],
 ];
 
-export default function Settings({ settings, os, syncEnabled, loginAvailable, onChange }: Props) {
+export default function Settings({ settings, os, syncEnabled, loginAvailable, onChange, onRestartAll }: Props) {
   const [s, setS] = useState(settings);
   const [error, setError] = useState<string | null>(null);
+  const [restarting, setRestarting] = useState(false);
+  const [restartError, setRestartError] = useState<string | null>(null);
+
+  const restart = async () => {
+    setRestarting(true);
+    setRestartError(null);
+    try {
+      await onRestartAll();
+    } catch (e) {
+      setRestartError(String(e));
+    } finally {
+      setRestarting(false);
+    }
+  };
 
   // The switch moves at once; a failed save puts it back.
   const save = async (patch: SettingsPatch) => {
@@ -77,6 +93,18 @@ export default function Settings({ settings, os, syncEnabled, loginAvailable, on
           ))}
         </select>
       </div>
+      {os === "macos" && (
+      <div className="row">
+        <div className="text">
+          <span>Claude windows</span>
+          <span className="hint">Use after a Claude update.</span>
+        </div>
+        <button type="button" className="btn" disabled={restarting} onClick={() => void restart()}>
+          {restarting ? "Restarting…" : "Restart all Claude windows"}
+        </button>
+      </div>
+      )}
+      {restartError && <p className="error">{restartError}</p>}
       {error && <p className="error">{error}</p>}
     </div>
   );

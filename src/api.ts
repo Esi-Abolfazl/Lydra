@@ -11,6 +11,8 @@ export const syncNow = () => invoke<void>("sync_now");
 export const openAccount = (id: string) => invoke<void>("open_account", { id });
 export const saveFrame = (id: string, color: string, label: string) =>
   invoke<void>("save_frame", { id, color, label });
+/** Quits every running Claude window, syncs once, reopens them. Rejects with what did not quit. */
+export const restartAllClaude = () => invoke<void>("restart_all_claude");
 /** Creates the account and its data folder. Rejects with the line the form shows. */
 export const addAccount = (name: string) => invoke<void>("add_account", { name });
 /** Removes the account from Lydra only. The Claude data folder stays on disk. */

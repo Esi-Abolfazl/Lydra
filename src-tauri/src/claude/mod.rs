@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod frames;
 pub mod limits;
 pub mod manage;
+pub mod next;
 pub mod pending;
 pub mod process;
 pub mod records;
@@ -11,6 +12,7 @@ pub mod resolve;
 pub mod runctl;
 pub mod scratch;
 pub mod status;
+pub mod tasks;
 #[cfg(test)]
 pub mod testutil;
 pub mod usage_history;

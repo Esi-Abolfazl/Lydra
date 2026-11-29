@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attention, attentionFor } from "./attention";
+import { attention, attentionFor, taskItems } from "./attention";
 import { HOME, NOW, WORK } from "./test/fixtures";
 import type { AccountStatus, LimitRow } from "./types";
 
@@ -52,5 +52,17 @@ describe("attention", () => {
     const out = acct({ id: "b", name: "B", limits: [row({ pct: 100, alert: "hot" })] });
     const unresolved = acct({ id: "c", name: "C", resolved: false });
     expect(attention([nearly, out, unresolved]).map((i) => i.kind)).toEqual(["unresolved", "out", "nearly"]);
+  });
+});
+
+describe("taskItems", () => {
+  it("turns each warning line into one item with no account name", () => {
+    const items = taskItems(["Task A is on in X and Y. It runs twice.", "Task B is in an old account folder of X. It never runs."]);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ kind: "task", accountName: "", text: "Task A is on in X and Y. It runs twice." });
+  });
+
+  it("is empty without warnings", () => {
+    expect(taskItems([])).toEqual([]);
   });
 });

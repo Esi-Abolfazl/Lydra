@@ -6,7 +6,7 @@ import type { Settings as S } from "../types";
 const SAVED: S = { schemaVersion: 1, showInDock: true, openAtLogin: true, autoUpdate: true, syncIntervalSecs: 120 };
 
 function setup(
-  over: Partial<{ os: string; syncEnabled: boolean; loginAvailable: boolean; onChange: (p: object) => Promise<S> }> = {},
+  over: Partial<{ os: string; syncEnabled: boolean; loginAvailable: boolean; onChange: (p: object) => Promise<S>; onRestartAll: () => Promise<void> }> = {},
 ) {
   const onChange = (over.onChange ?? vi.fn(async (p: object) => ({ ...SAVED, ...p }))) as ReturnType<typeof vi.fn>;
   render(
@@ -16,6 +16,7 @@ function setup(
       syncEnabled={over.syncEnabled ?? true}
       loginAvailable={over.loginAvailable ?? true}
       onChange={onChange as never}
+      onRestartAll={over.onRestartAll ?? (async () => {})}
     />,
   );
   return onChange;
@@ -65,7 +66,7 @@ describe("Settings", () => {
   });
 
   it("offers an interval the file holds even when it is not in the list", () => {
-    render(<Settings settings={{ ...SAVED, syncIntervalSecs: 45 }} os="macos" syncEnabled loginAvailable onChange={vi.fn()} />);
+    render(<Settings settings={{ ...SAVED, syncIntervalSecs: 45 }} os="macos" syncEnabled loginAvailable onChange={vi.fn()} onRestartAll={vi.fn()} />);
     expect(screen.getByRole("combobox", { name: "Sync every" })).toHaveValue("45");
   });
 
@@ -85,5 +86,26 @@ describe("Settings", () => {
     onChange.mockResolvedValueOnce({ ...SAVED, openAtLogin: false });
     fireEvent.click(sw);
     await waitFor(() => expect(screen.queryByText(/Could not save/)).toBeNull());
+  });
+
+  it("restarts all Claude windows from a button with its hint", async () => {
+    const onRestartAll = vi.fn(async () => {});
+    setup({ onRestartAll });
+    expect(screen.getByText("Use after a Claude update.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Restart all Claude windows" }));
+    await waitFor(() => expect(onRestartAll).toHaveBeenCalledTimes(1));
+  });
+
+  it("hides the restart button off macOS", () => {
+    setup({ os: "windows" });
+    expect(screen.queryByRole("button", { name: "Restart all Claude windows" })).toBeNull();
+  });
+
+  it("shows what the restart reports, and frees the button again", async () => {
+    setup({ onRestartAll: vi.fn().mockRejectedValue("Work did not quit. Quit it yourself.") });
+    const b = screen.getByRole("button", { name: "Restart all Claude windows" });
+    fireEvent.click(b);
+    expect(await screen.findByText("Work did not quit. Quit it yourself.")).toBeInTheDocument();
+    expect(b).toBeEnabled();
   });
 });

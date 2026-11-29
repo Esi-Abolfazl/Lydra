@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api";
-import { attention } from "./attention";
+import { attention, taskItems } from "./attention";
 import AccountCard from "./components/AccountCard";
 import AddAccount from "./components/AddAccount";
 import AttentionBlock from "./components/AttentionBlock";
@@ -173,6 +173,7 @@ export default function App() {
               loginAvailable={settings.loginAvailable}
               syncEnabled={payload?.syncEnabled ?? true}
               onChange={onSettings}
+              onRestartAll={api.restartAllClaude}
             />
           )
         ) : (
@@ -186,7 +187,7 @@ export default function App() {
                 onDone={() => setAdding(false)}
               />
             )}
-            {payload && <AttentionBlock items={attention(payload.accounts)} />}
+            {payload && <AttentionBlock items={[...attention(payload.accounts), ...taskItems(payload.taskWarnings)]} />}
             {payload?.accounts.map((a) => (
               <AccountCard
                 key={a.id}
@@ -194,6 +195,7 @@ export default function App() {
                 nowMs={payload.nowMs}
                 opening={opening.has(a.id)}
                 openError={openErrors[a.id]}
+                otherRunning={payload.accounts.some((o) => o.id !== a.id && o.running)}
                 onOpen={onOpen}
                 onSaveFrame={onSaveFrame}
                 onRemove={onRemoveAccount}

@@ -6,6 +6,7 @@ pub mod open;
 pub mod scheduler;
 pub mod settings;
 mod state;
+pub mod status_cli;
 pub mod sync;
 mod system_ops;
 mod tray;
@@ -113,6 +114,7 @@ pub fn run() {
             commands::update_settings,
             commands::sync_now,
             commands::open_account,
+            commands::restart_all_claude,
             commands::save_frame,
             commands::add_account,
             commands::remove_account,

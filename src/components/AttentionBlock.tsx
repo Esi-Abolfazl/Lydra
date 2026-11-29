@@ -8,7 +8,7 @@ export default function AttentionBlock({ items }: { items: AttentionItem[] }) {
       <ul>
         {items.map((i) => (
           <li key={`${i.accountId}:${i.kind}:${i.text}`} className={i.kind}>
-            <span className="who">{i.accountName}</span>
+            {i.accountName && <span className="who">{i.accountName}</span>}
             <span>{i.text}</span>
           </li>
         ))}

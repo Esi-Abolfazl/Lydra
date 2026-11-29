@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { updatedText } from "../format";
-import type { AccountStatus } from "../types";
+import type { AccountStatus, Task } from "../types";
 import FrameEditor from "./FrameEditor";
 import LimitRow from "./LimitRow";
 
@@ -14,6 +14,8 @@ interface Props {
   nowMs: number;
   opening: boolean;
   openError?: string;
+  /** Another account has a Claude window open. */
+  otherRunning: boolean;
   onOpen: (id: string) => void;
   onSaveFrame: (id: string, color: string, label: string) => Promise<string | null>;
   /** Removes the account from Lydra. Resolves to an error line, or null. */
@@ -52,7 +54,42 @@ function RemoveBlock({ a, onRemove }: { a: AccountStatus; onRemove: Props["onRem
   );
 }
 
-export default function AccountCard({ a, nowMs, opening, openError, onOpen, onSaveFrame, onRemove }: Props) {
+const schedule = (t: Task) =>
+  t.cron ?? (t.fireAt != null ? `Once ${new Date(t.fireAt).toLocaleString()}` : "No schedule");
+
+/** Collapsed "Scheduled tasks (N)" line. Read only: Lydra never changes a task. */
+function TaskList({ tasks, nowMs }: { tasks: Task[]; nowMs: number }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="tasks">
+      <button type="button" className="quiet" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {`Scheduled tasks (${tasks.length})`}
+      </button>
+      {open && (
+        <ul>
+          {tasks.map((t, i) => (
+            <li key={`${t.kind}:${t.id}:${t.stale}:${i}`}>
+              <span className="task-name">{t.name}</span>
+              {t.stale ? (
+                <span>Old account folder · never runs</span>
+              ) : (
+                <>
+                  <span>{t.enabled ? "On" : "Off"}</span>
+                  <span>{schedule(t)}</span>
+                  {t.lastRunAt && !Number.isNaN(Date.parse(t.lastRunAt)) && (
+                    <span>{updatedText(Date.parse(t.lastRunAt), nowMs).replace(/^Updated/, "Last run")}</span>
+                  )}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export default function AccountCard({ a, nowMs, opening, openError, otherRunning, onOpen, onSaveFrame, onRemove }: Props) {
   const [editing, setEditing] = useState(false);
   const openName = opening ? `Opening ${a.name}` : a.newCount > 0 ? `Open ${a.name}, ${a.newCount} new` : `Open ${a.name}`;
 
@@ -73,6 +110,7 @@ export default function AccountCard({ a, nowMs, opening, openError, onOpen, onSa
           ✎
         </button>
         {a.plan && <span className="plan">{a.plan}</span>}
+        {a.useNext && <span className="plan use-next">Use next</span>}
         <button
           type="button"
           className="btn"
@@ -94,6 +132,9 @@ export default function AccountCard({ a, nowMs, opening, openError, onOpen, onSa
         </>
       )}
       {openError && <p className="open-error">{openError}</p>}
+      {!a.resolved && otherRunning && (
+        <p className="note signin-note">Quit your other Claude windows before you sign in. The sign-in can open in another account.</p>
+      )}
       {a.at != null && <p className="updated">{updatedText(a.at, nowMs)}</p>}
       {a.state === "ok" ? (
         <div className="limits">
@@ -110,6 +151,7 @@ export default function AccountCard({ a, nowMs, opening, openError, onOpen, onSa
               : "No data yet · open this account once"}
         </p>
       )}
+      {a.tasks.length > 0 && <TaskList tasks={a.tasks} nowMs={nowMs} />}
     </section>
   );
 }

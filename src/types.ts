@@ -23,6 +23,20 @@ export interface Split {
   restPct: number;
 }
 
+export interface Task {
+  id: string;
+  name: string;
+  enabled: boolean;
+  kind: "code" | "cowork";
+  /** ISO text as Claude wrote it. */
+  lastRunAt: string | null;
+  /** One-off fire time, ms since the epoch. */
+  fireAt: number | null;
+  cron: string | null;
+  /** The file sits in an old account folder: Claude never runs it. */
+  stale: boolean;
+}
+
 export interface AccountStatus {
   id: string;
   name: string;
@@ -42,6 +56,11 @@ export interface AccountStatus {
   removable: boolean;
   limits: LimitRow[];
   split: Split | null;
+  /** The one account with the most room left: the one to use next. */
+  useNext: boolean;
+  /** A Claude window runs on this account (true when detection failed). */
+  running: boolean;
+  tasks: Task[];
 }
 
 export interface LastSync {
@@ -52,6 +71,8 @@ export interface LastSync {
 
 export interface StatusPayload {
   accounts: AccountStatus[];
+  /** Scheduled-task problems, one line each. */
+  taskWarnings: string[];
   sync: LastSync | null;
   syncing: boolean;
   nowMs: number;

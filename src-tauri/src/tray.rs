@@ -110,6 +110,15 @@ fn on_menu(app: &AppHandle, id: &str) {
             let _ = app.emit(EVENT_NAVIGATE, "settings");
         }
         // Windows installs a downloaded update on quit: the window does it, then calls `quit_app`.
+        tray_menu::ID_RESTART_ALL => {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = crate::commands::restart_all_blocking(&app) {
+                    app.state::<AppState>().log(&format!("restart all: {e}"));
+                    crate::commands::notifier(&app)(&e);
+                }
+            });
+        }
         tray_menu::ID_QUIT if cfg!(windows) => {
             let _ = app.emit(EVENT_REQUEST_QUIT, ());
         }

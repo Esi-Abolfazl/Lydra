@@ -44,6 +44,15 @@ fn describe_err(e: OpsError) -> String {
     }
 }
 
+fn describe_restart_err(e: OpsError) -> String {
+    match e {
+        OpsError::Unsupported(_) => {
+            "Restarting Claude windows is not supported on this system yet.".into()
+        }
+        OpsError::Failed(m) => m,
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
     Launched,
@@ -82,9 +91,33 @@ impl InFlight {
         set.insert(id.to_string())
             .then(|| InFlightGuard(self, id.to_string()))
     }
+
+    /// An Open: refused while a restart runs or the same account is already opening. One lock, so no race.
+    fn begin_open(&self, id: &str) -> Result<InFlightGuard<'_>, String> {
+        let mut set = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if set.contains(RESTART_SLOT) {
+            return Err("A restart of Claude windows is running. Try again in a moment.".into());
+        }
+        set.insert(id.to_string())
+            .then(|| InFlightGuard(self, id.to_string()))
+            .ok_or_else(|| "Already opening".to_string())
+    }
+
+    /// A restart: refused while another restart or any Open runs.
+    fn begin_restart(&self) -> Result<InFlightGuard<'_>, String> {
+        let mut set = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if set.contains(RESTART_SLOT) {
+            return Err("Already restarting".into());
+        }
+        if !set.is_empty() {
+            return Err("An account is opening. Try again in a moment.".into());
+        }
+        set.insert(RESTART_SLOT.to_string());
+        Ok(InFlightGuard(self, RESTART_SLOT.to_string()))
+    }
 }
 
-/// `open_by_id`, refused with "Already opening" while the same account's Open runs.
+/// `open_by_id`, refused while the same account's Open or any restart runs.
 pub fn open_guarded(
     inflight: &InFlight,
     ops: &dyn Ops,
@@ -92,9 +125,7 @@ pub fn open_guarded(
     id: &str,
     default_root: &Path,
 ) -> Result<Outcome, String> {
-    let Some(_guard) = inflight.begin(id) else {
-        return Err("Already opening".into());
-    };
+    let _guard = inflight.begin_open(id)?;
     open_by_id(ops, accounts, id, default_root)
 }
 
@@ -151,6 +182,82 @@ pub fn open_account(
     }
     ops.raise(pid);
     Ok(Outcome::TimedOut)
+}
+
+/// Name of the in-flight slot for "Restart all": no account id can collide with it.
+pub const RESTART_SLOT: &str = "\0restart-all";
+
+/// Quits every running account (never kills), runs one sync pass, then relaunches the ones that were running.
+/// A window that does not quit in `QUIT_WAIT_SECS` stays as it is and is not launched again.
+/// Returns one line per problem; an empty list means all went well.
+pub fn restart_all(
+    ops: &dyn Ops,
+    accounts: &[Account],
+    default_root: &Path,
+) -> Result<Vec<String>, String> {
+    let procs = ops
+        .procs()
+        .map_err(|e| format!("Could not read running windows: {e}"))?;
+    let running: Vec<(&Account, u32)> = accounts
+        .iter()
+        .filter_map(|a| Some((a, procs.get(&real_path(&a.data_dir))?.0)))
+        .collect();
+    if running.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut problems = vec![];
+    let mut waiting = vec![];
+    for (i, (a, pid)) in running.iter().enumerate() {
+        match ops.quit(*pid) {
+            Ok(()) => waiting.push(i),
+            // Nothing has quit yet when the OS cannot quit at all: stop before touching anything else.
+            Err(e @ OpsError::Unsupported(_)) if waiting.is_empty() => {
+                return Err(describe_restart_err(e))
+            }
+            Err(_) => problems.push(format!("{} did not quit. Quit it yourself.", a.name)),
+        }
+    }
+    for _ in 0..QUIT_WAIT_SECS {
+        waiting.retain(|&i| ops.alive(running[i].1));
+        if waiting.is_empty() {
+            break;
+        }
+        ops.sleep(1);
+    }
+    waiting.retain(|&i| ops.alive(running[i].1));
+    for &i in &waiting {
+        problems.push(format!(
+            "{} did not quit. Quit it yourself.",
+            running[i].0.name
+        ));
+    }
+    let relaunch: Vec<_> = (0..running.len())
+        .filter(|i| !waiting.contains(i) && !ops.alive(running[*i].1))
+        .collect();
+    let mut launch_problems = vec![];
+    ops.sync_then(&mut || {
+        for &i in &relaunch {
+            let a = running[i].0;
+            if let Err(e) = ops.launch(&launch_spec(&a.data_dir, default_root)) {
+                launch_problems.push(format!("{}: {}", a.name, describe_restart_err(e)));
+            }
+        }
+        Ok(())
+    })
+    .map_err(describe_restart_err)?;
+    problems.extend(launch_problems);
+    Ok(problems)
+}
+
+/// `restart_all`, refused while another restart or any Open runs.
+pub fn restart_guarded(
+    inflight: &InFlight,
+    ops: &dyn Ops,
+    accounts: &[Account],
+    default_root: &Path,
+) -> Result<Vec<String>, String> {
+    let _guard = inflight.begin_restart()?;
+    restart_all(ops, accounts, default_root)
 }
 
 #[cfg(test)]
@@ -439,5 +546,208 @@ mod tests {
         ops.procs = Err("no table".into());
         assert!(open_account(&ops, &acct(&root), &default).is_err());
         assert!(ops.calls().is_empty());
+    }
+
+    /// Several accounts: a pid quits unless it is in `stuck`.
+    struct Multi {
+        procs: BTreeMap<PathBuf, (u32, f64)>,
+        stuck: Vec<u32>,
+        quit_pids: RefCell<Vec<u32>>,
+        calls: RefCell<Vec<String>>,
+        in_sync: Cell<bool>,
+        launched_held: Cell<bool>,
+    }
+
+    impl Multi {
+        fn new(running: &[(&Path, u32)], stuck: &[u32]) -> Multi {
+            Multi {
+                procs: running
+                    .iter()
+                    .map(|(r, pid)| (real_path(r), (*pid, 100.0)))
+                    .collect(),
+                stuck: stuck.to_vec(),
+                quit_pids: RefCell::new(vec![]),
+                calls: RefCell::new(vec![]),
+                in_sync: Cell::new(false),
+                launched_held: Cell::new(true),
+            }
+        }
+        fn calls(&self) -> Vec<String> {
+            self.calls.borrow().clone()
+        }
+    }
+
+    impl Ops for Multi {
+        fn procs(&self) -> Result<BTreeMap<PathBuf, (u32, f64)>, String> {
+            Ok(self.procs.clone())
+        }
+        fn pending(&self, _: &Path, _: f64) -> u32 {
+            0
+        }
+        fn sync_then(
+            &self,
+            then: &mut dyn FnMut() -> Result<(), OpsError>,
+        ) -> Result<(), OpsError> {
+            self.calls.borrow_mut().push("sync".into());
+            self.in_sync.set(true);
+            let r = then();
+            self.in_sync.set(false);
+            r
+        }
+        fn launch(&self, spec: &LaunchSpec) -> Result<(), OpsError> {
+            self.calls
+                .borrow_mut()
+                .push(format!("launch {:?}", spec.user_data_dir));
+            self.launched_held
+                .set(self.launched_held.get() && self.in_sync.get());
+            Ok(())
+        }
+        fn raise(&self, _: u32) {}
+        fn quit(&self, pid: u32) -> Result<(), OpsError> {
+            self.calls.borrow_mut().push(format!("quit {pid}"));
+            self.quit_pids.borrow_mut().push(pid);
+            Ok(())
+        }
+        fn alive(&self, pid: u32) -> bool {
+            !self.quit_pids.borrow().contains(&pid) || self.stuck.contains(&pid)
+        }
+        fn sleep(&self, _: u64) {
+            self.calls.borrow_mut().push("sleep".into());
+        }
+    }
+
+    fn named(id: &str, root: &Path) -> Account {
+        Account {
+            id: id.into(),
+            name: id.to_uppercase(),
+            data_dir: root.to_path_buf(),
+        }
+    }
+
+    #[test]
+    fn restart_all_quits_then_relaunches_exactly_the_running_set() {
+        let t = crate::claude::testutil::tmp();
+        let r = |n: &str| t.path().join(n);
+        let default = r("a");
+        let accts = vec![
+            named("a", &r("a")),
+            named("b", &r("b")),
+            named("c", &r("c")),
+        ];
+        let ops = Multi::new(&[(&r("a"), 1), (&r("c"), 3)], &[]);
+        assert_eq!(restart_all(&ops, &accts, &default), Ok(vec![]));
+        let calls = ops.calls();
+        let at = |s: &str| calls.iter().position(|c| c == s).unwrap();
+        assert!(at("quit 1") < at("sync") && at("quit 3") < at("sync"));
+        assert_eq!(
+            calls.iter().filter(|c| c.starts_with("launch")).count(),
+            2,
+            "{calls:?}"
+        );
+        assert!(
+            calls.contains(&"launch None".to_string()),
+            "default root has no flag"
+        );
+        assert!(calls.contains(&format!("launch Some({:?})", r("c"))));
+        assert!(!calls.iter().any(|c| c.contains(r("b").to_str().unwrap())));
+        assert!(ops.launched_held.get(), "launches run inside the sync hold");
+    }
+
+    #[test]
+    fn restart_all_leaves_a_stuck_window_alone_reopens_the_rest_and_reports_it() {
+        let t = crate::claude::testutil::tmp();
+        let r = |n: &str| t.path().join(n);
+        let accts = vec![named("a", &r("a")), named("c", &r("c"))];
+        let ops = Multi::new(&[(&r("a"), 1), (&r("c"), 3)], &[3]);
+        let out = restart_all(&ops, &accts, &r("none")).unwrap();
+        assert_eq!(out, ["C did not quit. Quit it yourself."]);
+        let calls = ops.calls();
+        let launches: Vec<_> = calls.iter().filter(|c| c.starts_with("launch")).collect();
+        assert_eq!(launches.len(), 1, "{calls:?}");
+        assert!(launches[0].contains(r("a").to_str().unwrap()));
+        assert_eq!(
+            calls.iter().filter(|c| *c == "sleep").count() as u64,
+            QUIT_WAIT_SECS
+        );
+        assert_eq!(calls.iter().filter(|c| *c == "quit 3").count(), 1);
+    }
+
+    #[test]
+    fn restart_all_with_nothing_running_launches_nothing() {
+        let t = crate::claude::testutil::tmp();
+        let accts = vec![named("a", &t.path().join("a"))];
+        let ops = Multi::new(&[], &[]);
+        assert_eq!(restart_all(&ops, &accts, &t.path().join("d")), Ok(vec![]));
+        assert!(ops.calls().is_empty());
+    }
+
+    #[test]
+    fn restart_all_refuses_when_the_process_listing_fails() {
+        let t = crate::claude::testutil::tmp();
+        let mut ops = Fake::new(None);
+        ops.procs = Err("no table".into());
+        let accts = vec![named("a", &t.path().join("a"))];
+        assert!(restart_all(&ops, &accts, &t.path().join("d")).is_err());
+        assert!(ops.calls().is_empty());
+    }
+
+    #[test]
+    fn open_is_refused_while_a_restart_runs() {
+        let t = crate::claude::testutil::tmp();
+        let inflight = InFlight::default();
+        let accts = vec![acct(&t.path().join("work"))];
+        let held = inflight.begin(RESTART_SLOT);
+        let ops = Fake::new(None);
+        assert_eq!(
+            open_guarded(&inflight, &ops, &accts, "work", t.path()),
+            Err("A restart of Claude windows is running. Try again in a moment.".to_string())
+        );
+        assert!(ops.calls().is_empty());
+        drop(held);
+        assert!(open_guarded(&inflight, &ops, &accts, "work", t.path()).is_ok());
+    }
+
+    #[test]
+    fn restart_is_refused_while_any_open_runs() {
+        let t = crate::claude::testutil::tmp();
+        let inflight = InFlight::default();
+        let accts = vec![named("a", &t.path().join("a"))];
+        let held = inflight.begin("a");
+        let ops = Multi::new(&[(&t.path().join("a"), 1)], &[]);
+        assert_eq!(
+            restart_guarded(&inflight, &ops, &accts, t.path()),
+            Err("An account is opening. Try again in a moment.".to_string())
+        );
+        assert!(ops.calls().is_empty());
+        drop(held);
+        assert!(restart_guarded(&inflight, &ops, &accts, t.path()).is_ok());
+    }
+
+    #[test]
+    fn an_unsupported_restart_has_its_own_text() {
+        let t = crate::claude::testutil::tmp();
+        let accts = vec![named("a", &t.path().join("a"))];
+        let mut ops = Fake::new(Some((&t.path().join("a"), 1)));
+        ops.quit = Err(OpsError::Unsupported("shortcut"));
+        assert_eq!(
+            restart_all(&ops, &accts, t.path()),
+            Err("Restarting Claude windows is not supported on this system yet.".to_string())
+        );
+    }
+
+    #[test]
+    fn a_second_restart_all_is_refused_while_one_runs() {
+        let t = crate::claude::testutil::tmp();
+        let inflight = InFlight::default();
+        let accts = vec![named("a", &t.path().join("a"))];
+        let _held = inflight.begin(RESTART_SLOT);
+        let ops = Multi::new(&[(&t.path().join("a"), 1)], &[]);
+        assert_eq!(
+            restart_guarded(&inflight, &ops, &accts, &t.path().join("d")),
+            Err("Already restarting".to_string())
+        );
+        assert!(ops.calls().is_empty());
+        drop(_held);
+        assert!(restart_guarded(&inflight, &ops, &accts, &t.path().join("d")).is_ok());
     }
 }

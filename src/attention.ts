@@ -4,7 +4,7 @@
 import { fmtSpan } from "./format";
 import type { AccountStatus, LimitRow } from "./types";
 
-export type AttentionKind = "unresolved" | "out" | "nearly";
+export type AttentionKind = "unresolved" | "out" | "nearly" | "task";
 
 export interface AttentionItem {
   accountId: string;
@@ -22,7 +22,7 @@ function rowItem(r: LimitRow): { kind: AttentionKind; text: string } | null {
   return null;
 }
 
-const ORDER: AttentionKind[] = ["unresolved", "out", "nearly"];
+const ORDER: AttentionKind[] = ["unresolved", "out", "nearly", "task"];
 
 export function attentionFor(a: AccountStatus): AttentionItem[] {
   const item = (kind: AttentionKind, text: string): AttentionItem => ({
@@ -47,3 +47,7 @@ export function attention(accounts: AccountStatus[]): AttentionItem[] {
     .flatMap((a) => attentionFor(a))
     .sort((x, y) => ORDER.indexOf(x.kind) - ORDER.indexOf(y.kind));
 }
+
+/** The backend's task warnings, one item each. They name their accounts in the text, so `accountName` is empty. */
+export const taskItems = (warnings: string[]): AttentionItem[] =>
+  warnings.map((text) => ({ accountId: "", accountName: "", kind: "task", text }));

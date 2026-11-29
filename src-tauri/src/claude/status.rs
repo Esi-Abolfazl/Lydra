@@ -7,6 +7,7 @@ use super::pending::pending_for;
 use super::process::{main_procs, ProcessSource};
 use super::real_path;
 use super::runctl::State;
+use super::tasks::{self, Task};
 use super::usage_history;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -44,6 +45,12 @@ pub struct AccountStatus {
     pub removable: bool,
     pub limits: Vec<LimitRow>,
     pub split: Option<Split>,
+    /// The one account to use next (see `next::pick`); at most one account has it.
+    pub use_next: bool,
+    /// A main Claude process runs on this root. A detection error counts as running (fail closed).
+    pub running: bool,
+    /// Scheduled tasks under this root (read only).
+    pub tasks: Vec<Task>,
 }
 
 pub struct StatusInput<'a> {
@@ -58,12 +65,32 @@ pub struct StatusInput<'a> {
 pub fn build(inp: &StatusInput, procs: &dyn ProcessSource) -> Vec<AccountStatus> {
     let roots: Vec<_> = inp.accounts.iter().map(|a| a.data_dir.clone()).collect();
     // A listing error means we cannot tell what runs: no account claims new sessions (nothing is written here).
-    let running = main_procs(procs, &roots, inp.default_root).unwrap_or_default();
-    inp.accounts
+    let listed = main_procs(procs, &roots, inp.default_root);
+    let detect_failed = listed.is_err();
+    let running = listed.unwrap_or_default();
+    let mut out: Vec<AccountStatus> = inp
+        .accounts
         .iter()
         .enumerate()
-        .map(|(i, a)| one(inp, &running, i, a))
-        .collect()
+        .map(|(i, a)| {
+            let mut s = one(inp, &running, i, a);
+            s.running = detect_failed || running.contains_key(&real_path(&a.data_dir));
+            s
+        })
+        .collect();
+    if let Some(i) = super::next::pick(&out) {
+        out[i].use_next = true;
+    }
+    out
+}
+
+/// The task warnings for the window and `lydra-status --json`: one source.
+pub fn task_warnings(accounts: &[AccountStatus]) -> Vec<String> {
+    let all: Vec<(&str, &[Task])> = accounts
+        .iter()
+        .map(|a| (a.name.as_str(), a.tasks.as_slice()))
+        .collect();
+    tasks::warnings(&all)
 }
 
 fn default_frame(name: &str, i: usize) -> frames::Frame {
@@ -118,6 +145,9 @@ fn one(
         removable: real_path(&a.data_dir) != real_path(inp.default_root),
         limits: vec![],
         split: None,
+        use_next: false,
+        running: false,
+        tasks: tasks::list(&a.data_dir),
     };
     match band {
         Some(b) if b.state == LimitState::Ok => {
@@ -283,6 +313,25 @@ mod tests {
     }
 
     #[test]
+    fn build_marks_the_account_with_the_most_room_as_use_next() {
+        let f = fx(&[("a", Some("u-a")), ("b", Some("u-b"))]);
+        f.put(
+            limits::limits_path(&f.cfg(), "u-a"),
+            limits_file(NOW - 1000),
+        );
+        f.put(
+            limits::limits_path(&f.cfg(), "u-b"),
+            json!({"at": NOW - 1000, "plan": "Pro", "limits": [
+                {"kind": "five_hour", "percentUsed": 70, "resetsAt": "2099-01-01T00:00:00Z"},
+                {"kind": "seven_day", "percentUsed": 70, "resetsAt": "2099-01-01T00:00:00Z"}
+            ]}),
+        );
+        let all = f.run(&State::default(), &Fake(vec![]));
+        assert_eq!((all[0].use_next, all[1].use_next), (true, false));
+        assert_eq!(serde_json::to_value(&all[0]).unwrap()["useNext"], true);
+    }
+
+    #[test]
     fn only_the_default_account_cannot_be_removed() {
         let f = fx(&[("a", Some("u-a")), ("b", Some("u-b"))]);
         let cfg = f.cfg();
@@ -417,6 +466,58 @@ mod tests {
         let s = &f.run(&State::default(), &Fake(vec![]))[0];
         assert_eq!(s.color, PALETTE[0].1);
         assert_eq!(fs::read_to_string(&p).unwrap(), "{ not a frame");
+    }
+
+    #[test]
+    fn running_is_true_for_a_live_root_and_for_every_root_on_a_listing_error() {
+        let f = fx(&[("a", Some("u-a")), ("b", Some("u-b"))]);
+        let procs = Fake(vec![main_proc(&f.accts[0].data_dir, 5.0)]);
+        let all = f.run(&State::default(), &procs);
+        assert_eq!((all[0].running, all[1].running), (true, false));
+        struct Bad;
+        impl ProcessSource for Bad {
+            fn list(&self) -> Result<Vec<ProcInfo>, String> {
+                Err("no table".into())
+            }
+        }
+        let (cfg, default) = (f.cfg(), f.t.path().join("d"));
+        let all = build(
+            &StatusInput {
+                accounts: &f.accts,
+                config_dir: &cfg,
+                default_root: &default,
+                now_ms: NOW,
+                state: &State::default(),
+            },
+            &Bad,
+        );
+        assert!(all.iter().all(|s| s.running), "fail closed");
+    }
+
+    #[test]
+    fn tasks_come_with_each_account_and_warnings_from_one_function() {
+        let f = fx(&[("a", Some("u-a")), ("b", Some("u-b"))]);
+        for (i, u) in ["u-a", "u-b"].iter().enumerate() {
+            let d = f.accts[i]
+                .data_dir
+                .join("claude-code-sessions")
+                .join(u)
+                .join("org");
+            f.put(
+                d.join("scheduled-tasks.json"),
+                json!({"scheduledTasks": [{"id": "t1", "displayName": "Daily", "enabled": true, "cronExpression": "0 9 * * *"}]}),
+            );
+        }
+        let all = f.run(&State::default(), &Fake(vec![]));
+        assert_eq!(all[0].tasks.len(), 1);
+        assert_eq!(
+            serde_json::to_value(&all[1]).unwrap()["tasks"][0]["name"],
+            "Daily"
+        );
+        assert_eq!(
+            task_warnings(&all),
+            ["Task Daily is on in a name and b name. It runs twice."]
+        );
     }
 
     #[test]

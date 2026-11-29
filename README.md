@@ -8,7 +8,8 @@ Lydra is a tray app for macOS, Windows and Linux. It runs several Claude desktop
 - Syncs sessions between your accounts on a timer. A session you start in one account shows up in the others.
 - Shows the 5-hour and weekly use of each account.
 - Lets you give each account a color and a label.
-- Lives in the tray. The menu lists your accounts, a "Sync now" item and "Quit".
+- Lists each account's scheduled tasks (read only) and warns when one would run twice or never.
+- Lives in the tray. The menu lists your accounts, a "Sync now" item, "Restart all Claude windows" (macOS) and "Quit".
 
 Sync is macOS only for now. Windows and Linux builds run with sync off until Claude's folders and launch behavior are confirmed there.
 
@@ -43,6 +44,9 @@ sudo apt install ./Lydra_*_Linux_x64.deb
 
 - **Add account**: click "Add account" and give it a name. Then click Open on its card and sign in to Claude there. Lydra asks for no sign-in of its own.
 - **Open**: click Open on an account's card to open its Claude window.
+- **Restart all Claude windows**: tray menu item or button in Settings. Use it after a Claude update. Lydra asks each window to quit, syncs once and reopens the ones that were open. A window that does not quit stays open and you quit it yourself.
+- **Scheduled tasks**: a card with tasks shows a "Scheduled tasks (N)" line. Lydra never changes or copies a task.
+- **Sign in**: quit your other Claude windows first. The sign-in can open in another account.
 - **Settings**: click "Settings" in the window.
   - Show in Dock (macOS): off keeps Lydra in the menu bar only.
   - Open at login: Lydra starts hidden in the tray.
@@ -56,6 +60,20 @@ Lydra never reads, copies, stores or sends Claude tokens or cookies.
 - It reads local files only.
 - It asks for no sign-in.
 - Its only network call is the update check.
+
+## Status for scripts
+
+`lydra-status` prints each account's limits without opening the app. It only reads files and writes nothing.
+
+```bash
+cargo run --manifest-path src-tauri/Cargo.toml --bin lydra-status
+cargo run --manifest-path src-tauri/Cargo.toml --bin lydra-status -- --json
+```
+
+- No flag: one line per account with label, plan, 5-hour %, 7-day %, 7-day reset and "use next".
+- `--json`: the same status the window gets: `{"accounts": [...], "taskWarnings": [...]}`.
+- Exit code 0. Exit code 1 with a message on stderr when the accounts file is missing or invalid. Exit code 2 for an unknown option.
+- The macOS app bundle includes it: `Lydra.app/Contents/MacOS/lydra-status`. Other systems are not checked yet.
 
 ## usage-band (optional)
 

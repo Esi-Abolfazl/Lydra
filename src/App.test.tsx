@@ -10,6 +10,7 @@ vi.mock("./api", () => ({
   saveFrame: vi.fn(),
   addAccount: vi.fn(),
   removeAccount: vi.fn(),
+  restartAllClaude: vi.fn(),
   onNavigate: vi.fn().mockResolvedValue(() => {}),
   onRequestQuit: vi.fn().mockResolvedValue(() => {}),
   logMessage: vi.fn().mockResolvedValue(undefined),
@@ -53,6 +54,21 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("App", () => {
+  it("shows task warnings in the attention block", async () => {
+    mocked(api.getStatus).mockResolvedValue(payload([WORK], { taskWarnings: ["Task Daily is on in Work and Home. It runs twice."] }));
+    render(<App />);
+    const region = await screen.findByRole("region", { name: "Needs attention" });
+    expect(within(region).getByText("Task Daily is on in Work and Home. It runs twice.")).toBeInTheDocument();
+  });
+
+  it("tells a sign-in card that another account runs", async () => {
+    mocked(api.getStatus).mockResolvedValue(payload([{ ...WORK, running: true }, { ...HOME, resolved: false }]));
+    render(<App />);
+    const card = await screen.findByRole("group", { name: "Home account" });
+    expect(within(card).getByText(/Quit your other Claude windows/)).toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Work account" })).queryByText(/Quit your other Claude windows/)).toBeNull();
+  });
+
   it("renders one card per account", async () => {
     render(<App />);
     expect(await screen.findByRole("group", { name: "Work account" })).toBeInTheDocument();

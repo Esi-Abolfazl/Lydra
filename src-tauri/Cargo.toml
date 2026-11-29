@@ -5,6 +5,8 @@ description = "Lydra: multi-account sync for Claude"
 authors = ["Lydra contributors"]
 edition = "2021"
 license = "MIT"
+# `lydra-status` (src/bin) is a second binary; the app's main binary stays `lydra`.
+default-run = "lydra"
 
 [lib]
 # The `_lib` suffix keeps the lib name unique from the bin name (Windows, rust-lang/cargo#8519).

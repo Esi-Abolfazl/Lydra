@@ -23,6 +23,9 @@ export const WORK: AccountStatus = {
     { kind: "seven_day", label: "7-day", pct: 41, resetsAt: "2026-12-03T12:00:00Z", leftMs: 300_000_000, mark: 50, fullInMs: 7_200_000, alert: "warn", ofWeekly: null },
   ],
   split: { shares: [{ label: "Fable", pct: 7 }], restPct: 34 },
+  useNext: false,
+  running: false,
+  tasks: [],
 };
 
 export const HOME: AccountStatus = {
@@ -41,11 +44,15 @@ export const HOME: AccountStatus = {
   removable: true,
   limits: [],
   split: null,
+  useNext: false,
+  running: false,
+  tasks: [],
 };
 
 export function payload(accounts: AccountStatus[], extra: Partial<StatusPayload> = {}): StatusPayload {
   return {
     accounts,
+    taskWarnings: [],
     sync: null,
     syncing: false,
     nowMs: NOW,

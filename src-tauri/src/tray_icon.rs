@@ -171,6 +171,9 @@ mod tests {
             removable: true,
             limits: rows,
             split: None,
+            use_next: false,
+            running: false,
+            tasks: vec![],
         }
     }
 
