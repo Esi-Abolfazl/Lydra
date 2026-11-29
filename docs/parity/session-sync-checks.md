@@ -153,3 +153,15 @@ Lydra goes past the Python script here. Python keeps whole-record-wins; Lydra me
 | A delete marker removes the bases | claude::records::tests::a_delete_marker_removes_the_bases |
 | Dry run writes no record and no base | claude::records::tests::dry_run_writes_no_record_and_no_base |
 | An unchanged pass writes nothing (content compare) | claude::records::tests::a_pass_with_nothing_changed_writes_nothing_even_when_mtimes_differ |
+
+## Per-root keys
+
+No Python counterpart. Claude resumes a chat marked with an interruption key at launch, so these keys never cross roots (`ROOT_OWN_KEYS` in `records.rs`).
+
+| Behaviour | Rust test |
+|---|---|
+| A new record is copied without the mark | claude::records::tests::a_new_record_is_copied_without_the_interruption_mark |
+| A mark set in one root stays there, and the next pass writes nothing | claude::records::tests::a_mark_set_in_one_root_never_reaches_the_other_and_the_pass_settles |
+| A root's own mark survives a merge of another key | claude::records::tests::a_roots_own_mark_survives_a_merge_of_another_key |
+| No base: a newer record keeps the destination's own mark | claude::records::tests::without_a_base_a_newer_record_keeps_the_destinations_own_mark |
+| Records that differ only in these keys converge and save bases | claude::records::tests::records_that_differ_only_in_root_keys_converge_and_save_bases |

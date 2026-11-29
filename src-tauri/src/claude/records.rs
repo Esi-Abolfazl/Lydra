@@ -239,6 +239,38 @@ fn merge(base: &Map<String, Value>, sides: &[Side], start: usize) -> Vec<u8> {
         .unwrap_or_else(|| serde_json::to_vec(&out).unwrap_or_default())
 }
 
+/// Claude resumes a chat carrying these keys at launch, so a copy in another root would run it twice.
+const ROOT_OWN_KEYS: &[&str] = &[
+    "interruptedByQuitAt",
+    "interruptedUnseenResume",
+    "interruptedAwaitingPerson",
+    "interruptedByQuitFor",
+    "interruptedAgentsOnly",
+    "remoteControlLiveAtUpdateQuit",
+];
+
+/// `data` with every root-own key replaced by the destination's own value (or dropped). When that equals the
+/// destination's record, its own bytes come back so the pass sees no change.
+fn keep_root_keys(data: Vec<u8>, own: Option<&[u8]>) -> Vec<u8> {
+    let Some(Value::Object(mut out)) = parse_lenient(&data) else {
+        return data;
+    };
+    let own_obj = match own.and_then(parse_lenient) {
+        Some(Value::Object(o)) => Some(o),
+        _ => None,
+    };
+    for k in ROOT_OWN_KEYS {
+        out.remove(*k);
+        if let Some(v) = own_obj.as_ref().and_then(|o| o.get(*k)) {
+            out.insert((*k).to_string(), v.clone());
+        }
+    }
+    match (own, own_obj) {
+        (Some(raw), Some(o)) if o == out => raw.to_vec(),
+        _ => serde_json::to_vec(&out).unwrap_or(data),
+    }
+}
+
 fn save_base(
     ctx: &Ctx,
     id: &str,
@@ -352,11 +384,17 @@ pub fn sync_records(pairs: &[Pair], ctx: &Ctx, c: &mut Counts) -> io::Result<()>
                     ctx.say(&format!("skip invalid {}", src.display()));
                     continue;
                 };
-                let data = merge(&base, &sides, start);
+                let data = keep_root_keys(
+                    merge(&base, &sides, start),
+                    reads[di].as_ref().map(|r| r.0.as_slice()),
+                );
                 let same = updated && fs::read(&dst).ok().as_deref() == Some(&data[..]);
                 (data, !same)
             } else {
-                let data = to_dst(&reads[src_i].as_ref().unwrap().0);
+                let data = keep_root_keys(
+                    to_dst(&reads[src_i].as_ref().unwrap().0),
+                    reads[di].as_ref().map(|r| r.0.as_slice()),
+                );
                 // Equal bytes need no write: a newer mtime alone would hold a running root unconverged forever.
                 let same = updated && fs::read(&dst).ok().as_deref() == Some(&data[..]);
                 let newer = !updated || secs(newest) - secs(mtime(&dst)?) > MTIME_SLACK;
@@ -1018,5 +1056,93 @@ mod tests {
         assert!(!c.any(), "content compare, not mtime");
         assert_eq!(get_mtime(&pa), NOW - 500.0);
         assert!(!e.paths.overwritten().exists());
+    }
+
+    // --- per-root keys ---
+
+    fn mark(d: &Path, u: &str) -> bool {
+        read(&d.join(format!("local_{u}.json")))
+            .get("interruptedByQuitAt")
+            .is_some()
+    }
+
+    #[test]
+    fn a_new_record_is_copied_without_the_interruption_mark() {
+        let e = env();
+        rec(&e.a, "n", json!({"title": "t", "interruptedByQuitAt": 5}));
+        e.go(&[]);
+        assert!(!mark(&e.b, "n") && mark(&e.a, "n"));
+        assert_eq!(read(&e.b.join("local_n.json"))["title"], "t");
+    }
+
+    #[test]
+    fn a_mark_set_in_one_root_never_reaches_the_other_and_the_pass_settles() {
+        let e = env();
+        e.synced("m", json!({"title": "x", "lastActivityAt": 1}));
+        e.edit(
+            &e.a,
+            "m",
+            json!({"title": "x", "lastActivityAt": 1, "interruptedByQuitAt": 9}),
+            NOW - 50.0,
+        );
+        e.go(&[]);
+        assert!(!mark(&e.b, "m") && mark(&e.a, "m"));
+        let c = e.go(&[]).0;
+        assert!(!c.any(), "second pass writes nothing");
+    }
+
+    #[test]
+    fn a_roots_own_mark_survives_a_merge_of_another_key() {
+        let e = env();
+        e.synced("o", json!({"title": "old", "lastActivityAt": 1}));
+        e.edit(
+            &e.b,
+            "o",
+            json!({"title": "old", "lastActivityAt": 1, "interruptedByQuitAt": 7}),
+            NOW - 60.0,
+        );
+        e.edit(
+            &e.a,
+            "o",
+            json!({"title": "new", "lastActivityAt": 2}),
+            NOW - 50.0,
+        );
+        e.go(&[]);
+        let b = read(&e.b.join("local_o.json"));
+        assert_eq!(b["title"], "new");
+        assert_eq!(b["interruptedByQuitAt"], 7);
+        assert!(!mark(&e.a, "o"));
+    }
+
+    #[test]
+    fn without_a_base_a_newer_record_keeps_the_destinations_own_mark() {
+        let e = env();
+        set_mtime(
+            &rec(&e.b, "w", json!({"title": "old", "interruptedByQuitAt": 3})),
+            NOW - 100.0,
+        );
+        set_mtime(
+            &rec(&e.a, "w", json!({"title": "new", "interruptedByQuitAt": 4})),
+            NOW - 10.0,
+        );
+        e.go(&[]);
+        let b = read(&e.b.join("local_w.json"));
+        assert_eq!(b["title"], "new");
+        assert_eq!(b["interruptedByQuitAt"], 3);
+        assert_eq!(read(&e.a.join("local_w.json"))["interruptedByQuitAt"], 4);
+    }
+
+    #[test]
+    fn records_that_differ_only_in_root_keys_converge_and_save_bases() {
+        let e = env();
+        set_mtime(
+            &rec(&e.a, "c", json!({"title": "s", "interruptedByQuitAt": 1})),
+            NOW - 10.0,
+        );
+        set_mtime(&rec(&e.b, "c", json!({"title": "s"})), NOW - 100.0);
+        let c = e.go(&[]).0;
+        assert!(!c.any());
+        assert!(e.base("personal", "c").exists() && e.base("company", "c").exists());
+        assert!(mark(&e.a, "c") && !mark(&e.b, "c"));
     }
 }
