@@ -4,6 +4,11 @@ import type { AccountStatus } from "../types";
 import FrameEditor from "./FrameEditor";
 import LimitRow from "./LimitRow";
 
+/** Display order: 5-hour, 7-day, then per-model rows (the data keeps usage-band's order). */
+const RANK: Record<string, number> = { five_hour: 0, seven_day: 1 };
+export const displayOrder = <T extends { kind: string }>(rows: T[]): T[] =>
+  [...rows].sort((x, y) => (RANK[x.kind] ?? 2) - (RANK[y.kind] ?? 2));
+
 interface Props {
   a: AccountStatus;
   nowMs: number;
@@ -92,7 +97,7 @@ export default function AccountCard({ a, nowMs, opening, openError, onOpen, onSa
       {a.at != null && <p className="updated">{updatedText(a.at, nowMs)}</p>}
       {a.state === "ok" ? (
         <div className="limits">
-          {a.limits.map((l) => (
+          {displayOrder(a.limits).map((l) => (
             <LimitRow key={l.kind} row={l} split={l.kind === "seven_day" ? a.split : null} />
           ))}
         </div>

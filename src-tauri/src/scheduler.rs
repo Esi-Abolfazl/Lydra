@@ -1,5 +1,6 @@
 //! Background sync: the interval comes from settings, two passes never overlap, and the last result is kept for
 //! the tray line and the window. Mirrors Qanary `scheduler.rs` (a background loop that a "now" signal wakes).
+use crate::claude::Counts;
 use crate::state::{AppState, Wake, WakeFlags};
 use crate::sync::{SyncStatus, SyncSummary};
 use serde::Serialize;
@@ -13,21 +14,50 @@ use tauri::{AppHandle, Manager};
 pub struct LastSync {
     pub at_ms: i64,
     pub ok: bool,
-    pub line: String,
+    pub dry: bool,
+    /// Text before " at <time>": "Synced", "Checked", "Dry run", "Sync paused", "Sync failed".
+    #[serde(skip)]
+    headline: &'static str,
+    /// The part after the dot, when the status has its own words. `None` means the counts speak.
+    #[serde(skip)]
+    note: Option<String>,
+    #[serde(skip)]
+    counts: Counts,
 }
 
 pub fn describe(s: &SyncSummary, at_ms: i64) -> LastSync {
-    let (ok, line) = match &s.status {
-        SyncStatus::Done if s.counts.any() => (true, s.counts.line()),
-        SyncStatus::Done => (true, "Synced".to_string()),
-        SyncStatus::Idle => (true, "Nothing to sync".to_string()),
-        SyncStatus::Busy => (true, "Another sync is running".to_string()),
-        SyncStatus::Disabled(m) => (true, m.clone()),
-        SyncStatus::Paused(m) => (false, format!("Paused: {m}")),
-        SyncStatus::InvalidAccounts(m) => (false, format!("Accounts are invalid: {m}")),
-        SyncStatus::Failed(m) => (false, format!("Sync failed: {m}")),
+    let (ok, headline, note): (bool, &'static str, Option<String>) = match &s.status {
+        SyncStatus::Done if s.dry => (true, "Dry run", None),
+        SyncStatus::Done => (true, "Synced", None),
+        SyncStatus::Idle => (true, "Checked", Some("nothing to sync".into())),
+        SyncStatus::Busy => (true, "Checked", Some("another sync is running".into())),
+        SyncStatus::Disabled(m) => (true, "Checked", Some(m.clone())),
+        SyncStatus::Paused(m) => (false, "Sync paused", Some(m.clone())),
+        SyncStatus::InvalidAccounts(m) => {
+            (false, "Sync failed", Some(format!("invalid accounts: {m}")))
+        }
+        SyncStatus::Failed(m) => (false, "Sync failed", Some(m.clone())),
     };
-    LastSync { at_ms, ok, line }
+    LastSync {
+        at_ms,
+        ok,
+        dry: s.dry,
+        headline,
+        note,
+        counts: s.counts.clone(),
+    }
+}
+
+impl LastSync {
+    /// The one UI text for the window footer and the tray: "Synced at 17:33 · 2 updated, 1 new".
+    /// The log file keeps `Counts::line()`.
+    pub fn summary(&self, time: &dyn Fn(i64) -> String) -> String {
+        let detail = self
+            .note
+            .clone()
+            .unwrap_or_else(|| self.counts.summary(self.dry));
+        format!("{} at {} · {detail}", self.headline, time(self.at_ms))
+    }
 }
 
 /// The tray and window repaint at least this often, so usage changes show without a sync.
@@ -44,6 +74,7 @@ pub fn guarded_pass(pass: impl FnOnce() -> SyncSummary) -> SyncSummary {
         SyncSummary {
             status: SyncStatus::Failed(format!("internal error: {msg}")),
             counts: Default::default(),
+            dry: false,
         }
     })
 }
@@ -148,6 +179,19 @@ mod tests {
         SyncSummary {
             status,
             counts: Counts::default(),
+            dry: false,
+        }
+    }
+
+    fn text(s: &SyncSummary) -> String {
+        describe(s, 7).summary(&|ms| format!("t{ms}"))
+    }
+
+    fn done(counts: Counts, dry: bool) -> SyncSummary {
+        SyncSummary {
+            status: SyncStatus::Done,
+            counts,
+            dry,
         }
     }
 
@@ -208,11 +252,8 @@ mod tests {
             .run(&|| 1, || guarded_pass(|| panic!("boom")))
             .expect("ran");
         assert!(!first.ok);
-        assert!(
-            first.line.contains("internal error: boom"),
-            "{}",
-            first.line
-        );
+        let line = first.summary(&|_| "t".into());
+        assert!(line.contains("internal error: boom"), "{line}");
         let second = r.run(&|| 2, || guarded_pass(|| sum(SyncStatus::Done)));
         assert_eq!(second.map(|l| l.ok), Some(true));
     }
@@ -239,14 +280,7 @@ mod tests {
     #[test]
     fn describe_covers_every_status() {
         let ok = |s| describe(&sum(s), 5);
-        assert_eq!(
-            ok(SyncStatus::Done),
-            LastSync {
-                at_ms: 5,
-                ok: true,
-                line: "Synced".into()
-            }
-        );
+        assert!(ok(SyncStatus::Done).ok);
         assert!(ok(SyncStatus::Idle).ok);
         assert!(ok(SyncStatus::Busy).ok);
         assert!(ok(SyncStatus::Disabled("disabled on this OS".into())).ok);
@@ -258,21 +292,101 @@ mod tests {
             let d = describe(&sum(bad), 5);
             assert!(!d.ok, "{d:?}");
         }
-        assert!(ok(SyncStatus::Failed("disk full".into()))
-            .line
-            .contains("disk full"));
     }
 
     #[test]
-    fn a_done_pass_with_work_names_the_counts() {
-        let s = SyncSummary {
-            status: SyncStatus::Done,
-            counts: Counts {
-                copied: 2,
-                ..Counts::default()
-            },
+    fn summary_no_changes() {
+        assert_eq!(
+            text(&done(Counts::default(), false)),
+            "Synced at t7 · no changes"
+        );
+    }
+
+    #[test]
+    fn summary_names_each_count_kind_in_plain_words() {
+        let one = |c: Counts| text(&done(c, false));
+        let z = Counts::default;
+        assert_eq!(
+            one(Counts { updated: 2, ..z() }),
+            "Synced at t7 · 2 updated"
+        );
+        assert_eq!(one(Counts { copied: 1, ..z() }), "Synced at t7 · 1 new");
+        assert_eq!(
+            one(Counts { deletes: 3, ..z() }),
+            "Synced at t7 · 3 removed"
+        );
+        assert_eq!(
+            one(Counts { invalid: 1, ..z() }),
+            "Synced at t7 · 1 skipped"
+        );
+        assert_eq!(
+            one(Counts { deferred: 1, ..z() }),
+            "Synced at t7 · 1 waiting for a window to close"
+        );
+        assert_eq!(
+            one(Counts {
+                repaired: 1,
+                linked: 2,
+                deduped: 1,
+                ..z()
+            }),
+            "Synced at t7 · 4 tidied"
+        );
+    }
+
+    #[test]
+    fn summary_mixed_counts_skip_zeros() {
+        let c = Counts {
+            updated: 2,
+            copied: 1,
+            deferred: 1,
+            ..Counts::default()
         };
-        assert!(describe(&s, 1).line.contains("copied 2"));
+        assert_eq!(
+            text(&done(c, false)),
+            "Synced at t7 · 2 updated, 1 new, 1 waiting for a window to close"
+        );
+    }
+
+    #[test]
+    fn summary_dry_run_says_would() {
+        assert_eq!(
+            text(&done(Counts::default(), true)),
+            "Dry run at t7 · nothing to do"
+        );
+        let c = Counts {
+            updated: 2,
+            copied: 1,
+            ..Counts::default()
+        };
+        assert_eq!(
+            text(&done(c, true)),
+            "Dry run at t7 · would update 2, would add 1"
+        );
+    }
+
+    #[test]
+    fn summary_errors_and_other_statuses() {
+        assert_eq!(
+            text(&sum(SyncStatus::Failed("disk full".into()))),
+            "Sync failed at t7 · disk full"
+        );
+        assert_eq!(
+            text(&sum(SyncStatus::InvalidAccounts("dup".into()))),
+            "Sync failed at t7 · invalid accounts: dup"
+        );
+        assert_eq!(
+            text(&sum(SyncStatus::Paused("layout changed".into()))),
+            "Sync paused at t7 · layout changed"
+        );
+        assert_eq!(
+            text(&sum(SyncStatus::Idle)),
+            "Checked at t7 · nothing to sync"
+        );
+        assert_eq!(
+            text(&sum(SyncStatus::Busy)),
+            "Checked at t7 · another sync is running"
+        );
     }
 
     #[test]
@@ -287,11 +401,7 @@ mod tests {
     #[test]
     fn two_passes_never_run_at_once() {
         let r = SyncRunner::default();
-        let mut inner = Some(Some(LastSync {
-            at_ms: 0,
-            ok: true,
-            line: String::new(),
-        }));
+        let mut inner = Some(Some(describe(&sum(SyncStatus::Done), 0)));
         let outer = r.run(&|| 1, || {
             assert!(r.is_running());
             inner = Some(r.run(&|| 2, || panic!("a second pass started")));

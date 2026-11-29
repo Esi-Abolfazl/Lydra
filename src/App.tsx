@@ -145,7 +145,6 @@ export default function App() {
       <header className="topbar">
         {view === "accounts" ? (
           <>
-            <h1>Lydra</h1>
             <span className="actions">
               {updateReady && (
                 <button type="button" className="quiet" title={`Version ${updateReady} is ready`} onClick={onRestart}>
@@ -171,6 +170,7 @@ export default function App() {
             <Settings
               settings={settings.settings}
               os={settings.os}
+              loginAvailable={settings.loginAvailable}
               syncEnabled={payload?.syncEnabled ?? true}
               onChange={onSettings}
             />
@@ -212,7 +212,7 @@ export default function App() {
       {view === "accounts" && payload && (
         <footer className="footer">
           <span className={`line ${payload.sync && !payload.sync.ok ? "bad" : ""}`}>{payload.syncLine}</span>
-          <button type="button" className="quiet" disabled={payload?.syncing} onClick={() => void onSyncNow()}>
+          <button type="button" className="quiet nowrap" disabled={payload?.syncing} onClick={() => void onSyncNow()}>
             Sync now
           </button>
         </footer>

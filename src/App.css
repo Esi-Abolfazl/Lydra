@@ -17,14 +17,16 @@ button, input, select { font: inherit; color: inherit; }
   display: flex; align-items: center; justify-content: space-between;
   padding: var(--s2) var(--s3); border-bottom: 1px solid var(--title-rule);
 }
-.topbar .actions { display: flex; align-items: center; gap: var(--s1); }
+.topbar .actions { margin-left: auto; display: flex; align-items: center; gap: var(--s1); }
 .topbar h1 { margin: 0; font-size: var(--fs-body); font-weight: 600; }
 .content { padding: var(--s3); display: flex; flex-direction: column; gap: var(--s2); flex: 1; }
 .footer {
   display: flex; align-items: center; justify-content: space-between; gap: var(--s2);
   padding: 0 var(--s3) var(--s3); font-size: var(--fs-small); color: var(--dim);
 }
+.footer .line { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
 .footer .line.bad { color: var(--warn-text); }
+.nowrap { white-space: nowrap; flex-shrink: 0; }
 .error { font-size: var(--fs-small); color: var(--hot); margin: 0; }
 .empty { font-size: var(--fs-small); color: var(--dim); margin: 0; }
 
@@ -116,7 +118,8 @@ button, input, select { font: inherit; color: inherit; }
 .fill { position: relative; height: 100%; background: var(--fill); overflow: hidden; }
 .hatch {
   position: absolute; left: 0; top: 0; bottom: 0;
-  background: repeating-linear-gradient(135deg, rgb(0 0 0 / 0.45) 0 1.5px, transparent 1.5px 4px);
+  /* The per-model share keeps the Fable shade inside the 7-day bar, also when the bar turns amber or red. */
+  background: repeating-linear-gradient(135deg, rgb(0 0 0 / 0.45) 0 1.5px, transparent 1.5px 4px), var(--sfab);
 }
 .tick { position: absolute; top: 0; width: 2px; height: 10px; margin-left: -1px; border-radius: 1px; background: var(--text); opacity: 0.75; }
 .s5h { --track: var(--s5h-track); --fill: var(--s5h); }

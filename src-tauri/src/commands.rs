@@ -35,6 +35,8 @@ pub struct SettingsView {
     pub settings: Settings,
     /// `std::env::consts::OS`: the page shows Show in Dock on macOS only.
     pub os: &'static str,
+    /// False in a debug build: the login item is never registered there.
+    pub login_available: bool,
     /// A settings file problem, once.
     pub warning: Option<String>,
 }
@@ -66,6 +68,7 @@ pub fn get_settings(app: AppHandle, state: State<AppState>) -> SettingsView {
     SettingsView {
         settings,
         os: std::env::consts::OS,
+        login_available: settings::login_available(cfg!(debug_assertions)),
         warning: state.load_warning.lock().unwrap().take(),
     }
 }

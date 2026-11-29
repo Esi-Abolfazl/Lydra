@@ -56,13 +56,13 @@ pub fn account_line(a: &AccountStatus) -> (String, Dot) {
     (format!("{} · {detail}", a.name), dot)
 }
 
-/// Local clock time of a sync, "14:03:07". The tray and the window share this text (the backend sends the line).
+/// Local clock time of a sync, "14:03". The tray and the window share this text (the backend sends the line).
 pub fn time_label(ms: i64) -> String {
     use chrono::{Local, TimeZone};
     Local
         .timestamp_millis_opt(ms)
         .single()
-        .map_or_else(String::new, |t| t.format("%H:%M:%S").to_string())
+        .map_or_else(String::new, |t| t.format("%H:%M").to_string())
 }
 
 pub fn sync_line(last: &Option<LastSync>, syncing: bool, time: &dyn Fn(i64) -> String) -> String {
@@ -71,8 +71,7 @@ pub fn sync_line(last: &Option<LastSync>, syncing: bool, time: &dyn Fn(i64) -> S
     }
     match last {
         None => "Not synced yet".into(),
-        Some(l) if l.ok => format!("Last sync {}: {}", time(l.at_ms), l.line),
-        Some(l) => format!("Error at {}: {}", time(l.at_ms), l.line),
+        Some(l) => l.summary(time),
     }
 }
 
@@ -161,12 +160,20 @@ mod tests {
         format!("t{ms}")
     }
 
-    fn last(ok: bool, line: &str) -> Option<LastSync> {
-        Some(LastSync {
-            at_ms: 7,
-            ok,
-            line: line.into(),
-        })
+    fn last(failed: bool) -> Option<LastSync> {
+        let status = if failed {
+            crate::sync::SyncStatus::Failed("disk full".into())
+        } else {
+            crate::sync::SyncStatus::Done
+        };
+        Some(crate::scheduler::describe(
+            &crate::sync::SyncSummary {
+                status,
+                counts: Default::default(),
+                dry: false,
+            },
+            7,
+        ))
     }
 
     fn ids(m: &[Entry]) -> Vec<&str> {
@@ -213,7 +220,7 @@ mod tests {
     #[test]
     fn the_menu_order_is_accounts_open_sync_line_settings_quit() {
         let accts = [acct("a", true, vec![]), acct("b", true, vec![])];
-        let m = model(&accts, &last(true, "Synced"), false, &t);
+        let m = model(&accts, &last(false), false, &t);
         assert_eq!(
             ids(&m),
             [
@@ -271,16 +278,16 @@ mod tests {
     }
 
     #[test]
-    fn sync_line_wording() {
+    fn sync_line_uses_the_shared_summary() {
         assert_eq!(sync_line(&None, false, &t), "Not synced yet");
         assert_eq!(
-            sync_line(&last(true, "Synced"), false, &t),
-            "Last sync t7: Synced"
+            sync_line(&last(false), false, &t),
+            "Synced at t7 · no changes"
         );
         assert_eq!(
-            sync_line(&last(false, "Sync failed: disk full"), false, &t),
-            "Error at t7: Sync failed: disk full"
+            sync_line(&last(true), false, &t),
+            "Sync failed at t7 · disk full"
         );
-        assert_eq!(sync_line(&last(true, "Synced"), true, &t), "Syncing…");
+        assert_eq!(sync_line(&last(false), true, &t), "Syncing…");
     }
 }

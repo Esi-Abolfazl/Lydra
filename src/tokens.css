@@ -30,7 +30,8 @@
   --s5h-track: light-dark(#d9e8df, #2c3d33);
   --s7d: light-dark(#6a46d6, #b39cff);
   --s7d-track: light-dark(#e3def3, #37324d);
-  --sfab: light-dark(#b8860b, #ffd04a);
-  --sfab-track: light-dark(#f1e6c8, #403a22);
+  /* A paler shade of the 7-day purple: Fable is part of the weekly limit, yet stays apart from it. */
+  --sfab: light-dark(#9a7fe6, #d6caff);
+  --sfab-track: light-dark(#ece7fa, #3d3852);
   --focus: light-dark(#2563eb, #8fb4ff);
 }

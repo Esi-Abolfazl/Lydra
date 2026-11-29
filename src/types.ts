@@ -47,7 +47,7 @@ export interface AccountStatus {
 export interface LastSync {
   atMs: number;
   ok: boolean;
-  line: string;
+  dry: boolean;
 }
 
 export interface StatusPayload {
@@ -76,5 +76,7 @@ export type SettingsPatch = Partial<Omit<Settings, "schemaVersion">>;
 export interface SettingsView {
   settings: Settings;
   os: string;
+  /** False in a development build: the login item is never registered there. */
+  loginAvailable: boolean;
   warning: string | null;
 }

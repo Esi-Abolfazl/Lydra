@@ -1,7 +1,14 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import AccountCard from "./AccountCard";
+import AccountCard, { displayOrder } from "./AccountCard";
 import { HOME, NOW, WORK } from "../test/fixtures";
+
+describe("displayOrder", () => {
+  it("puts 5-hour, then 7-day, then per-model rows, keeping their order", () => {
+    const rows = [{ kind: "five_hour" }, { kind: "seven_day_fable" }, { kind: "seven_day_opus" }, { kind: "seven_day" }];
+    expect(displayOrder(rows).map((r) => r.kind)).toEqual(["five_hour", "seven_day", "seven_day_fable", "seven_day_opus"]);
+  });
+});
 
 const noop = () => {};
 const base = {

@@ -5,13 +5,35 @@ import type { Settings as S } from "../types";
 
 const SAVED: S = { schemaVersion: 1, showInDock: true, openAtLogin: true, autoUpdate: true, syncIntervalSecs: 120 };
 
-function setup(over: Partial<{ os: string; syncEnabled: boolean; onChange: (p: object) => Promise<S> }> = {}) {
+function setup(
+  over: Partial<{ os: string; syncEnabled: boolean; loginAvailable: boolean; onChange: (p: object) => Promise<S> }> = {},
+) {
   const onChange = (over.onChange ?? vi.fn(async (p: object) => ({ ...SAVED, ...p }))) as ReturnType<typeof vi.fn>;
-  render(<Settings settings={SAVED} os={over.os ?? "macos"} syncEnabled={over.syncEnabled ?? true} onChange={onChange as never} />);
+  render(
+    <Settings
+      settings={SAVED}
+      os={over.os ?? "macos"}
+      syncEnabled={over.syncEnabled ?? true}
+      loginAvailable={over.loginAvailable ?? true}
+      onChange={onChange as never}
+    />,
+  );
   return onChange;
 }
 
 describe("Settings", () => {
+  it("disables Open at login with a hint in a development build", () => {
+    setup({ loginAvailable: false });
+    expect(screen.getByRole("switch", { name: "Open at login" })).toBeDisabled();
+    expect(screen.getByText("Works in the installed app, not in a development build.")).toBeInTheDocument();
+  });
+
+  it("enables Open at login when it is available", () => {
+    setup();
+    expect(screen.getByRole("switch", { name: "Open at login" })).toBeEnabled();
+    expect(screen.queryByText("Works in the installed app, not in a development build.")).toBeNull();
+  });
+
   it("shows every setting with its saved value", () => {
     setup();
     expect(screen.getByRole("switch", { name: "Show in Dock" })).toBeChecked();
@@ -43,7 +65,7 @@ describe("Settings", () => {
   });
 
   it("offers an interval the file holds even when it is not in the list", () => {
-    render(<Settings settings={{ ...SAVED, syncIntervalSecs: 45 }} os="macos" syncEnabled onChange={vi.fn()} />);
+    render(<Settings settings={{ ...SAVED, syncIntervalSecs: 45 }} os="macos" syncEnabled loginAvailable onChange={vi.fn()} />);
     expect(screen.getByRole("combobox", { name: "Sync every" })).toHaveValue("45");
   });
 

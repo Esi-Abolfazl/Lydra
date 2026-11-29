@@ -44,12 +44,15 @@ pub enum SyncStatus {
 pub struct SyncSummary {
     pub status: SyncStatus,
     pub counts: Counts,
+    /// The pass was a dry run: the counts say what would happen.
+    pub dry: bool,
 }
 
 fn end(status: SyncStatus) -> SyncSummary {
     SyncSummary {
         status,
         counts: Counts::default(),
+        dry: false,
     }
 }
 
@@ -167,6 +170,7 @@ fn pass_locked(
     Ok(SyncSummary {
         status: SyncStatus::Done,
         counts,
+        dry: cfg.dry,
     })
 }
 

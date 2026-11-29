@@ -134,6 +134,11 @@ pub fn login_action(first_run: bool, debug_build: bool, user_toggle: Option<bool
     }
 }
 
+/// Whether the Open at login toggle can work in this build (false for a debug build).
+pub fn login_available(debug_build: bool) -> bool {
+    !debug_build
+}
+
 /// The OS state wins: the setting shows whether the login item exists.
 pub fn reconcile(s: &mut Settings, os_enabled: Option<bool>) {
     if let Some(on) = os_enabled {
@@ -162,6 +167,16 @@ mod tests {
         ] {
             assert_eq!(login_action(args.0, args.1, args.2), want, "{args:?}");
         }
+    }
+
+    #[test]
+    fn login_available_follows_whether_the_toggle_can_enable() {
+        for debug in [true, false] {
+            let can_enable = login_action(false, debug, Some(true)) == LoginAction::Enable;
+            assert_eq!(login_available(debug), can_enable, "debug={debug}");
+        }
+        assert!(!login_available(true));
+        assert!(login_available(false));
     }
 
     #[test]

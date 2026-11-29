@@ -55,6 +55,11 @@ pub fn now_secs() -> f64 {
     now_ms() as f64 / 1000.0
 }
 
+/// `LYDRA_DRY_RUN=1` runs every sync pass without writes (for a first run on real data); the log lists what it would do.
+pub fn dry_run_from(v: Option<&str>) -> bool {
+    v == Some("1")
+}
+
 impl AppState {
     pub fn accounts(&self) -> Result<Vec<Account>, String> {
         accounts::load(&self.accounts_path).map_err(|e| e.to_string())
@@ -115,7 +120,7 @@ impl AppState {
             now: now_secs(),
             lock_wait,
             os_supported: OS_SYNC,
-            dry: false,
+            dry: dry_run_from(std::env::var("LYDRA_DRY_RUN").ok().as_deref()),
         };
         // An Open waits (up to `lock_wait`) for a scheduled pass that is already running; a scheduled call tries once.
         let deadline = std::time::Instant::now() + lock_wait;
@@ -168,4 +173,15 @@ pub fn default_claude_root(data_dir: &std::path::Path, config_dir: &std::path::P
 
 pub fn claude_config_dir(home: &std::path::Path) -> PathBuf {
     limits::config_dir(std::env::var("CLAUDE_CONFIG_DIR").ok().as_deref(), home)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_the_value_1_turns_on_a_dry_run() {
+        assert!(super::dry_run_from(Some("1")));
+        for v in [None, Some(""), Some("0"), Some("true")] {
+            assert!(!super::dry_run_from(v));
+        }
+    }
 }

@@ -30,6 +30,7 @@ import type { SettingsView, StatusPayload } from "./types";
 const SETTINGS: SettingsView = {
   settings: { schemaVersion: 1, showInDock: true, openAtLogin: true, autoUpdate: true, syncIntervalSecs: 120 },
   os: "macos",
+  loginAvailable: true,
   warning: null,
 };
 const mocked = <T extends (...a: never[]) => unknown>(f: T) => f as unknown as ReturnType<typeof vi.fn>;
@@ -208,11 +209,13 @@ describe("App", () => {
 
   it("shows the last sync line and Sync now asks for a pass", async () => {
     mocked(api.getStatus).mockResolvedValue(
-      payload([HOME], { sync: { atMs: NOW, ok: true, line: "Synced" }, syncLine: "Last sync 12:00:00: Synced" }),
+      payload([HOME], { sync: { atMs: NOW, ok: true, dry: false }, syncLine: "Synced at 12:00 · 2 updated, 1 new" }),
     );
     render(<App />);
     // The text comes from the backend: the window does not build its own.
-    expect(await screen.findByText("Last sync 12:00:00: Synced")).toBeInTheDocument();
+    expect(await screen.findByText("Synced at 12:00 · 2 updated, 1 new")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sync now" })).toHaveClass("nowrap");
+    expect(screen.queryByRole("heading", { name: "Lydra" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
     await waitFor(() => expect(api.syncNow).toHaveBeenCalled());
   });
@@ -220,12 +223,12 @@ describe("App", () => {
   it("flags a failed sync", async () => {
     mocked(api.getStatus).mockResolvedValue(
       payload([HOME], {
-        sync: { atMs: NOW, ok: false, line: "Sync failed: disk full" },
-        syncLine: "Error at 12:00:00: Sync failed: disk full",
+        sync: { atMs: NOW, ok: false, dry: false },
+        syncLine: "Sync failed at 12:00 · disk full",
       }),
     );
     render(<App />);
-    const line = await screen.findByText("Error at 12:00:00: Sync failed: disk full");
+    const line = await screen.findByText("Sync failed at 12:00 · disk full");
     expect(line).toHaveClass("bad");
   });
 

@@ -89,6 +89,38 @@ impl Counts {
             self.copied, self.updated, self.deletes, self.invalid, self.repaired, self.linked, self.deduped, self.deferred
         )
     }
+
+    /// Plain words for the window and tray; only non-zero counts. `dry` words them as "would ...".
+    pub fn summary(&self, dry: bool) -> String {
+        let tidied = self.repaired + self.linked + self.deduped;
+        // (count, live phrase, dry phrase)
+        let parts = [
+            (self.updated, "updated", "would update"),
+            (self.copied, "new", "would add"),
+            (self.deletes, "removed", "would remove"),
+            (self.invalid, "skipped", "would skip"),
+            (tidied, "tidied", "would tidy"),
+        ];
+        let mut out: Vec<String> = parts
+            .iter()
+            .filter(|p| p.0 > 0)
+            .map(|&(n, live, would)| {
+                if dry {
+                    format!("{would} {n}")
+                } else {
+                    format!("{n} {live}")
+                }
+            })
+            .collect();
+        if self.deferred > 0 {
+            out.push(format!("{} waiting for a window to close", self.deferred));
+        }
+        match (out.is_empty(), dry) {
+            (true, true) => "nothing to do".into(),
+            (true, false) => "no changes".into(),
+            _ => out.join(", "),
+        }
+    }
 }
 
 pub type LinkFn = fn(&Path, &Path) -> io::Result<()>;

@@ -6,6 +6,8 @@ interface Props {
   os: string;
   /** Sync is on for this OS. */
   syncEnabled: boolean;
+  /** False in a development build: Open at login cannot work there. */
+  loginAvailable: boolean;
   onChange: (patch: SettingsPatch) => Promise<S>;
 }
 
@@ -19,7 +21,7 @@ const INTERVALS: ReadonlyArray<readonly [number, string]> = [
   [3600, "1 hour"],
 ];
 
-export default function Settings({ settings, os, syncEnabled, onChange }: Props) {
+export default function Settings({ settings, os, syncEnabled, loginAvailable, onChange }: Props) {
   const [s, setS] = useState(settings);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,13 +38,13 @@ export default function Settings({ settings, os, syncEnabled, onChange }: Props)
     }
   };
 
-  const toggle = (id: string, title: string, hint: string, key: "showInDock" | "openAtLogin" | "autoUpdate") => (
+  const toggle = (id: string, title: string, hint: string, key: "showInDock" | "openAtLogin" | "autoUpdate", disabled = false) => (
     <div className="row">
       <div className="text">
         <label htmlFor={id}>{title}</label>
         <span className="hint">{hint}</span>
       </div>
-      <input id={id} type="checkbox" role="switch" checked={s[key]} onChange={(e) => save({ [key]: e.target.checked })} />
+      <input id={id} type="checkbox" role="switch" checked={s[key]} disabled={disabled} onChange={(e) => save({ [key]: e.target.checked })} />
     </div>
   );
 
@@ -52,7 +54,13 @@ export default function Settings({ settings, os, syncEnabled, onChange }: Props)
   return (
     <div className="settings">
       {os === "macos" && toggle("dock", "Show in Dock", "Off keeps Lydra in the menu bar only.", "showInDock")}
-      {toggle("login", "Open at login", "Lydra starts hidden in the tray.", "openAtLogin")}
+      {toggle(
+        "login",
+        "Open at login",
+        loginAvailable ? "Lydra starts hidden in the tray." : "Works in the installed app, not in a development build.",
+        "openAtLogin",
+        !loginAvailable,
+      )}
       {toggle("updates", "Install updates automatically", "Updates download in the background.", "autoUpdate")}
       <div className="row">
         <div className="text">
