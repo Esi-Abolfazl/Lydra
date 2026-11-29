@@ -393,6 +393,7 @@ mod tests {
     }
 
     // review F5: a trailing slash or a link names the same root as the key stored earlier
+    #[cfg(unix)]
     #[test]
     fn a_trailing_slash_or_symlinked_data_dir_keeps_the_resolved_before_rule() {
         let mut e = env();
@@ -423,6 +424,7 @@ mod tests {
     }
 
     // review F6: the written entries are saved before repair and links run
+    #[cfg(unix)]
     #[test]
     fn a_later_step_error_keeps_the_written_entries() {
         use std::os::unix::fs::PermissionsExt;
