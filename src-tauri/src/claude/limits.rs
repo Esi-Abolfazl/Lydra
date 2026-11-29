@@ -32,6 +32,19 @@ pub fn level(pct: f64) -> Option<Alert> {
     }
 }
 
+/// The most severe alert among rows: Hot over Warn over none. The one place this choice is made.
+pub fn worst_alert<'a>(rows: impl IntoIterator<Item = &'a LimitRow>) -> Option<Alert> {
+    let mut worst = None;
+    for r in rows {
+        match r.alert {
+            Some(Alert::Hot) => return Some(Alert::Hot),
+            Some(Alert::Warn) => worst = Some(Alert::Warn),
+            None => {}
+        }
+    }
+    worst
+}
+
 /// JS `Math.round`: halves go toward +infinity (2.5 to 3, -2.5 to -2). Rust's `round` goes away from zero.
 pub fn js_round(x: f64) -> f64 {
     let f = x.floor();
@@ -322,6 +335,27 @@ mod tests {
     use super::*;
     use crate::claude::testutil::{parity, tmp};
     use serde_json::json;
+
+    #[test]
+    fn worst_alert_picks_hot_over_warn_over_none_in_any_order() {
+        let row = |alert| LimitRow {
+            kind: "five_hour".into(),
+            label: String::new(),
+            pct: 0,
+            resets_at: None,
+            left_ms: None,
+            mark: None,
+            full_in_ms: None,
+            alert,
+            of_weekly: None,
+        };
+        let (n, w, h) = (row(None), row(Some(Alert::Warn)), row(Some(Alert::Hot)));
+        assert_eq!(worst_alert([&n, &n]), None);
+        assert_eq!(worst_alert([&n, &w]), Some(Alert::Warn));
+        assert_eq!(worst_alert([&h, &w, &n]), Some(Alert::Hot));
+        assert_eq!(worst_alert([&w, &h]), Some(Alert::Hot));
+        assert_eq!(worst_alert([]), None);
+    }
 
     #[test]
     fn js_round_halves_go_up() {

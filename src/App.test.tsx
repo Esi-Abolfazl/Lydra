@@ -1,9 +1,318 @@
-import { render, screen } from "@testing-library/react";
-import { expect, it } from "vitest";
-import App from "./App";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-it("shows the app name and sub-name", () => {
-  render(<App />);
-  expect(screen.getByRole("heading", { name: "Lydra" })).toBeInTheDocument();
-  expect(screen.getByText("multi-account sync for Claude")).toBeInTheDocument();
+vi.mock("./api", () => ({
+  getStatus: vi.fn(),
+  getSettings: vi.fn(),
+  updateSettings: vi.fn(),
+  syncNow: vi.fn(),
+  openAccount: vi.fn(),
+  saveFrame: vi.fn(),
+  addAccount: vi.fn(),
+  removeAccount: vi.fn(),
+  onNavigate: vi.fn().mockResolvedValue(() => {}),
+  onRequestQuit: vi.fn().mockResolvedValue(() => {}),
+  logMessage: vi.fn().mockResolvedValue(undefined),
+  quitApp: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("./update", () => ({
+  autoUpdateOnce: vi.fn().mockResolvedValue(undefined),
+  restartToUpdate: vi.fn().mockResolvedValue(undefined),
+  installBeforeQuit: vi.fn().mockResolvedValue(undefined),
+}));
+
+import App from "./App";
+import * as api from "./api";
+import * as update from "./update";
+import { HOME, NOW, payload, WORK } from "./test/fixtures";
+import type { SettingsView, StatusPayload } from "./types";
+
+const SETTINGS: SettingsView = {
+  settings: { schemaVersion: 1, showInDock: true, openAtLogin: true, autoUpdate: true, syncIntervalSecs: 120 },
+  os: "macos",
+  warning: null,
+};
+const mocked = <T extends (...a: never[]) => unknown>(f: T) => f as unknown as ReturnType<typeof vi.fn>;
+
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+beforeEach(() => {
+  mocked(api.getStatus).mockReset().mockResolvedValue(payload([WORK, HOME]));
+  mocked(api.getSettings).mockReset().mockResolvedValue(SETTINGS);
+  mocked(api.openAccount).mockReset().mockResolvedValue(undefined);
+  mocked(api.syncNow).mockReset().mockResolvedValue(undefined);
+  mocked(api.updateSettings).mockReset();
+  mocked(update.autoUpdateOnce).mockClear();
+});
+afterEach(() => vi.useRealTimers());
+
+describe("App", () => {
+  it("renders one card per account", async () => {
+    render(<App />);
+    expect(await screen.findByRole("group", { name: "Work account" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Home account" })).toBeInTheDocument();
+  });
+
+  it("shows an empty state with no accounts", async () => {
+    mocked(api.getStatus).mockResolvedValue(payload([]));
+    render(<App />);
+    expect(await screen.findByText("No accounts yet.")).toBeInTheDocument();
+    expect(screen.getByText("Accounts are read from /cfg/lydra/accounts.json.")).toBeInTheDocument();
+  });
+
+  it("shows the attention block from the status", async () => {
+    const nearly = { ...WORK, limits: [{ ...WORK.limits[0], pct: 90, alert: "hot" as const }], split: null };
+    mocked(api.getStatus).mockResolvedValue(payload([nearly, { ...HOME, resolved: false }]));
+    render(<App />);
+    const block = await screen.findByRole("region", { name: "Needs attention" });
+    expect(within(block).getByText("Sign in to this account in Claude")).toBeInTheDocument();
+    expect(within(block).getByText("5-hour limit is nearly used up · 90%")).toBeInTheDocument();
+  });
+
+  it("an old reading raises no attention item, only its quiet age line", async () => {
+    mocked(api.getStatus).mockResolvedValue(payload([{ ...HOME, state: "ok", at: NOW - 5 * 86_400_000 }]));
+    render(<App />);
+    expect(await screen.findByText("Updated 5 d ago")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
+  });
+
+  it("Add account opens the form, adds, refreshes and closes", async () => {
+    mocked(api.addAccount).mockResolvedValue(undefined);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add account" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Client" } });
+    const before = mocked(api.getStatus).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(api.addAccount).toHaveBeenCalledWith("Client"));
+    await waitFor(() => expect(screen.queryByLabelText("Name")).toBeNull());
+    expect(mocked(api.getStatus).mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("Add account shows the backend's refusal and keeps the form", async () => {
+    mocked(api.addAccount).mockRejectedValue("Disk is full.");
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add account" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Client" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByText("Disk is full.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Name")).toBeInTheDocument();
+  });
+
+  it("Remove from Lydra goes through the api after the confirm, then refreshes", async () => {
+    mocked(api.removeAccount).mockResolvedValue(undefined);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Home label and color" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove from Lydra" }));
+    expect(api.removeAccount).not.toHaveBeenCalled();
+    const before = mocked(api.getStatus).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(api.removeAccount).toHaveBeenCalledWith("home"));
+    await waitFor(() => expect(mocked(api.getStatus).mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("a failed removal shows the reason on the card", async () => {
+    mocked(api.removeAccount).mockRejectedValue("A sync is running. Try again in a moment.");
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Home label and color" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove from Lydra" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(await screen.findByText("A sync is running. Try again in a moment.")).toBeInTheDocument();
+  });
+
+  it("has no attention block when all is well", async () => {
+    render(<App />);
+    await screen.findByRole("group", { name: "Work account" });
+    // WORK has a warn row, so use a quiet account.
+    mocked(api.getStatus).mockResolvedValue(payload([HOME]));
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Work account" })).toBeNull());
+    expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
+  });
+
+  it("refreshes every 30 s and when the window gets focus", async () => {
+    vi.useFakeTimers();
+    render(<App />);
+    await flush();
+    expect(api.getStatus).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(api.getStatus).toHaveBeenCalledTimes(2);
+    fireEvent.focus(window);
+    await flush();
+    expect(api.getStatus).toHaveBeenCalledTimes(3);
+  });
+
+  it("drops a result older than the latest request", async () => {
+    let first!: (p: StatusPayload) => void;
+    mocked(api.getStatus)
+      .mockReset()
+      .mockImplementationOnce(() => new Promise<StatusPayload>((r) => (first = r)))
+      .mockResolvedValueOnce(payload([HOME]));
+    render(<App />);
+    await flush();
+    fireEvent.focus(window); // the second, newer request
+    expect(await screen.findByRole("group", { name: "Home account" })).toBeInTheDocument();
+    await act(async () => first(payload([WORK]))); // the old one lands late
+    expect(screen.queryByRole("group", { name: "Work account" })).toBeNull();
+    expect(screen.getByRole("group", { name: "Home account" })).toBeInTheDocument();
+  });
+
+  it("keeps the cards and shows an error when a refresh fails", async () => {
+    render(<App />);
+    await screen.findByRole("group", { name: "Work account" });
+    mocked(api.getStatus).mockRejectedValueOnce("boom");
+    fireEvent.focus(window);
+    expect(await screen.findByText("Could not read status: boom")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Work account" })).toBeInTheDocument();
+    // And back: a good refresh clears it.
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByText(/Could not read status/)).toBeNull());
+  });
+
+  it("Open shows the opening state, then refreshes", async () => {
+    let done!: () => void;
+    mocked(api.openAccount).mockImplementation(() => new Promise<void>((r) => (done = r)));
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Work, 2 new" }));
+    expect(screen.getByRole("button", { name: "Opening Work" })).toBeDisabled();
+    const calls = mocked(api.getStatus).mock.calls.length;
+    await act(async () => done());
+    expect(await screen.findByRole("button", { name: "Open Work, 2 new" })).toBeEnabled();
+    expect(mocked(api.getStatus).mock.calls.length).toBeGreaterThan(calls);
+  });
+
+  it("a failed Open shows its own error line on that card, and the next Open clears it", async () => {
+    mocked(api.openAccount).mockRejectedValueOnce("Claude did not quit in 30 s. Quit it to load new sessions.");
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Work, 2 new" }));
+    const line = await screen.findByText("Claude did not quit in 30 s. Quit it to load new sessions.");
+    expect(within(screen.getByRole("group", { name: "Work account" })).getByText(line.textContent!)).toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Home account" })).queryByText(line.textContent!)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open Work, 2 new" }));
+    await waitFor(() => expect(screen.queryByText(line.textContent!)).toBeNull());
+  });
+
+  it("saving a frame goes through the api and refreshes", async () => {
+    mocked(api.saveFrame).mockResolvedValue(undefined);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Work label and color" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.saveFrame).toHaveBeenCalledWith("work", "#9333ea", "WORK"));
+  });
+
+  it("shows the last sync line and Sync now asks for a pass", async () => {
+    mocked(api.getStatus).mockResolvedValue(
+      payload([HOME], { sync: { atMs: NOW, ok: true, line: "Synced" }, syncLine: "Last sync 12:00:00: Synced" }),
+    );
+    render(<App />);
+    // The text comes from the backend: the window does not build its own.
+    expect(await screen.findByText("Last sync 12:00:00: Synced")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
+    await waitFor(() => expect(api.syncNow).toHaveBeenCalled());
+  });
+
+  it("flags a failed sync", async () => {
+    mocked(api.getStatus).mockResolvedValue(
+      payload([HOME], {
+        sync: { atMs: NOW, ok: false, line: "Sync failed: disk full" },
+        syncLine: "Error at 12:00:00: Sync failed: disk full",
+      }),
+    );
+    render(<App />);
+    const line = await screen.findByText("Error at 12:00:00: Sync failed: disk full");
+    expect(line).toHaveClass("bad");
+  });
+
+  it("the settings button opens the page and Back returns", async () => {
+    render(<App />);
+    await screen.findByRole("group", { name: "Work account" });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(await screen.findByRole("switch", { name: "Open at login" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Work account" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("group", { name: "Work account" })).toBeInTheDocument();
+  });
+
+  it("the tray's Settings item navigates to the page", async () => {
+    let nav!: (p: string) => void;
+    mocked(api.onNavigate).mockImplementation(async (cb: (p: string) => void) => {
+      nav = cb;
+      return () => {};
+    });
+    render(<App />);
+    await screen.findByRole("group", { name: "Work account" });
+    act(() => nav("settings"));
+    expect(await screen.findByRole("switch", { name: "Open at login" })).toBeInTheDocument();
+  });
+
+  it("saves a setting through the api and keeps the result", async () => {
+    mocked(api.updateSettings).mockResolvedValue({ ...SETTINGS.settings, autoUpdate: false });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Install updates automatically" }));
+    await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ autoUpdate: false }));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Install updates automatically" })).not.toBeChecked());
+  });
+
+  it("checks for updates at start when automatic updates are on, and not when off", async () => {
+    render(<App />);
+    await waitFor(() => expect(update.autoUpdateOnce).toHaveBeenCalledTimes(1));
+    expect(mocked(update.autoUpdateOnce).mock.calls[0][0]).toBe("macos");
+    mocked(update.autoUpdateOnce).mockClear();
+    mocked(api.getSettings).mockResolvedValue({ ...SETTINGS, settings: { ...SETTINGS.settings, autoUpdate: false } });
+    render(<App />);
+    await flush();
+    await flush();
+    expect(update.autoUpdateOnce).not.toHaveBeenCalled();
+  });
+
+  it("shows Restart to update once an update is ready, and the button restarts", async () => {
+    mocked(update.autoUpdateOnce).mockImplementation(async (_os: string, h: { onReady: (v: string) => void }) =>
+      h.onReady("2.0.0"),
+    );
+    render(<App />);
+    const btn = await screen.findByRole("button", { name: "Restart to update" });
+    fireEvent.click(btn);
+    await waitFor(() => expect(update.restartToUpdate).toHaveBeenCalled());
+    mocked(update.autoUpdateOnce).mockResolvedValue(undefined);
+  });
+
+  it("has no restart button before an update is ready", async () => {
+    render(<App />);
+    await screen.findByRole("group", { name: "Work account" });
+    expect(screen.queryByRole("button", { name: "Restart to update" })).toBeNull();
+  });
+
+  it("sends an update failure to the backend log", async () => {
+    mocked(update.autoUpdateOnce).mockImplementation(async (_os: string, h: { log: (m: string) => void }) =>
+      h.log("update check failed: boom"),
+    );
+    render(<App />);
+    await waitFor(() => expect(api.logMessage).toHaveBeenCalledWith("update check failed: boom"));
+    mocked(update.autoUpdateOnce).mockResolvedValue(undefined);
+  });
+
+  it("a quit request installs a downloaded update first, then quits", async () => {
+    let quit!: () => void;
+    mocked(api.onRequestQuit).mockImplementation(async (cb: () => void) => {
+      quit = cb;
+      return () => {};
+    });
+    render(<App />);
+    await screen.findByRole("group", { name: "Work account" });
+    act(() => quit());
+    await waitFor(() => expect(update.installBeforeQuit).toHaveBeenCalledWith(api.quitApp, expect.any(Function)));
+  });
+
+  it("shows a settings file warning once", async () => {
+    mocked(api.getSettings).mockResolvedValue({ ...SETTINGS, warning: "The settings file is not valid. Lydra started with defaults." });
+    render(<App />);
+    expect(await screen.findByText(/The settings file is not valid/)).toBeInTheDocument();
+  });
 });

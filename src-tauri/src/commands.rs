@@ -1,0 +1,234 @@
+//! Tauri commands, the thin layer between the window and the Rust core. Writes return what they saved.
+use crate::claude::frames::{self, FrameError};
+use crate::claude::status::AccountStatus;
+use crate::open::{self, Outcome, QUIT_WAIT_SECS};
+use crate::settings::{self, LoginAction, Settings, SettingsPatch};
+use crate::state::{now_ms, AppState};
+use crate::sync::OS_SYNC;
+use crate::system_ops::SystemOps;
+use serde::Serialize;
+use std::time::Duration;
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_autostart::ManagerExt as _;
+use tauri_plugin_notification::NotificationExt as _;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusPayload {
+    pub accounts: Vec<AccountStatus>,
+    pub sync: Option<crate::scheduler::LastSync>,
+    pub syncing: bool,
+    pub now_ms: i64,
+    /// Sync is on for this OS.
+    pub sync_enabled: bool,
+    /// The accounts file could not be read.
+    pub error: Option<String>,
+    /// The sync line as the tray shows it: one text for both.
+    pub sync_line: String,
+    /// Full path of accounts.json, for the empty state.
+    pub accounts_path: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsView {
+    pub settings: Settings,
+    /// `std::env::consts::OS`: the page shows Show in Dock on macOS only.
+    pub os: &'static str,
+    /// A settings file problem, once.
+    pub warning: Option<String>,
+}
+
+/// `async` runs it off the main thread: it reads files and the process table.
+#[tauri::command(async)]
+pub fn get_status(app: AppHandle, state: State<AppState>) -> StatusPayload {
+    let (accounts, error) = state.status();
+    // The window and the tray show one reading: refresh the tray from the same poll.
+    crate::tray::refresh_with(&app, &accounts);
+    let (sync, syncing) = (state.runner.last(), state.runner.is_running());
+    StatusPayload {
+        sync_line: crate::tray_menu::sync_line(&sync, syncing, &crate::tray_menu::time_label),
+        accounts_path: state.accounts_path.display().to_string(),
+        accounts,
+        sync,
+        syncing,
+        now_ms: now_ms(),
+        sync_enabled: OS_SYNC,
+        error,
+    }
+}
+
+#[tauri::command]
+pub fn get_settings(app: AppHandle, state: State<AppState>) -> SettingsView {
+    let mut settings = state.settings.lock().unwrap().clone();
+    // The login item can change outside Lydra (System Settings): show what the OS has.
+    settings::reconcile(&mut settings, app.autolaunch().is_enabled().ok());
+    SettingsView {
+        settings,
+        os: std::env::consts::OS,
+        warning: state.load_warning.lock().unwrap().take(),
+    }
+}
+
+/// The Dock policy (macOS only; a no-op elsewhere).
+pub fn apply_dock(app: &AppHandle, s: &Settings) {
+    #[cfg(target_os = "macos")]
+    {
+        let policy = if s.show_in_dock {
+            tauri::ActivationPolicy::Regular
+        } else {
+            tauri::ActivationPolicy::Accessory
+        };
+        let _ = app.set_activation_policy(policy);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, s);
+}
+
+/// Carries out the login-item decision, then reads the OS state back into `s` (the OS wins).
+pub fn apply_login(app: &AppHandle, s: &mut Settings, action: LoginAction) {
+    let login = app.autolaunch();
+    let r = match action {
+        LoginAction::Enable => login.enable(),
+        LoginAction::Disable => login.disable(),
+        LoginAction::Nothing => Ok(()),
+    };
+    if let Err(e) = r {
+        app.state::<AppState>().log(&format!("open at login: {e}"));
+    }
+    settings::reconcile(s, login.is_enabled().ok());
+}
+
+#[tauri::command]
+pub fn update_settings(
+    app: AppHandle,
+    state: State<AppState>,
+    patch: SettingsPatch,
+) -> Result<Settings, String> {
+    let dock_changed = patch.show_in_dock.is_some();
+    let action = settings::login_action(false, cfg!(debug_assertions), patch.open_at_login);
+    let saved = {
+        let mut s = state.settings.lock().unwrap();
+        let mut next = s.clone();
+        next.apply(patch);
+        apply_login(&app, &mut next, action);
+        settings::save(&state.settings_path, &next).map_err(|e| e.to_string())?;
+        *s = next.clone();
+        next
+    };
+    apply_dock(&app, &saved);
+    state.request_reschedule();
+    if dock_changed {
+        // Switching the Dock policy drops focus: bring the window back so the tray icon stays reachable.
+        crate::tray::show_main(&app);
+    }
+    Ok(saved)
+}
+
+#[tauri::command]
+pub fn sync_now(state: State<AppState>) {
+    state.request_sync();
+}
+
+pub fn notifier(app: &AppHandle) -> impl Fn(&str) + '_ {
+    move |msg: &str| {
+        let _ = app.notification().builder().title("Lydra").body(msg).show();
+    }
+}
+
+/// The Open flow with the real OS layer. Blocks up to `QUIT_WAIT_SECS`: call it off the main thread.
+pub fn open_blocking(app: &AppHandle, id: &str) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let accounts = state.accounts()?;
+    let notify = notifier(app);
+    let sync_then = |after: &mut dyn FnMut()| {
+        state.run_sync_then(Duration::from_secs(10), &notify, after);
+    };
+    let ops = SystemOps {
+        roots: accounts.iter().map(|a| a.data_dir.clone()).collect(),
+        default_root: state.default_root.clone(),
+        state_file: state.paths.state_file(),
+        sync_then: &sync_then,
+    };
+    let out = open::open_guarded(&state.opening, &ops, &accounts, id, &state.default_root);
+    crate::tray::refresh(app);
+    match out? {
+        Outcome::Launched | Outcome::Raised => Ok(()),
+        Outcome::TimedOut => Err(format!(
+            "Claude did not quit in {QUIT_WAIT_SECS} s. Quit it to load new sessions."
+        )),
+    }
+}
+
+#[tauri::command]
+pub async fn open_account(app: AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || open_blocking(&app, &id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Creates an account: an `accounts.json` entry and its data folder. The error is the line the form shows.
+#[tauri::command(async)]
+pub fn add_account(app: AppHandle, state: State<AppState>, name: String) -> Result<(), String> {
+    let _one_writer = state
+        .accounts_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    crate::claude::manage::add_account(&state.accounts_path, &state.default_root, &name)?;
+    crate::tray::refresh(&app);
+    Ok(())
+}
+
+/// Removes an account from Lydra only: its data folder and Claude's files stay on disk.
+#[tauri::command(async)]
+pub fn remove_account(app: AppHandle, state: State<AppState>, id: String) -> Result<(), String> {
+    let _one_writer = state
+        .accounts_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    crate::claude::manage::remove_account(
+        &state.accounts_path,
+        &state.default_root,
+        &id,
+        &state.paths,
+    )?;
+    crate::tray::refresh(&app);
+    Ok(())
+}
+
+/// The window reports a problem (a failed update check) here, so it reaches `sync.log` and not only a console.
+#[tauri::command]
+pub fn log_message(state: State<AppState>, message: String) {
+    state.log(&format!("window: {message}"));
+}
+
+/// Quit for real. The window calls it after installing a pending update (Windows only).
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
+#[tauri::command(async)]
+pub fn save_frame(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    color: String,
+    label: String,
+) -> Result<(), String> {
+    let account = state
+        .accounts()?
+        .into_iter()
+        .find(|a| a.id == id)
+        .ok_or_else(|| format!("Unknown account {id:?}."))?;
+    let uuid = crate::claude::accounts::uuid(&account)
+        .ok_or("Sign in to this account in Claude first.")?;
+    let path = frames::frame_path(&state.config_dir, &uuid);
+    frames::set(&path, &color, Some(&label), now_ms()).map_err(|e| match e {
+        FrameError::BadColor => "That color is not allowed.".to_string(),
+        FrameError::BadLabel => "Up to 16 characters, no : or ,".to_string(),
+        FrameError::Io(m) => m,
+    })?;
+    crate::tray::refresh(&app);
+    Ok(())
+}

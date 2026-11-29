@@ -37,14 +37,14 @@ Rust column: the test that covers it, or `not ported: <reason>`. Run one with `c
 | 28 | 938 | invalid json config: no writes | not ported: pin sync dropped, see plan |
 | 29 | 949 | sync records what it wrote per root | sync::tests::sync_records_what_it_wrote_per_root |
 | 30 | 956 | written entries older than 30 days pruned | sync::tests::sync_records_what_it_wrote_per_root; claude::runctl::tests::state_roundtrip_and_prune |
-| 31 | 962 | pending counts written-after-start only | not ported: owned by plan task 3.4 open flow, pending count (later phase) |
-| 32 | 963 | pending: not running is 0 | not ported: owned by plan task 3.4 open flow, pending count (later phase) |
-| 33 | 964 | pending: none running is 0 | not ported: owned by plan task 3.4 open flow, pending count (later phase) |
+| 31 | 962 | pending counts written-after-start only | claude::pending::tests::counts_only_records_written_after_the_process_started |
+| 32 | 963 | pending: not running is 0 | claude::status::tests::a_closed_account_and_a_machine_with_nothing_running_count_zero |
+| 33 | 964 | pending: none running is 0 | claude::status::tests::a_closed_account_and_a_machine_with_nothing_running_count_zero; claude::pending::tests::another_root_or_no_entry_counts_zero |
 | 34 | 966 | pending adds the pin difference | not ported: pin sync dropped, see plan |
-| 35 | 978 | open on closed window syncs then launches | not ported: owned by plan task 3.4 open flow (later phase) |
-| 36 | 984 | open with 0 pending raises | not ported: owned by plan task 3.4 open flow (later phase) |
-| 37 | 988 | f'open with pending restarts then syncs: {calls}' | not ported: owned by plan task 3.4 open flow (later phase) |
-| 38 | 992 | timeout raises without kill | not ported: owned by plan task 3.4 open flow (later phase) |
+| 35 | 978 | open on closed window syncs then launches | open::tests::closed_account_syncs_then_launches_with_its_data_dir |
+| 36 | 984 | open with 0 pending raises | open::tests::running_with_nothing_pending_only_raises |
+| 37 | 988 | f'open with pending restarts then syncs: {calls}' | open::tests::running_with_pending_sessions_quits_syncs_and_relaunches |
+| 38 | 992 | timeout raises without kill | open::tests::a_window_that_never_quits_is_raised_after_30_s_and_not_killed |
 | 39 | 1018 | copy rewrites scratch paths to the dst root | claude::scratch::tests::copy_rewrites_scratch_paths_to_the_dst_root |
 | 40 | 1019 | rewritten copy keeps mtime | claude::scratch::tests::rewritten_copy_keeps_mtime |
 | 41 | 1020 | symlink created for missing scratch dir | claude::scratch::tests::links_for_missing_scratch_and_projects_dirs_and_stable |
@@ -71,7 +71,7 @@ Rust column: the test that covers it, or `not ported: <reason>`. Run one with `c
 | 62 | 1142 | 3 accounts: delete marker reaches all roots | claude::records::tests::three_accounts |
 | 63 | 1156 | f'3 accounts: pins add from two roots, remove from the third: {got}' | not ported: pin sync dropped, see plan |
 | 64 | 1157 | 3 accounts: pins without a base union, with a base a removal anywhere wins | not ported: pin sync dropped, see plan |
-| 65 | 1158 | 3 accounts: pending per root | not ported: owned by plan task 3.4 open flow, pending count (later phase) |
+| 65 | 1158 | 3 accounts: pending per root | claude::status::tests::three_accounts_keep_their_order_and_their_own_pending_count |
 | 66 | 1163 | pins: root set saved with the base | not ported: pin sync dropped, see plan |
 | 67 | 1178 | pins: joining root with a missing key is skipped, others unaffected | not ported: pin sync dropped, see plan |
 | 68 | 1180 | pins: joining root with [] removes nothing and receives the pins | not ported: pin sync dropped, see plan |
@@ -92,9 +92,9 @@ Rust column: the test that covers it, or `not ported: <reason>`. Run one with `c
 | 83 | 1247 | resolve: claude-code-sessions without the account folder pauses | claude::resolve::tests::sessions_folder_without_the_account_folder_pauses |
 | 84 | 1249 | resolve: a root that resolved before and now fails pauses | claude::resolve::tests::a_root_that_resolved_before_and_now_fails_pauses |
 | 85 | 1253 | run: brand-new account does not pause the others, resolved_roots recorded | sync::tests::brand_new_account_does_not_pause_the_others |
-| 86 | 1257 | 3 accounts: status json lists every account in order | not ported: owned by plan task 2.1 limits and 3.1 status (later phase) |
-| 87 | 1262 | 3 accounts: open launches the third by id | not ported: owned by plan task 3.4 open flow (later phase) |
-| 88 | 1264 | open: unknown id errors cleanly | not ported: owned by plan task 3.4 open flow (later phase) |
+| 86 | 1257 | 3 accounts: status json lists every account in order | claude::status::tests::three_accounts_keep_their_order_and_their_own_pending_count |
+| 87 | 1262 | 3 accounts: open launches the third by id | open::tests::with_three_accounts_open_launches_the_one_asked_for_by_id |
+| 88 | 1264 | open: unknown id errors cleanly | open::tests::an_unknown_id_errors_cleanly_and_names_the_known_ones |
 | 89 | 1267 | real accounts.json: schema | not ported: reads the real agent-setup accounts.json; Lydra tests never touch real files (import is covered by claude::accounts::tests::imports_agent_setup_accounts_once) |
 | 90 | 1277 | limits path honours CLAUDE_CONFIG_DIR | claude::limits::tests::paths_honour_the_config_dir_and_default_to_dot_claude |
 | 91 | 1279 | limits path defaults to ~/.claude | claude::limits::tests::paths_honour_the_config_dir_and_default_to_dot_claude |
@@ -105,7 +105,7 @@ Rust column: the test that covers it, or `not ported: <reason>`. Run one with `c
 | 96 | 1288 | json: 5h 40% at mark 30: pace gives warn | claude::limits::tests::matches_the_parity_fixture (case: 5h 40% at mark 30) |
 | 97 | 1289 | json: level thresholds 60 and 85, 168 h span | claude::limits::tests::matches_the_parity_fixture (cases: level 60, 59, 85 and the 168 h span) |
 | 98 | 1291 | json: no resetsAt | claude::limits::tests::matches_the_parity_fixture (case: no resetsAt) |
-| 99 | 1302 | json: account shape | claude::limits::tests::matches_the_parity_fixture (full file case: state, at, plan; label, side and newCount belong to task 3.1 status) |
+| 99 | 1302 | json: account shape | claude::limits::tests::matches_the_parity_fixture (full file case: state, at, plan); claude::status::tests::a_usage_band_account_shows_limits_plan_frame_and_split (label, side, plan, at, state); claude::status::tests::new_count_is_the_pending_records_of_a_running_account (newCount) |
 | 100 | 1304 | json: limit order and fields | claude::limits::tests::matches_the_parity_fixture (case: full file, order 5-hour, Fable, 7-day) |
 | 101 | 1306 | json: split and weekly alert | claude::limits::tests::matches_the_parity_fixture (cases: full file split, split rest rounded once, two shares: Opus 3%, Fable 7%, other 40%, no share, no split) |
 | 102 | 1307 | json: unreadable file | claude::limits::tests::matches_the_parity_fixture (case: unreadable file) and claude::limits::tests::read_reports_no_data_for_a_missing_file_and_reads_a_real_one |
@@ -116,11 +116,11 @@ Rust column: the test that covers it, or `not ported: <reason>`. Run one with `c
 | 107 | 1323 | json: huge number rejected | claude::limits::tests::json_without_a_finite_number_is_unreadable |
 | 108 | 1325 | json: no_data | claude::limits::tests::read_reports_no_data_for_a_missing_file_and_reads_a_real_one |
 | 109 | 1328 | frame: status seeds the file from accounts.json | claude::frames::tests::seeding_is_explicit_writes_once_and_never_overwrites (Lydra seeds by an explicit call; reading never writes: claude::frames::tests::reading_a_missing_or_invalid_frame_never_writes) |
-| 110 | 1331 | frame: status reads the file over accounts.json | claude::frames::tests::frame_files_match_the_parity_fixture (a valid file is read; choosing it over accounts.json is task 3.1 status) |
+| 110 | 1331 | frame: status reads the file over accounts.json | claude::frames::tests::frame_files_match_the_parity_fixture (a valid file is read); claude::status::tests::a_usage_band_account_shows_limits_plan_frame_and_split (the file wins over the defaults) |
 | 111 | 1332 | frame: --frame without a label keeps label and side | claude::frames::tests::set_keeps_label_and_side_or_refuses |
 | 112 | 1333 | frame: --frame writes label and color | claude::frames::tests::set_keeps_label_and_side_or_refuses |
 | 113 | 1334 | frame: bad color, label or account is refused | claude::frames::tests::set_keeps_label_and_side_or_refuses (bad color and label; an unknown account is task 3.1 and 3.4, by id) |
-| 114 | 1337 | frame: invalid file ignored (falls back to accounts.json) and not overwritten | claude::frames::tests::reading_a_missing_or_invalid_frame_never_writes (falling back to accounts.json is task 3.1 status) |
+| 114 | 1337 | frame: invalid file ignored (falls back to accounts.json) and not overwritten | claude::frames::tests::reading_a_missing_or_invalid_frame_never_writes ; claude::status::tests::an_invalid_frame_file_falls_back_to_defaults_and_is_not_overwritten |
 | 115 | 1339 | frame: --frame creates a missing file, side right | claude::frames::tests::set_keeps_label_and_side_or_refuses (missing file, side right) |
 | 116 | 1341 | proc_start of this process is within 1 s of now | claude::process::tests::exact_start_of_this_process_is_close_to_the_sysinfo_start (macOS only) |
 

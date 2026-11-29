@@ -1,0 +1,36 @@
+/* Tokens from the launcher's design.html (:root, .theme-dark, .theme-light). light-dark() picks per OS theme. */
+:root {
+  color-scheme: light dark;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Helvetica Neue", sans-serif;
+  --fs-body: 13px;
+  --fs-small: 12px;
+  --fs-tag: 11px;
+  --tile-radius: 8px;
+  --btn-radius: 6px;
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --meter-h: 6px;
+  --badge-text: #ffffff;
+
+  --win-bg: light-dark(#f4f4f5, #262624);
+  --title-rule: light-dark(#e1e1e4, #33332f);
+  --tile-bg: light-dark(#ffffff, #2f2f2c);
+  --tile-edge: light-dark(#e1e1e4, #3a3a37);
+  --btn-bg: light-dark(#ffffff, #3b3b38);
+  --btn-edge: light-dark(#cfcfd4, #4a4a46);
+  --btn-hover: light-dark(#f0f0f2, #45453f);
+  --text: light-dark(#1d1d1f, #ecebe6);
+  --dim: light-dark(#6e6e73, #9c9b95);
+  --warn: light-dark(#c08a1e, #e9b44c);
+  /* #c08a1e is 2.9:1 on white; text uses a darker step for 4.5:1. */
+  --warn-text: light-dark(#8a5f0e, #e9b44c);
+  --hot: light-dark(#cf4a34, #ff7a63);
+  --s5h: light-dark(#2f8a5c, #5fe0a0);
+  --s5h-track: light-dark(#d9e8df, #2c3d33);
+  --s7d: light-dark(#6a46d6, #b39cff);
+  --s7d-track: light-dark(#e3def3, #37324d);
+  --sfab: light-dark(#b8860b, #ffd04a);
+  --sfab-track: light-dark(#f1e6c8, #403a22);
+  --focus: light-dark(#2563eb, #8fb4ff);
+}
