@@ -114,25 +114,20 @@ button, input, select { font: inherit; color: inherit; }
 .pct.warn { color: var(--warn-text); font-weight: 600; }
 .pct.hot { color: var(--hot); font-weight: 700; }
 .meter { position: relative; height: 10px; display: flex; align-items: center; }
-.track { width: 100%; height: var(--meter-h); border-radius: calc(var(--meter-h) / 2); background: var(--track); overflow: hidden; }
-.fill { position: relative; height: 100%; background: var(--fill); overflow: hidden; }
+/* usage-band's track: #8a8983 at 25%; a per-model row keeps its own track shade. */
+.track { width: 100%; height: var(--meter-h); border-radius: calc(var(--meter-h) / 2); background: rgb(138 137 131 / 0.25); overflow: hidden; }
+.sfab .track { background: var(--sfab-track); }
+.fill { position: relative; height: 100%; overflow: hidden; }
 .hatch {
   position: absolute; left: 0; top: 0; bottom: 0;
-  /* The per-model share keeps the Fable shade inside the 7-day bar, also when the bar turns amber or red. */
-  background: repeating-linear-gradient(135deg, rgb(0 0 0 / 0.45) 0 1.5px, transparent 1.5px 4px), var(--sfab);
+  /* The per-model share: Fable-shade stripes over the row's own fill, so the two colors mix (also when it turns amber or red). */
+  background: repeating-linear-gradient(135deg, var(--sfab) 0 2px, transparent 2px 4px);
 }
 .tick { position: absolute; top: 0; width: 2px; height: 10px; margin-left: -1px; border-radius: 1px; background: var(--text); opacity: 0.75; }
-.s5h { --track: var(--s5h-track); --fill: var(--s5h); }
-.s7d { --track: var(--s7d-track); --fill: var(--s7d); }
-.sfab { --track: var(--sfab-track); --fill: var(--sfab); }
-.meter.warn { --fill: var(--warn); }
-.meter.hot { --fill: var(--hot); }
 .note { font-size: var(--fs-small); color: var(--dim); margin: calc(var(--s1) * -1) 0 0 86px; display: flex; align-items: center; gap: 6px; }
 .swatch-mini {
-  width: 14px; height: 8px; border-radius: 2px; flex: none; position: relative; overflow: hidden; background: var(--fill);
+  width: 14px; height: 8px; border-radius: 2px; flex: none; position: relative; overflow: hidden;
 }
-.swatch-mini.warn { --fill: var(--warn); }
-.swatch-mini.hot { --fill: var(--hot); }
 .swatch-mini .hatch { right: 0; }
 .pace { font-size: var(--fs-small); color: var(--warn-text); font-weight: 500; display: flex; align-items: center; gap: 6px; margin-left: 86px; }
 

@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import parity from "../tests/fixtures/usage-band-parity.json";
-import { labelOk, PALETTE, updatedText } from "./format";
+import { labelOk, meterColor, PALETTE, updatedText } from "./format";
+
+describe("meterColor", () => {
+  // Expected values come from running usage-band's own meterColor (hooks/pills.ts:241).
+  it("matches usage-band: grey below 60%, then amber to orange to red", () => {
+    const cases: [number, string][] = [
+      [0, "#9a988f"], [59.9, "#9a988f"], [60, "#f5b544"], [66, "#f49c3f"],
+      [72.5, "#f2803a"], [80, "#ec5e3d"], [85, "#e8483f"], [100, "#e8483f"],
+    ];
+    for (const [pct, hex] of cases) expect(meterColor(pct)).toBe(hex);
+  });
+});
 
 describe("updatedText", () => {
   const MIN = 60_000;

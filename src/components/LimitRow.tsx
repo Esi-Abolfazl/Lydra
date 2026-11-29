@@ -1,7 +1,9 @@
-import { fmtSpan } from "../format";
+import { fmtSpan, meterColor } from "../format";
 import type { LimitRow as Row, Split } from "../types";
 
-const KIND_CLASS = (kind: string) => (kind === "five_hour" ? "s5h" : kind === "seven_day" ? "s7d" : "sfab");
+const isModelRow = (kind: string) => kind !== "five_hour" && kind !== "seven_day";
+/** usage-band's color by percent; a per-model row (Fable) keeps its own shade below 60% (owner, 2026-11-29). */
+const fillColor = (row: Row) => (isModelRow(row.kind) && row.pct < 60 ? "var(--sfab)" : meterColor(row.pct));
 
 export function splitText(s: Split): string {
   const shares = s.shares.map((x) => `${x.label} ${x.pct}%`);
@@ -14,9 +16,9 @@ function Meter({ row, split }: { row: Row; split: Split | null }) {
   const shared = split ? split.shares.reduce((n, s) => n + s.pct, 0) : 0;
   const hatch = fill > 0 ? Math.min(100, (shared / fill) * 100) : 0;
   return (
-    <div className={`meter ${KIND_CLASS(row.kind)} ${row.alert ?? ""}`}>
+    <div className={`meter${isModelRow(row.kind) ? " sfab" : ""}`}>
       <div className="track">
-        <div className="fill" style={{ width: `${fill}%` }}>
+        <div className="fill" data-testid="fill" style={{ width: `${fill}%`, background: fillColor(row) }}>
           {split && <div className="hatch" data-testid="hatch" style={{ width: `${hatch}%` }} />}
         </div>
       </div>
@@ -36,7 +38,7 @@ export default function LimitRow({ row, split }: { row: Row; split: Split | null
       </div>
       {split && (
         <div className="note">
-          <span className={`swatch-mini ${KIND_CLASS(row.kind)} ${row.alert ?? ""}`}>
+          <span className="swatch-mini" style={{ background: fillColor(row) }}>
             <span className="hatch" style={{ width: "100%" }} />
           </span>
           {splitText(split)}

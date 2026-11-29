@@ -26,11 +26,7 @@
   /* #c08a1e is 2.9:1 on white; text uses a darker step for 4.5:1. */
   --warn-text: light-dark(#8a5f0e, #e9b44c);
   --hot: light-dark(#cf4a34, #ff7a63);
-  --s5h: light-dark(#2f8a5c, #5fe0a0);
-  --s5h-track: light-dark(#d9e8df, #2c3d33);
-  --s7d: light-dark(#6a46d6, #b39cff);
-  --s7d-track: light-dark(#e3def3, #37324d);
-  /* A paler shade of the 7-day purple: Fable is part of the weekly limit, yet stays apart from it. */
+  /* Fable's own shade (owner's pick); 5-hour and 7-day use usage-band's meterColor (format.ts). */
   --sfab: light-dark(#9a7fe6, #d6caff);
   --sfab-track: light-dark(#ece7fa, #3d3852);
   --focus: light-dark(#2563eb, #8fb4ff);
