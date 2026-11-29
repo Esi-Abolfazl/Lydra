@@ -26,7 +26,6 @@ pub fn run() {
         }));
     }
     let app = builder
-        // The key and endpoint in tauri.conf.json are placeholders until task 4.1: checks fail and are logged.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())

@@ -4,7 +4,7 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
-## [Unreleased]
+## [0.1.0]
 
 ## What's new
 

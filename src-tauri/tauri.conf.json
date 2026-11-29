@@ -26,7 +26,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "PLACEHOLDER-replace-with-the-public-key-from-task-4.1",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNGRTgxMjRCMEVDRDQ5NzEKUldSeFNjME9TeExvUHp5TDdYUm56aVBYNWlzL2xTalVLRjJsb1ZVRnNSRkF1OTNDRk5lWlFOamsK",
       "endpoints": [
         "https://github.com/Esi-Abolfazl/Lydra/releases/latest/download/latest.json"
       ]

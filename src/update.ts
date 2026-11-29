@@ -1,6 +1,5 @@
 // Updater wiring, as Qanary `update.ts` (pinned handle, installed-handle memory). Settings decides whether the
-// automatic round runs. tauri.conf.json holds a placeholder key and endpoint until task 4.1, so a check fails and is
-// logged to the backend log, never thrown.
+// automatic round runs. A failed check (no release yet, offline, bad signature) is logged to the backend log, never thrown.
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 

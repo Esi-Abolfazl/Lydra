@@ -39,7 +39,7 @@ Lydra never reads, copies, stores or sends Claude tokens or cookies.
 ## Releases
 
 - `.github/workflows/release.yml` runs on a `v*` tag. It checks the tag against `package.json`, `Cargo.toml` and `tauri.conf.json`, then builds and publishes.
-- **The release fails until task 4.1 is done.** `tauri.conf.json` holds a placeholder updater pubkey. The repo secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` do not exist yet. Do not tag until the owner has replaced the pubkey and added both secrets.
+- The updater pubkey in `tauri.conf.json` is the owner's minisign key `3FE8124B0ECD4971`. A release needs the repo secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (check with `gh secret list -R Esi-Abolfazl/Lydra`; names only). Never tag without both.
 - `createUpdaterArtifacts` is on, so a local `pnpm tauri build` with bundles also needs `TAURI_SIGNING_PRIVATE_KEY` set.
 
 ## Rules for every phase
