@@ -357,16 +357,18 @@ pub fn sync_records(pairs: &[Pair], ctx: &Ctx, c: &mut Counts) -> io::Result<()>
                 (data, !same)
             } else {
                 let data = to_dst(&reads[src_i].as_ref().unwrap().0);
-                (
-                    data,
-                    !updated || secs(newest) - secs(mtime(&dst)?) > MTIME_SLACK,
-                )
+                // Equal bytes need no write: a newer mtime alone would hold a running root unconverged forever.
+                let same = updated && fs::read(&dst).ok().as_deref() == Some(&data[..]);
+                let newer = !updated || secs(newest) - secs(mtime(&dst)?) > MTIME_SLACK;
+                (data, newer && !same)
             };
             if write {
                 if updated && ctx.is_running(&dst_pair.root) {
                     converged = false;
+                    c.deferred += 1;
                     ctx.say(&format!(
-                        "update deferred: {} running",
+                        "update of {} deferred: {} running",
+                        dst.display(),
                         dst_pair.root.display()
                     ));
                     continue;
@@ -850,6 +852,18 @@ mod tests {
     }
 
     #[test]
+    fn without_a_base_equal_bytes_with_a_newer_mtime_need_no_write_even_into_a_running_root() {
+        let e = env();
+        let pa = rec(&e.a, "q", json!({"title": "same"}));
+        let pb = rec(&e.b, "q", json!({"title": "same"}));
+        set_mtime(&pa, NOW - 100.0);
+        set_mtime(&pb, NOW);
+        let (c, _) = e.go(&[&e.ra]);
+        assert_eq!((c.updated, c.deferred), (0, 0));
+        assert!(e.base("personal", "q").exists(), "equal folders converge");
+    }
+
+    #[test]
     fn without_a_base_the_newest_whole_record_wins_and_bases_are_saved() {
         let e = env();
         let pa = rec(&e.a, "n", json!({"title": "old", "onlyA": 1}));
@@ -923,7 +937,8 @@ mod tests {
             json!({"title": "old", "lastActivityAt": 2}),
             NOW - 10.0,
         );
-        e.go(&[&e.ra]);
+        let (c, _) = e.go(&[&e.ra]);
+        assert_eq!(c.deferred, 1, "a deferred update is counted");
         assert_eq!(
             read(&e.a.join("local_r.json"))["lastActivityAt"],
             1,
