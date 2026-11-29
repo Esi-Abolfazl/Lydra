@@ -1,6 +1,8 @@
 //! Everything that knows Claude desktop's folder layout. No UI, no Tauri, no implicit $HOME:
 //! every path comes in through `SyncPaths`, the accounts, or a parameter.
 pub mod accounts;
+pub mod frames;
+pub mod limits;
 pub mod process;
 pub mod records;
 pub mod resolve;
@@ -8,6 +10,7 @@ pub mod runctl;
 pub mod scratch;
 #[cfg(test)]
 pub mod testutil;
+pub mod usage_history;
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;

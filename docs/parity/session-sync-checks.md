@@ -96,32 +96,32 @@ Rust column: the test that covers it, or `not ported: <reason>`. Run one with `c
 | 87 | 1262 | 3 accounts: open launches the third by id | not ported: owned by plan task 3.4 open flow (later phase) |
 | 88 | 1264 | open: unknown id errors cleanly | not ported: owned by plan task 3.4 open flow (later phase) |
 | 89 | 1267 | real accounts.json: schema | not ported: reads the real agent-setup accounts.json; Lydra tests never touch real files (import is covered by claude::accounts::tests::imports_agent_setup_accounts_once) |
-| 90 | 1277 | limits path honours CLAUDE_CONFIG_DIR | not ported: owned by plan task 2.1 usage-band limits path (later phase) |
-| 91 | 1279 | limits path defaults to ~/.claude | not ported: owned by plan task 2.1 usage-band limits path (later phase) |
+| 90 | 1277 | limits path honours CLAUDE_CONFIG_DIR | claude::limits::tests::paths_honour_the_config_dir_and_default_to_dot_claude |
+| 91 | 1279 | limits path defaults to ~/.claude | claude::limits::tests::paths_honour_the_config_dir_and_default_to_dot_claude |
 | 92 | 1281 | accounts: parsed from the accounts file in order | claude::accounts::tests::parsed_in_order_and_roundtrip |
-| 93 | 1282 | accounts: color and solid, solid defaults to a darker shade | not ported: owned by plan task 2.3 frames (color and solid) (later phase) |
-| 94 | 1286 | json: 5h 22% with 1h29m left: mark 70.3333, no pace warning | not ported: owned by plan task 2.1 limits (later phase) |
-| 95 | 1287 | json: 5h 90% at mark 50: full in 1000000 ms, hot | not ported: owned by plan task 2.1 limits (later phase) |
-| 96 | 1288 | json: 5h 40% at mark 30: pace gives warn | not ported: owned by plan task 2.1 limits (later phase) |
-| 97 | 1289 | json: level thresholds 60 and 85, 168 h span | not ported: owned by plan task 2.1 limits (later phase) |
-| 98 | 1291 | json: no resetsAt | not ported: owned by plan task 2.1 limits (later phase) |
-| 99 | 1302 | json: account shape | not ported: owned by plan task 2.1 limits (later phase) |
-| 100 | 1304 | json: limit order and fields | not ported: owned by plan task 2.1 limits (later phase) |
-| 101 | 1306 | json: split and weekly alert | not ported: owned by plan task 2.1 limits (later phase) |
-| 102 | 1307 | json: unreadable file | not ported: owned by plan task 2.1 limits (later phase) |
-| 103 | 1311 | json: past-reset windows dropped, 5h included | not ported: owned by plan task 2.1 limits (later phase) |
-| 104 | 1314 | json: stale reading has no pace; fallback label title-cases each word | not ported: owned by plan task 2.1 limits (later phase) |
-| 105 | 1319 | f'json: staleness boundary at={at_}' | not ported: owned by plan task 2.1 limits (later phase) |
-| 106 | 1321 | json: non-finite percent rejected | not ported: owned by plan task 2.1 limits (later phase) |
-| 107 | 1323 | json: huge number rejected | not ported: owned by plan task 2.1 limits (later phase) |
-| 108 | 1325 | json: no_data | not ported: owned by plan task 2.1 limits (later phase) |
-| 109 | 1328 | frame: status seeds the file from accounts.json | not ported: owned by plan task 2.3 frames (later phase) |
-| 110 | 1331 | frame: status reads the file over accounts.json | not ported: owned by plan task 2.3 frames (later phase) |
-| 111 | 1332 | frame: --frame without a label keeps label and side | not ported: owned by plan task 2.3 frames (later phase) |
-| 112 | 1333 | frame: --frame writes label and color | not ported: owned by plan task 2.3 frames (later phase) |
-| 113 | 1334 | frame: bad color, label or account is refused | not ported: owned by plan task 2.3 frames (later phase) |
-| 114 | 1337 | frame: invalid file ignored (falls back to accounts.json) and not overwritten | not ported: owned by plan task 2.3 frames (later phase) |
-| 115 | 1339 | frame: --frame creates a missing file, side right | not ported: owned by plan task 2.3 frames (later phase) |
+| 93 | 1282 | accounts: color and solid, solid defaults to a darker shade | claude::frames::tests::palette_and_strip_shade_match_the_parity_fixture (the strip shade; the accounts file carries no color in Lydra) |
+| 94 | 1286 | json: 5h 22% with 1h29m left: mark 70.3333, no pace warning | claude::limits::tests::matches_the_parity_fixture (case: 5h 22% with 1h29m left) |
+| 95 | 1287 | json: 5h 90% at mark 50: full in 1000000 ms, hot | claude::limits::tests::matches_the_parity_fixture (case: 5h 90% at mark 50) |
+| 96 | 1288 | json: 5h 40% at mark 30: pace gives warn | claude::limits::tests::matches_the_parity_fixture (case: 5h 40% at mark 30) |
+| 97 | 1289 | json: level thresholds 60 and 85, 168 h span | claude::limits::tests::matches_the_parity_fixture (cases: level 60, 59, 85 and the 168 h span) |
+| 98 | 1291 | json: no resetsAt | claude::limits::tests::matches_the_parity_fixture (case: no resetsAt) |
+| 99 | 1302 | json: account shape | claude::limits::tests::matches_the_parity_fixture (full file case: state, at, plan; label, side and newCount belong to task 3.1 status) |
+| 100 | 1304 | json: limit order and fields | claude::limits::tests::matches_the_parity_fixture (case: full file, order 5-hour, Fable, 7-day) |
+| 101 | 1306 | json: split and weekly alert | claude::limits::tests::matches_the_parity_fixture (cases: full file split, split rest rounded once, two shares: Opus 3%, Fable 7%, other 40%, no share, no split) |
+| 102 | 1307 | json: unreadable file | claude::limits::tests::matches_the_parity_fixture (case: unreadable file) and claude::limits::tests::read_reports_no_data_for_a_missing_file_and_reads_a_real_one |
+| 103 | 1311 | json: past-reset windows dropped, 5h included | claude::limits::tests::matches_the_parity_fixture (case: past-reset windows dropped) |
+| 104 | 1314 | json: stale reading has no pace; fallback label title-cases each word | claude::limits::tests::matches_the_parity_fixture (cases: stale reading, fallback label, non-number at is stale, duplicate kinds keep the first live entry); no_data for an empty list or unknown kinds is in the same test |
+| 105 | 1319 | f'json: staleness boundary at={at_}' | claude::limits::tests::matches_the_parity_fixture (cases: staleness boundary 179999, 180000, no at) |
+| 106 | 1321 | json: non-finite percent rejected | claude::limits::tests::json_without_a_finite_number_is_unreadable |
+| 107 | 1323 | json: huge number rejected | claude::limits::tests::json_without_a_finite_number_is_unreadable |
+| 108 | 1325 | json: no_data | claude::limits::tests::read_reports_no_data_for_a_missing_file_and_reads_a_real_one |
+| 109 | 1328 | frame: status seeds the file from accounts.json | claude::frames::tests::seeding_is_explicit_writes_once_and_never_overwrites (Lydra seeds by an explicit call; reading never writes: claude::frames::tests::reading_a_missing_or_invalid_frame_never_writes) |
+| 110 | 1331 | frame: status reads the file over accounts.json | claude::frames::tests::frame_files_match_the_parity_fixture (a valid file is read; choosing it over accounts.json is task 3.1 status) |
+| 111 | 1332 | frame: --frame without a label keeps label and side | claude::frames::tests::set_keeps_label_and_side_or_refuses |
+| 112 | 1333 | frame: --frame writes label and color | claude::frames::tests::set_keeps_label_and_side_or_refuses |
+| 113 | 1334 | frame: bad color, label or account is refused | claude::frames::tests::set_keeps_label_and_side_or_refuses (bad color and label; an unknown account is task 3.1 and 3.4, by id) |
+| 114 | 1337 | frame: invalid file ignored (falls back to accounts.json) and not overwritten | claude::frames::tests::reading_a_missing_or_invalid_frame_never_writes (falling back to accounts.json is task 3.1 status) |
+| 115 | 1339 | frame: --frame creates a missing file, side right | claude::frames::tests::set_keeps_label_and_side_or_refuses (missing file, side right) |
 | 116 | 1341 | proc_start of this process is within 1 s of now | claude::process::tests::exact_start_of_this_process_is_close_to_the_sysinfo_start (macOS only) |
 
 ## Review fixes with no Python row

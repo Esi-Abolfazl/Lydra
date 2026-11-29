@@ -79,3 +79,17 @@ pub fn running_of(roots: &[&Path]) -> BTreeSet<PathBuf> {
 }
 
 pub const NOW: f64 = 1_800_000_000.0;
+
+/// The parity fixture shared with usage-band's repo (`tests/fixtures/usage-band-parity.json`).
+pub fn parity() -> Value {
+    fixture("usage-band-parity.json")
+}
+
+pub fn fixture(name: &str) -> Value {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("tests")
+        .join("fixtures")
+        .join(name);
+    serde_json::from_slice(&fs::read(p).unwrap()).unwrap()
+}
