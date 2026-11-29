@@ -20,8 +20,8 @@ decision rather than an obvious choice.>
 
 ## Consequences
 
-## **Positive:**
+**Positive:**
 
-## **Negative / accepted trade-offs:**
+**Negative / accepted trade-offs:**
 
-## **Follow-ups:**
+**Follow-ups:**
