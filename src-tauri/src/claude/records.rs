@@ -4,10 +4,11 @@ use super::{
     first_free, lexists, move_path, mtime, root_key, secs, tmp_sibling, utc_stamp,
     write_bytes_atomic, Counts, Ctx, Pair, MTIME_SLACK,
 };
+use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub fn uuids(folders: &[&Path]) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
@@ -186,11 +187,76 @@ fn change_time(p: &Path) -> f64 {
         .unwrap_or(f64::MAX)
 }
 
+fn base_path(ctx: &Ctx, id: &str, local: &str) -> PathBuf {
+    ctx.paths.bases().join(id).join(local)
+}
+
+type Side = (Map<String, Value>, filetime::FileTime, Vec<u8>);
+
+fn activity(m: &Map<String, Value>) -> f64 {
+    m.get("lastActivityAt")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0)
+}
+
+/// Three-way merge per top-level key. Every side and the base are in the destination's path form, so a key
+/// differs from the base only when that side changed it (scratch paths were already mapped per account).
+/// Several changers: the greater `lastActivityAt` wins, then the newer file. Returns the bytes to write:
+/// a side's own bytes when it equals the result, else the result serialized in the start side's key order.
+fn merge(base: &Map<String, Value>, sides: &[Side], start: usize) -> Vec<u8> {
+    let order = std::iter::once(start).chain((0..sides.len()).filter(|&i| i != start));
+    let mut keys: Vec<&String> = vec![];
+    for i in order {
+        for k in sides[i].0.keys() {
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
+        }
+    }
+    let mut out = Map::new();
+    for k in keys {
+        let changed = (0..sides.len()).filter(|&i| sides[i].0.get(k) != base.get(k));
+        let win = changed.fold(None::<usize>, |w, i| match w {
+            Some(w)
+                if (activity(&sides[i].0), sides[i].1) <= (activity(&sides[w].0), sides[w].1) =>
+            {
+                Some(w)
+            }
+            _ => Some(i),
+        });
+        if let Some(v) = sides[win.unwrap_or(start)].0.get(k) {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    sides
+        .iter()
+        .enumerate()
+        .min_by_key(|(i, _)| (*i != start) as u8)
+        .into_iter()
+        .chain(sides.iter().enumerate())
+        .find(|(_, s)| s.0 == out)
+        .map(|(_, s)| s.2.clone())
+        .unwrap_or_else(|| serde_json::to_vec(&out).unwrap_or_default())
+}
+
+fn save_base(
+    ctx: &Ctx,
+    id: &str,
+    local: &str,
+    data: &[u8],
+    mt: filetime::FileTime,
+) -> io::Result<()> {
+    let p = base_path(ctx, id, local);
+    fs::create_dir_all(p.parent().unwrap())?;
+    write_bytes_atomic(data, mt, &p)
+}
+
 /// Copies, updates and deletes records between the resolved roots.
 /// - Delete wins: the record moves to `removed/`, never unlinked. The move waits while its root runs.
-/// - Newest mtime wins (1 s slack). An update into a running root waits; a missing record is still copied in.
-/// - shortcut: the whole record wins, so a session changed in two windows loses the older side's fields; field merge is issue #1
-///   (backed up 30 days). Upgrade to a field-level merge: handoff 2026-11-26-session-sync-field-merge.
+/// - Update: a three-way merge per top-level key against the base each folder held after the last pass
+///   (`bases/<account id>/`), so a rename in one account and a new turn in another both survive. An update into a
+///   running root waits; a missing record is still copied in.
+/// - Without a base (first pass, older sessions) the newest mtime wins the whole record (1 s slack), then bases are saved.
 pub fn sync_records(pairs: &[Pair], ctx: &Ctx, c: &mut Counts) -> io::Result<()> {
     let folders: Vec<&Path> = pairs.iter().map(|p| p.folder.as_path()).collect();
     let rts: Vec<_> = pairs.iter().map(|p| p.root.clone()).collect();
@@ -224,63 +290,125 @@ pub fn sync_records(pairs: &[Pair], ctx: &Ctx, c: &mut Counts) -> io::Result<()>
                         move_path(&rec, &target)?;
                     }
                 }
+                if !ctx.dry {
+                    let _ = fs::remove_file(base_path(ctx, &p.id, &local));
+                }
             }
             continue;
         }
-        let mut best: Option<(filetime::FileTime, &Pair)> = None;
-        for p in pairs {
-            if let Ok(m) = mtime(&p.folder.join(&local)) {
-                if best.is_none_or(|(b, _)| m > b) {
-                    best = Some((m, p));
+        let reads: Vec<Option<(Vec<u8>, filetime::FileTime)>> = pairs
+            .iter()
+            .map(|p| {
+                let f = p.folder.join(&local);
+                Some((fs::read(&f).ok()?, mtime(&f).ok()?))
+            })
+            .collect();
+        let mut best: Option<(filetime::FileTime, usize)> = None;
+        for (i, r) in reads.iter().enumerate() {
+            if let Some((_, m)) = r {
+                if best.is_none_or(|(b, _)| *m > b) {
+                    best = Some((*m, i));
                 }
             }
         }
-        let Some((newest, src_pair)) = best else {
+        let Some((newest, src_i)) = best else {
             continue;
         };
-        let src = src_pair.folder.join(&local);
-        for dst_pair in pairs {
+        let src = pairs[src_i].folder.join(&local);
+        let stem = format!("local_{u}");
+        // A base is the state every folder agreed on, so bases advance only when no folder was left out
+        // (a running root, an invalid record, a slack skip): saving one early would read the laggard as a change.
+        let mut targets: Vec<(&Pair, Vec<u8>)> = vec![];
+        let mut converged = true;
+        for (di, dst_pair) in pairs.iter().enumerate() {
             let dst = dst_pair.folder.join(&local);
-            let updated = dst.exists();
-            if updated && secs(newest) - secs(mtime(&dst)?) <= MTIME_SLACK {
-                continue;
-            }
-            if updated && ctx.is_running(&dst_pair.root) {
+            let updated = reads[di].is_some();
+            let to_dst = |raw: &[u8]| rewrite_record(raw, &rts, &dst_pair.root, &dst_pair.folder);
+            let base = fs::read(base_path(ctx, &dst_pair.id, &local))
+                .ok()
+                .and_then(|b| match parse_lenient(&b) {
+                    Some(Value::Object(o)) => Some(o),
+                    _ => None,
+                });
+            let (data, write) = if let Some(base) = base {
+                let sides: Vec<Side> = reads
+                    .iter()
+                    .flatten()
+                    .filter_map(|(raw, m)| {
+                        let d = to_dst(raw);
+                        match valid_bytes(&d, &stem).then(|| parse_lenient(&d)).flatten() {
+                            Some(Value::Object(o)) => Some((o, *m, d)),
+                            _ => None,
+                        }
+                    })
+                    .collect();
+                let own = reads[di]
+                    .as_ref()
+                    .and_then(|(raw, _)| sides.iter().position(|s| s.2 == to_dst(raw)));
+                let Some(start) = own.or_else(|| (0..sides.len()).max_by_key(|&i| sides[i].1))
+                else {
+                    c.invalid += 1;
+                    converged = false;
+                    ctx.say(&format!("skip invalid {}", src.display()));
+                    continue;
+                };
+                let data = merge(&base, &sides, start);
+                let same = updated && fs::read(&dst).ok().as_deref() == Some(&data[..]);
+                (data, !same)
+            } else {
+                let data = to_dst(&reads[src_i].as_ref().unwrap().0);
+                (
+                    data,
+                    !updated || secs(newest) - secs(mtime(&dst)?) > MTIME_SLACK,
+                )
+            };
+            if write {
+                if updated && ctx.is_running(&dst_pair.root) {
+                    converged = false;
+                    ctx.say(&format!(
+                        "update deferred: {} running",
+                        dst_pair.root.display()
+                    ));
+                    continue;
+                }
+                if !valid_bytes(&data, &stem) {
+                    c.invalid += 1;
+                    converged = false;
+                    ctx.say(&format!("skip invalid {}", src.display()));
+                    continue;
+                }
                 ctx.say(&format!(
-                    "update deferred: {} running",
-                    dst_pair.root.display()
+                    "{} {} to {}",
+                    if updated { "update" } else { "copy" },
+                    src.display(),
+                    dst.display()
                 ));
-                continue;
+                if updated {
+                    c.updated += 1;
+                } else {
+                    c.copied += 1;
+                }
+                if ctx.dry {
+                    continue;
+                }
+                if updated {
+                    backup_record(ctx, &dst_pair.id, &dst, &u)?;
+                } else {
+                    ctx.written
+                        .borrow_mut()
+                        .push((root_key(&dst_pair.root), u.clone()));
+                }
+                write_bytes_atomic(&data, newest, &dst)?;
             }
-            let mt = mtime(&src)?;
-            let data = rewrite_record(&fs::read(&src)?, &rts, &dst_pair.root, &dst_pair.folder);
-            if !valid_bytes(&data, &format!("local_{u}")) {
-                c.invalid += 1;
-                ctx.say(&format!("skip invalid {}", src.display()));
-                continue;
+            if ctx.dry || fs::read(&dst).ok().as_deref() != Some(&data[..]) {
+                converged = false;
             }
-            ctx.say(&format!(
-                "{} {} to {}",
-                if updated { "update" } else { "copy" },
-                src.display(),
-                dst.display()
-            ));
-            if updated {
-                c.updated += 1;
-            } else {
-                c.copied += 1;
+            targets.push((dst_pair, data));
+        }
+        if converged && !ctx.dry && targets.len() == pairs.len() {
+            for (p, data) in &targets {
+                save_base(ctx, &p.id, &local, data, newest)?;
             }
-            if ctx.dry {
-                continue;
-            }
-            if updated {
-                backup_record(ctx, &dst_pair.id, &dst, &u)?;
-            } else {
-                ctx.written
-                    .borrow_mut()
-                    .push((root_key(&dst_pair.root), u.clone()));
-            }
-            write_bytes_atomic(&data, mt, &dst)?;
         }
     }
     Ok(())
@@ -639,5 +767,240 @@ mod tests {
             br#"{"sessionId":"local_1","t":"\ud83d"#,
             "local_1"
         ));
+    }
+
+    // --- three-way merge (issue #1) ---
+
+    impl Env {
+        fn base(&self, id: &str, u: &str) -> PathBuf {
+            self.paths.bases().join(id).join(format!("local_{u}.json"))
+        }
+        /// Both folders hold the same record and a pass has synced it (bases saved).
+        fn synced(&self, u: &str, extra: serde_json::Value) {
+            for d in [&self.a, &self.b] {
+                set_mtime(&rec(d, u, extra.clone()), NOW - 100.0);
+            }
+            self.go(&[]);
+            assert!(self.base("personal", u).exists() && self.base("company", u).exists());
+        }
+        fn edit(&self, d: &Path, u: &str, extra: serde_json::Value, at: f64) {
+            set_mtime(&rec(d, u, extra), at);
+        }
+    }
+
+    #[test]
+    fn a_rename_in_one_account_and_a_new_turn_in_the_other_both_survive() {
+        let e = env();
+        e.synced(
+            "m",
+            json!({"title": "old", "lastActivityAt": 100, "completedTurns": 1}),
+        );
+        e.edit(
+            &e.a,
+            "m",
+            json!({"title": "new", "lastActivityAt": 100, "completedTurns": 1}),
+            NOW - 50.0,
+        );
+        e.edit(
+            &e.b,
+            "m",
+            json!({"title": "old", "lastActivityAt": 200, "completedTurns": 2}),
+            NOW - 10.0,
+        );
+        e.go(&[]);
+        for d in [&e.a, &e.b] {
+            let r = read(&d.join("local_m.json"));
+            assert_eq!(r["title"], "new");
+            assert_eq!(r["lastActivityAt"], 200);
+            assert_eq!(r["completedTurns"], 2);
+        }
+        let (a, b) = (
+            fs::read(e.a.join("local_m.json")).unwrap(),
+            fs::read(e.b.join("local_m.json")).unwrap(),
+        );
+        assert_eq!(fs::read(e.base("personal", "m")).unwrap(), a);
+        assert_eq!(fs::read(e.base("company", "m")).unwrap(), b);
+    }
+
+    #[test]
+    fn the_same_key_changed_on_both_sides_goes_to_the_greater_last_activity() {
+        let e = env();
+        e.synced("k", json!({"title": "t", "lastActivityAt": 100}));
+        e.edit(
+            &e.a,
+            "k",
+            json!({"title": "a", "lastActivityAt": 300, "x": 1}),
+            NOW - 50.0,
+        );
+        e.edit(
+            &e.b,
+            "k",
+            json!({"title": "b", "lastActivityAt": 200, "y": 2}),
+            NOW - 10.0,
+        );
+        e.go(&[]);
+        for d in [&e.a, &e.b] {
+            let r = read(&d.join("local_k.json"));
+            assert_eq!(
+                (&r["title"], &r["lastActivityAt"]),
+                (&json!("a"), &json!(300))
+            );
+            assert_eq!((&r["x"], &r["y"]), (&json!(1), &json!(2)));
+        }
+    }
+
+    #[test]
+    fn without_a_base_the_newest_whole_record_wins_and_bases_are_saved() {
+        let e = env();
+        let pa = rec(&e.a, "n", json!({"title": "old", "onlyA": 1}));
+        let pb = rec(&e.b, "n", json!({"title": "new"}));
+        set_mtime(&pa, NOW - 100.0);
+        set_mtime(&pb, NOW);
+        e.go(&[]);
+        assert_eq!(read(&pa), read(&pb));
+        assert!(read(&pa).get("onlyA").is_none());
+        assert_eq!(
+            fs::read(e.base("personal", "n")).unwrap(),
+            fs::read(&pa).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_scratch_path_keeps_each_accounts_own_form_after_a_merge() {
+        let e = env();
+        let area_a = crate::claude::scratch::area(&e.ra, &e.a).join("scratch-s1");
+        let area_b = crate::claude::scratch::area(&e.rb, &e.b).join("scratch-s1");
+        e.edit(
+            &e.a,
+            "s",
+            json!({"title": "old", "cwd": area_a, "lastActivityAt": 1}),
+            NOW - 100.0,
+        );
+        e.go(&[]);
+        assert_eq!(read(&e.b.join("local_s.json"))["cwd"], json!(area_b));
+        e.edit(
+            &e.a,
+            "s",
+            json!({"title": "new", "cwd": area_a, "lastActivityAt": 1}),
+            NOW - 50.0,
+        );
+        let b = read(&e.b.join("local_s.json"));
+        e.edit(
+            &e.b,
+            "s",
+            json!({"title": "old", "cwd": area_b, "lastActivityAt": 2, "n": b["n"]}),
+            NOW - 10.0,
+        );
+        e.go(&[]);
+        let (ra, rb) = (
+            read(&e.a.join("local_s.json")),
+            read(&e.b.join("local_s.json")),
+        );
+        assert_eq!((&ra["title"], &rb["title"]), (&json!("new"), &json!("new")));
+        assert_eq!(ra["cwd"], json!(area_a));
+        assert_eq!(rb["cwd"], json!(area_b));
+        assert_eq!(
+            (&ra["lastActivityAt"], &rb["lastActivityAt"]),
+            (&json!(2), &json!(2))
+        );
+    }
+
+    #[test]
+    fn a_running_destination_defers_a_pending_merge_and_keeps_its_base() {
+        let e = env();
+        e.synced("r", json!({"title": "old", "lastActivityAt": 1}));
+        let base_a = fs::read(e.base("personal", "r")).unwrap();
+        e.edit(
+            &e.a,
+            "r",
+            json!({"title": "new", "lastActivityAt": 1}),
+            NOW - 50.0,
+        );
+        e.edit(
+            &e.b,
+            "r",
+            json!({"title": "old", "lastActivityAt": 2}),
+            NOW - 10.0,
+        );
+        e.go(&[&e.ra]);
+        assert_eq!(
+            read(&e.a.join("local_r.json"))["lastActivityAt"],
+            1,
+            "deferred"
+        );
+        assert_eq!(
+            read(&e.b.join("local_r.json"))["title"],
+            "new",
+            "idle side merges"
+        );
+        assert_eq!(
+            fs::read(e.base("personal", "r")).unwrap(),
+            base_a,
+            "base_D unchanged"
+        );
+        e.go(&[]);
+        let ra = read(&e.a.join("local_r.json"));
+        assert_eq!(
+            (&ra["title"], &ra["lastActivityAt"]),
+            (&json!("new"), &json!(2))
+        );
+        assert_eq!(
+            fs::read(e.base("personal", "r")).unwrap(),
+            fs::read(e.a.join("local_r.json")).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_delete_marker_removes_the_bases() {
+        let e = env();
+        e.synced("d", json!({"title": "x"}));
+        fs::write(e.a.join("deleted_d"), "1").unwrap();
+        e.go(&[]);
+        assert!(!e.base("personal", "d").exists() && !e.base("company", "d").exists());
+    }
+
+    #[test]
+    fn dry_run_writes_no_record_and_no_base() {
+        let e = env();
+        e.synced("q", json!({"title": "old", "lastActivityAt": 1}));
+        let base_a = fs::read(e.base("personal", "q")).unwrap();
+        e.edit(
+            &e.a,
+            "q",
+            json!({"title": "new", "lastActivityAt": 1}),
+            NOW - 50.0,
+        );
+        e.edit(
+            &e.b,
+            "q",
+            json!({"title": "old", "lastActivityAt": 2}),
+            NOW - 10.0,
+        );
+        rec(&e.a, "fresh", json!({}));
+        let (a, b) = (
+            fs::read(e.a.join("local_q.json")).unwrap(),
+            fs::read(e.b.join("local_q.json")).unwrap(),
+        );
+        let mut ctx = Ctx::new(&e.paths, NOW, &quiet);
+        ctx.dry = true;
+        sync_records(&e.pairs(), &ctx, &mut Counts::default()).unwrap();
+        assert_eq!(fs::read(e.a.join("local_q.json")).unwrap(), a);
+        assert_eq!(fs::read(e.b.join("local_q.json")).unwrap(), b);
+        assert!(!e.b.join("local_fresh.json").exists());
+        assert!(!e.base("personal", "fresh").exists() && !e.base("company", "fresh").exists());
+        assert_eq!(fs::read(e.base("personal", "q")).unwrap(), base_a);
+    }
+
+    #[test]
+    fn a_pass_with_nothing_changed_writes_nothing_even_when_mtimes_differ() {
+        let e = env();
+        e.synced("z", json!({"title": "same"}));
+        let (pa, pb) = (e.a.join("local_z.json"), e.b.join("local_z.json"));
+        set_mtime(&pa, NOW - 500.0);
+        set_mtime(&pb, NOW);
+        let c = e.go(&[]).0;
+        assert!(!c.any(), "content compare, not mtime");
+        assert_eq!(get_mtime(&pa), NOW - 500.0);
+        assert!(!e.paths.overwritten().exists());
     }
 }

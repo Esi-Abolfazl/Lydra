@@ -138,3 +138,18 @@ Checks added after review of the Rust core. They cover behaviour the Python self
 | F5 root keys are real paths | sync::tests::a_trailing_slash_or_symlinked_data_dir_keeps_the_resolved_before_rule; claude::accounts::tests::load_trims_a_trailing_slash_from_the_data_dir |
 | F6 written saved after the record step | sync::tests::a_later_step_error_keeps_the_written_entries |
 | F7 Windows birth time | not tested: Windows only, see the `shortcut:` comment on `change_time` |
+
+## Three-way record merge (issue #1)
+
+Lydra goes past the Python script here. Python keeps whole-record-wins; Lydra merges per top-level key against the base each folder held after the last pass. Newest-wins stays as the fallback when no base exists.
+
+| Behaviour | Rust test |
+|---|---|
+| A rename in one account and a new turn in the other both survive | claude::records::tests::a_rename_in_one_account_and_a_new_turn_in_the_other_both_survive |
+| One key changed on both sides goes to the greater `lastActivityAt` | claude::records::tests::the_same_key_changed_on_both_sides_goes_to_the_greater_last_activity |
+| No base: newest whole record wins, then bases are saved | claude::records::tests::without_a_base_the_newest_whole_record_wins_and_bases_are_saved |
+| Scratch paths keep each account's own form | claude::records::tests::a_scratch_path_keeps_each_accounts_own_form_after_a_merge |
+| A running destination defers the merge and keeps its base | claude::records::tests::a_running_destination_defers_a_pending_merge_and_keeps_its_base |
+| A delete marker removes the bases | claude::records::tests::a_delete_marker_removes_the_bases |
+| Dry run writes no record and no base | claude::records::tests::dry_run_writes_no_record_and_no_base |
+| An unchanged pass writes nothing (content compare) | claude::records::tests::a_pass_with_nothing_changed_writes_nothing_even_when_mtimes_differ |

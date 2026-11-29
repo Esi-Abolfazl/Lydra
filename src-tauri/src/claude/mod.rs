@@ -44,6 +44,10 @@ impl SyncPaths {
     pub fn overwritten(&self) -> PathBuf {
         self.state_dir.join("overwritten")
     }
+    /// `bases/<account id>/local_<u>.json`: the bytes a folder held after the last pass that synced the session.
+    pub fn bases(&self) -> PathBuf {
+        self.state_dir.join("bases")
+    }
     pub fn dupes(&self) -> PathBuf {
         self.state_dir.join("scratch-dupes")
     }
