@@ -189,7 +189,7 @@ fn change_time(p: &Path) -> f64 {
 /// Copies, updates and deletes records between the resolved roots.
 /// - Delete wins: the record moves to `removed/`, never unlinked. The move waits while its root runs.
 /// - Newest mtime wins (1 s slack). An update into a running root waits; a missing record is still copied in.
-/// - shortcut: the whole record wins, so a session changed in two windows loses the older side's fields
+/// - shortcut: the whole record wins, so a session changed in two windows loses the older side's fields; field merge is issue #1
 ///   (backed up 30 days). Upgrade to a field-level merge: handoff 2026-11-26-session-sync-field-merge.
 pub fn sync_records(pairs: &[Pair], ctx: &Ctx, c: &mut Counts) -> io::Result<()> {
     let folders: Vec<&Path> = pairs.iter().map(|p| p.folder.as_path()).collect();
