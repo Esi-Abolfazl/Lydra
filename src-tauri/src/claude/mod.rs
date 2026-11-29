@@ -1,0 +1,288 @@
+//! Everything that knows Claude desktop's folder layout. No UI, no Tauri, no implicit $HOME:
+//! every path comes in through `SyncPaths`, the accounts, or a parameter.
+pub mod accounts;
+pub mod process;
+pub mod records;
+pub mod resolve;
+pub mod runctl;
+pub mod scratch;
+#[cfg(test)]
+pub mod testutil;
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+
+pub const MTIME_SLACK: f64 = 1.0;
+pub const KEEP_SECS: f64 = 30.0 * 86400.0;
+
+/// Where Lydra keeps its own files, and the two outside folders the core touches.
+#[derive(Clone, Debug)]
+pub struct SyncPaths {
+    /// Lydra state: `state.json`, `sync.lock`, `sync.log`, `removed/`, `overwritten/`, `scratch-dupes/`.
+    pub state_dir: PathBuf,
+    /// The old agent-setup lock (`session-sync.lock`). Lydra holds it too, so it never runs beside the old sync.
+    pub old_lock: PathBuf,
+    /// Claude Code's chat folders (`~/.claude/projects`).
+    pub claude_projects: PathBuf,
+}
+
+impl SyncPaths {
+    pub fn state_file(&self) -> PathBuf {
+        self.state_dir.join("state.json")
+    }
+    pub fn lock_file(&self) -> PathBuf {
+        self.state_dir.join("sync.lock")
+    }
+    pub fn log_file(&self) -> PathBuf {
+        self.state_dir.join("sync.log")
+    }
+    pub fn removed(&self) -> PathBuf {
+        self.state_dir.join("removed")
+    }
+    pub fn overwritten(&self) -> PathBuf {
+        self.state_dir.join("overwritten")
+    }
+    pub fn dupes(&self) -> PathBuf {
+        self.state_dir.join("scratch-dupes")
+    }
+}
+
+/// One resolved account: its id, data root and active session folder.
+#[derive(Clone, Debug)]
+pub struct Pair {
+    pub id: String,
+    pub root: PathBuf,
+    pub folder: PathBuf,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Counts {
+    pub copied: u32,
+    pub updated: u32,
+    pub deletes: u32,
+    pub invalid: u32,
+    pub repaired: u32,
+    pub linked: u32,
+    pub deduped: u32,
+    pub deferred: u32,
+}
+
+impl Counts {
+    pub fn any(&self) -> bool {
+        *self != Counts::default()
+    }
+    pub fn line(&self) -> String {
+        format!(
+            "copied {}, updated {}, deletes {}, skipped-invalid {}, repaired {}, linked {}, deduped {}, deferred {}",
+            self.copied, self.updated, self.deletes, self.invalid, self.repaired, self.linked, self.deduped, self.deferred
+        )
+    }
+}
+
+pub type LinkFn = fn(&Path, &Path) -> io::Result<()>;
+
+/// Per-pass inputs. `now` is a parameter so tests are deterministic.
+pub struct Ctx<'a> {
+    pub paths: &'a SyncPaths,
+    pub now: f64,
+    pub keep_secs: f64,
+    /// Real paths of the roots whose Claude app runs.
+    pub running: BTreeSet<PathBuf>,
+    pub link: LinkFn,
+    pub log: &'a dyn Fn(&str),
+    /// Dry run: report what would happen, write nothing.
+    pub dry: bool,
+    /// (root, session uuid) of every record this pass copied in.
+    pub written: RefCell<Vec<(String, String)>>,
+}
+
+impl<'a> Ctx<'a> {
+    pub fn new(paths: &'a SyncPaths, now: f64, log: &'a dyn Fn(&str)) -> Self {
+        Ctx {
+            paths,
+            now,
+            keep_secs: KEEP_SECS,
+            running: BTreeSet::new(),
+            link: symlink_dir,
+            log,
+            dry: false,
+            written: RefCell::new(vec![]),
+        }
+    }
+    pub fn is_running(&self, root: &Path) -> bool {
+        self.running.contains(&real_path(root))
+    }
+    pub fn say(&self, msg: &str) {
+        if self.dry {
+            (self.log)(&format!("would {msg}"))
+        } else {
+            (self.log)(msg)
+        }
+    }
+}
+
+#[cfg(unix)]
+pub fn symlink_dir(target: &Path, link: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+// shortcut: no junctions yet; ceiling: Windows sync stays off. Upgrade after the Windows spike (plan task 0.3).
+#[cfg(not(unix))]
+pub fn symlink_dir(_target: &Path, _link: &Path) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "links are not supported on Windows until the spike",
+    ))
+}
+
+/// Like Python `os.path.realpath`: resolves symlinks of the part that exists, appends the rest.
+pub fn real_path(p: &Path) -> PathBuf {
+    let mut tail: Vec<std::ffi::OsString> = vec![];
+    let mut cur = p.to_path_buf();
+    loop {
+        if let Ok(c) = cur.canonicalize() {
+            let mut out = c;
+            for t in tail.iter().rev() {
+                out.push(t);
+            }
+            return out;
+        }
+        match (
+            cur.parent().map(|x| x.to_path_buf()),
+            cur.file_name().map(|x| x.to_os_string()),
+        ) {
+            (Some(par), Some(name)) => {
+                if name != ".." {
+                    tail.push(name);
+                }
+                cur = par;
+            }
+            _ => {
+                return p
+                    .components()
+                    .filter(|c| !matches!(c, Component::CurDir))
+                    .collect()
+            }
+        }
+    }
+}
+
+pub fn mtime(p: &Path) -> io::Result<filetime::FileTime> {
+    Ok(filetime::FileTime::from_last_modification_time(
+        &std::fs::metadata(p)?,
+    ))
+}
+
+pub fn secs(t: filetime::FileTime) -> f64 {
+    t.unix_seconds() as f64 + t.nanoseconds() as f64 / 1e9
+}
+
+pub fn tmp_sibling(dst: &Path) -> PathBuf {
+    dst.with_file_name(format!(
+        ".sync-{}.tmp",
+        dst.file_name().unwrap_or_default().to_string_lossy()
+    ))
+}
+
+/// Writes `data` next to `dst`, sets the mtime to the nanosecond, then renames over `dst`.
+pub fn write_bytes_atomic(data: &[u8], mt: filetime::FileTime, dst: &Path) -> io::Result<()> {
+    let tmp = tmp_sibling(dst);
+    std::fs::write(&tmp, data)?;
+    filetime::set_file_mtime(&tmp, mt)?;
+    std::fs::rename(&tmp, dst)
+}
+
+/// `%Y%m%dT%H%M%SZ` in UTC (Howard Hinnant's civil-from-days).
+pub fn utc_stamp(t: f64) -> String {
+    let s = t.floor() as i64;
+    let (days, rem) = (s.div_euclid(86400), s.rem_euclid(86400));
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!(
+        "{y:04}{m:02}{d:02}T{:02}{:02}{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+pub fn utc_date(t: f64) -> String {
+    utc_stamp(t)[..8].to_string()
+}
+
+/// Copies a file, symlink or directory tree; keeps file mtimes. Never follows symlinks.
+pub fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
+    let md = std::fs::symlink_metadata(src)?;
+    if md.file_type().is_symlink() {
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(std::fs::read_link(src)?, dst);
+        #[cfg(not(unix))]
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "symlink copy"));
+    }
+    if md.is_dir() {
+        std::fs::create_dir_all(dst)?;
+        for e in std::fs::read_dir(src)? {
+            let e = e?;
+            copy_tree(&e.path(), &dst.join(e.file_name()))?;
+        }
+        return Ok(());
+    }
+    if !md.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "special file"));
+    }
+    std::fs::copy(src, dst)?;
+    filetime::set_file_mtime(dst, filetime::FileTime::from_last_modification_time(&md))
+}
+
+pub fn lexists(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok()
+}
+
+/// `p`, or `p-1`, `p-2`, ... : the first name that does not exist (a dangling link counts as existing).
+pub fn first_free(p: PathBuf) -> PathBuf {
+    if !lexists(&p) {
+        return p;
+    }
+    (1u32..)
+        .map(|n| {
+            let mut s = p.clone().into_os_string();
+            s.push(format!("-{n}"));
+            PathBuf::from(s)
+        })
+        .find(|c| !lexists(c))
+        .unwrap()
+}
+
+/// Key of a data root in `state.json`: its real path, so a trailing slash or a link names the same root.
+pub fn root_key(root: &Path) -> String {
+    real_path(root).to_string_lossy().into_owned()
+}
+
+fn crosses_devices(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::CrossesDevices || (cfg!(unix) && e.raw_os_error() == Some(18))
+}
+
+/// `shutil.move`: rename, or copy then delete when the rename crosses filesystems. Any other error is returned.
+pub fn move_path(src: &Path, dst: &Path) -> io::Result<()> {
+    match std::fs::rename(src, dst) {
+        Ok(()) => return Ok(()),
+        Err(e) if !crosses_devices(&e) => return Err(e),
+        Err(_) => {}
+    }
+    copy_tree(src, dst)?;
+    let md = std::fs::symlink_metadata(src)?;
+    if md.is_dir() {
+        std::fs::remove_dir_all(src)
+    } else {
+        std::fs::remove_file(src)
+    }
+}
