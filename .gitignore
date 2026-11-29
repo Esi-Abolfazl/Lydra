@@ -1,0 +1,14 @@
+logs
+*.log
+pnpm-debug.log*
+node_modules
+dist
+dist-ssr
+*.local
+.env
+src-tauri/target
+.vscode/*
+!.vscode/extensions.json
+.claude/*
+.idea
+.DS_Store

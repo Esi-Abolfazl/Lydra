@@ -1,0 +1,46 @@
+name: Verify
+
+# The one definition of "the suites pass": every pull request and push to main runs it.
+# macOS also runs the type check and the UI tests. Linux needs webkit2gtk from apt.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Linux dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      # No version input: the action reads `packageManager` from package.json, the one pin.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 'lts/*'
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:rust
+
+      - if: matrix.os == 'macos-latest'
+        run: pnpm check
+      - if: matrix.os == 'macos-latest'
+        run: pnpm test:ui

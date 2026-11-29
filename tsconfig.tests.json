@@ -1,0 +1,10 @@
+{
+  // Type-checks what the app tsconfig excludes: specs and the vitest setup.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noUnusedLocals": false,
+    "noUnusedParameters": false
+  },
+  "include": ["src", "vitest.config.ts"],
+  "exclude": []
+}
