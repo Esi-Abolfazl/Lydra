@@ -865,6 +865,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)] // scratch paths match `/` only; Windows sync is off
     #[test]
     fn a_scratch_path_keeps_each_accounts_own_form_after_a_merge() {
         let e = env();
