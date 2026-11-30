@@ -1,6 +1,6 @@
 [package]
 name = "lydra"
-version = "0.1.3"
+version = "0.1.4"
 description = "Lydra: multi-account sync for Claude"
 authors = ["Lydra contributors"]
 edition = "2021"

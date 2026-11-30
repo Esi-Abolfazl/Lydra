@@ -4,6 +4,12 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.1.4]
+
+## What's new
+
+- Fixes updates on Intel Macs, Windows and Linux. Version 0.1.3 reached only Apple Silicon Macs.
+
 ## [0.1.3]
 
 ## What's new
