@@ -131,6 +131,10 @@ impl ProcessSource for SysinfoSource {
         }
         let mut out = vec![];
         for (pid, p) in sys.processes() {
+            // Linux lists threads as tasks; one that exits mid-scan has no command line.
+            if p.thread_kind().is_some() {
+                continue;
+            }
             let args: Vec<String> = p
                 .cmd()
                 .iter()
@@ -442,6 +446,20 @@ mod tests {
     fn sysinfo_source_lists_processes() {
         let list = SysinfoSource.list().unwrap();
         assert!(list.iter().any(|p| p.pid == std::process::id()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn threads_are_not_listed_as_processes() {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let t = std::thread::Builder::new()
+            .name("claude-thread-t".into())
+            .spawn(move || rx.recv().ok())
+            .unwrap();
+        let list = SysinfoSource.list().unwrap();
+        tx.send(()).unwrap();
+        t.join().unwrap();
+        assert!(!list.iter().any(|p| p.name == "claude-thread-t"));
     }
 
     // py: proc_start of this process is within 1 s of now
