@@ -46,12 +46,13 @@ impl Ops for SystemOps<'_> {
 
     #[cfg(target_os = "macos")]
     fn raise(&self, pid: u32) {
-        let script = format!(
-            "tell application \"System Events\" to set frontmost of (first process whose unix id is {pid}) to true"
-        );
-        let _ = std::process::Command::new("osascript")
-            .args(["-e", &script])
-            .status();
+        // AppKit, not System Events: bringing another app forward needs no Automation permission this way.
+        use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+        if let Some(app) =
+            NSRunningApplication::runningApplicationWithProcessIdentifier(pid as libc::pid_t)
+        {
+            app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+        }
     }
 
     #[cfg(target_os = "macos")]
