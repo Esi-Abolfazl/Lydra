@@ -3,6 +3,7 @@
 What this project has learned: the owner's answers, rules they set, and mistakes not to repeat. Read it at the start of any work in this repo and before asking the owner anything. When an answer, a correction or a repeated problem comes up, add one file here (Claude memory format) and a line below.
 
 ## Owner's answers
+- [Updater key backup](updater-key-backup.md) · the owner keeps it in safe places of their own; don't ask again
 
 ## Rules and choices
 - [No tokens, ever](no-tokens.md) · Lydra never reads, copies, stores or sends Claude tokens or cookies
