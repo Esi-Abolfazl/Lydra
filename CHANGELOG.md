@@ -4,6 +4,17 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.1.2]
+
+## What's new
+
+- Fixed: a chat cut off when Claude quit could resume in two accounts at once. Sync now keeps Claude's resume mark in the account that set it.
+- A "Use next" badge marks the account with the most room left in its 5-hour and weekly limits.
+- Each account card lists its scheduled tasks. Lydra warns when one task is on in two accounts (it would run twice) or sits in an old account folder.
+- "Restart all Claude windows" in the tray and in Settings (macOS). It quits every open Claude window, syncs once, then opens the same windows again. Use it after a Claude update.
+- The account card shows a note when you sign in while other Claude windows are open.
+- `lydra-status` ships inside the app. It prints each account's limits and task warnings; add `--json` for scripts.
+
 ## [0.1.1]
 
 ## What's new
