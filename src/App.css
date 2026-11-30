@@ -138,6 +138,7 @@ button, input, select { font: inherit; color: inherit; }
   background: var(--tile-bg); border: 1px solid var(--tile-edge); border-radius: var(--tile-radius); padding: var(--s3);
 }
 .row .text { display: flex; flex-direction: column; min-width: 0; }
+.update-actions { display: flex; align-items: center; gap: var(--s2); }
 .row .hint { font-size: var(--fs-small); color: var(--dim); }
 .row select {
   height: 24px; padding: 0 6px; background: var(--btn-bg); border: 1px solid var(--btn-edge); border-radius: var(--btn-radius);

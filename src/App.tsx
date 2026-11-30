@@ -5,17 +5,19 @@ import AccountCard from "./components/AccountCard";
 import AddAccount from "./components/AddAccount";
 import AttentionBlock from "./components/AttentionBlock";
 import Settings from "./components/Settings";
-import { autoUpdateOnce, installBeforeQuit, restartToUpdate } from "./update";
+import { checkForUpdate, downloadUpdate, installBeforeQuit, installUpdate, nextUpdatePhase, restartToUpdate, type UpdatePhase } from "./update";
 import type { SettingsPatch, SettingsView, StatusPayload } from "./types";
 
 const REFRESH_MS = 30_000;
 const UPDATE_EVERY_MS = 6 * 3_600_000;
+const UPDATE_RETRY_MS = 5 * 60_000;
 
 export default function App() {
   const [payload, setPayload] = useState<StatusPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<"accounts" | "settings">("accounts");
   const [settings, setSettings] = useState<SettingsView | null>(null);
+  const [settingsDone, setSettingsDone] = useState(false);
   const [warning, setWarning] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [opening, setOpening] = useState<ReadonlySet<string>>(new Set());
@@ -53,31 +55,95 @@ export default function App() {
     api.getSettings().then((v) => {
       setSettings(v);
       if (v.warning) setWarning(v.warning);
-    }, (e) => setError(`Could not read settings: ${e}`));
+    }, (e) => setError(`Could not read settings: ${e}`)).finally(() => setSettingsDone(true));
     const un = api.onNavigate((page) => page === "settings" && setView("settings"));
     return () => void un.then((f) => f());
   }, []);
 
-  const [updateReady, setUpdateReady] = useState<string | null>(null);
-  const autoUpdate = settings?.settings.autoUpdate ?? false;
-  const os = settings?.os ?? "";
+  // App owns the one update state. The refs mirror it so a check fired right after a phase change sees it.
+  const [updatePhase, setUpdatePhaseState] = useState<UpdatePhase | null>(null);
+  const [updateVersion, setUpdateVersionState] = useState<string | null>(null);
+  const [updateProgress, setUpdateProgress] = useState(0);
+  const phaseRef = useRef<UpdatePhase | null>(null);
+  const versionRef = useRef<string | null>(null);
+  const setPhase = (p: UpdatePhase | null) => {
+    phaseRef.current = p;
+    setUpdatePhaseState(p);
+  };
+  const setVersion = (v: string | null) => {
+    versionRef.current = v;
+    setUpdateVersionState(v);
+  };
+  const autoUpdateRef = useRef(false);
+  autoUpdateRef.current = settings?.settings.autoUpdate ?? false;
+  const osRef = useRef("");
+  osRef.current = settings?.os ?? "";
+  const retry = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  // Always runs, whatever the automatic-install setting says. Resolves true when a release is known; rejects on failure.
+  const runUpdateCheck = async (): Promise<boolean> => {
+    if (phaseRef.current === "downloading") return true;
+    const next = nextUpdatePhase({ phase: phaseRef.current, version: versionRef.current }, await checkForUpdate());
+    if (next.phase !== phaseRef.current) setPhase(next.phase);
+    setVersion(next.version);
+    return next.phase !== null;
+  };
+
+  // Resolves true once the update is on disk.
+  const download = async (): Promise<boolean> => {
+    if (phaseRef.current !== "available") return phaseRef.current === "ready";
+    setPhase("downloading");
+    setUpdateProgress(0);
+    try {
+      await downloadUpdate(setUpdateProgress);
+      setPhase("ready");
+      return true;
+    } catch (e) {
+      void api.logMessage(`update download failed: ${e}`);
+      setPhase("available");
+      return false;
+    }
+  };
+
+  // Windows only downloads: its installer closes the app, so install runs on Quit or on "Restart to update".
+  const autoInstall = async () => {
+    if (!autoUpdateRef.current || !(await download()) || osRef.current === "windows") return;
+    await installUpdate().catch((e) => void api.logMessage(`update install failed: ${e}`));
+  };
+
+  const backgroundCheck = () => {
+    clearTimeout(retry.current);
+    runUpdateCheck().then(autoInstall, (e) => {
+      void api.logMessage(`update check failed: ${e}`);
+      retry.current = setTimeout(backgroundCheck, UPDATE_RETRY_MS);
+    });
+  };
+
   useEffect(() => {
-    if (!autoUpdate) return;
-    const hooks = { onReady: setUpdateReady, log: (m: string) => void api.logMessage(m) };
-    void autoUpdateOnce(os, hooks);
-    const t = setInterval(() => void autoUpdateOnce(os, hooks), UPDATE_EVERY_MS);
-    return () => clearInterval(t);
-  }, [autoUpdate, os]);
+    if (!settingsDone) return;
+    backgroundCheck();
+    const t = setInterval(backgroundCheck, UPDATE_EVERY_MS);
+    return () => {
+      clearInterval(t);
+      clearTimeout(retry.current);
+    };
+  }, [settingsDone]);
+
+  const onRestart = async () => {
+    if (!(await download())) return;
+    try {
+      await restartToUpdate();
+    } catch (e) {
+      void api.logMessage(`restart to update failed: ${e}`);
+      setPhase("ready");
+    }
+  };
 
   // The tray's Quit (Windows): install a downloaded update, then quit.
   useEffect(() => {
     const un = api.onRequestQuit(() => void installBeforeQuit(api.quitApp, (m) => void api.logMessage(m)));
     return () => void un.then((f) => f());
   }, []);
-
-  const onRestart = () => {
-    restartToUpdate().catch((e) => void api.logMessage(`restart to update failed: ${e}`));
-  };
 
   const onOpen = async (id: string) => {
     setOpening((s) => new Set(s).add(id));
@@ -146,8 +212,8 @@ export default function App() {
         {view === "accounts" ? (
           <>
             <span className="actions">
-              {updateReady && (
-                <button type="button" className="quiet" title={`Version ${updateReady} is ready`} onClick={onRestart}>
+              {updatePhase === "ready" && (
+                <button type="button" className="quiet" title={`Version ${updateVersion} is ready`} onClick={() => void onRestart()}>
                   Restart to update
                 </button>
               )}
@@ -174,6 +240,7 @@ export default function App() {
               syncEnabled={payload?.syncEnabled ?? true}
               onChange={onSettings}
               onRestartAll={api.restartAllClaude}
+              updater={{ phase: updatePhase, version: updateVersion, progress: updateProgress, check: runUpdateCheck, installNow: () => void onRestart() }}
             />
           )
         ) : (

@@ -87,7 +87,9 @@ Without usage-band, Lydra shows percentages from Claude's own usage history, wit
 
 ## Updates
 
-Lydra checks for updates when it starts and every 6 hours after. With "Install updates automatically" on, a new version downloads in the background. On macOS and Linux it installs at once and runs from the next launch. On Windows the installer closes the app, so the update installs when you quit. A "Restart to update" button appears when an update is ready.
+Lydra checks for updates when it starts and every 6 hours after, even with "Install updates automatically" off. Settings shows the version and a "Check for updates" button. When a release exists, Settings shows "Install & restart".
+
+With "Install updates automatically" on, a new version downloads in the background. On macOS and Linux it installs at once and runs from the next launch. On Windows the installer closes the app, so the update installs when you quit. With it off, nothing downloads until you choose "Install & restart". A "Restart to update" button appears when an update is ready.
 
 ## Develop
 

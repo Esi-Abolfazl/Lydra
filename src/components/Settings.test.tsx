@@ -1,12 +1,16 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import Settings from "./Settings";
+import Settings, { type Updater } from "./Settings";
 import type { Settings as S } from "../types";
+
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn().mockResolvedValue("1.2.3") }));
+
+const IDLE: Updater = { phase: null, version: null, progress: 0, check: vi.fn(async () => false), installNow: vi.fn() };
 
 const SAVED: S = { schemaVersion: 1, showInDock: true, openAtLogin: true, autoUpdate: true, syncIntervalSecs: 120 };
 
 function setup(
-  over: Partial<{ os: string; syncEnabled: boolean; loginAvailable: boolean; onChange: (p: object) => Promise<S>; onRestartAll: () => Promise<void> }> = {},
+  over: Partial<{ os: string; syncEnabled: boolean; loginAvailable: boolean; onChange: (p: object) => Promise<S>; onRestartAll: () => Promise<void>; updater: Updater }> = {},
 ) {
   const onChange = (over.onChange ?? vi.fn(async (p: object) => ({ ...SAVED, ...p }))) as ReturnType<typeof vi.fn>;
   render(
@@ -17,6 +21,7 @@ function setup(
       loginAvailable={over.loginAvailable ?? true}
       onChange={onChange as never}
       onRestartAll={over.onRestartAll ?? (async () => {})}
+      updater={over.updater ?? IDLE}
     />,
   );
   return onChange;
@@ -66,7 +71,7 @@ describe("Settings", () => {
   });
 
   it("offers an interval the file holds even when it is not in the list", () => {
-    render(<Settings settings={{ ...SAVED, syncIntervalSecs: 45 }} os="macos" syncEnabled loginAvailable onChange={vi.fn()} onRestartAll={vi.fn()} />);
+    render(<Settings settings={{ ...SAVED, syncIntervalSecs: 45 }} os="macos" syncEnabled loginAvailable onChange={vi.fn()} onRestartAll={vi.fn()} updater={IDLE} />);
     expect(screen.getByRole("combobox", { name: "Sync every" })).toHaveValue("45");
   });
 
@@ -107,5 +112,43 @@ describe("Settings", () => {
     fireEvent.click(b);
     expect(await screen.findByText("Work did not quit. Quit it yourself.")).toBeInTheDocument();
     expect(b).toBeEnabled();
+  });
+
+  describe("update section", () => {
+    it("shows the app version", async () => {
+      setup();
+      expect(await screen.findByText("Lydra v1.2.3")).toBeInTheDocument();
+    });
+
+    it("idle shows Check for updates, then Checking…, then Up to date", async () => {
+      let done!: (v: boolean) => void;
+      const check = vi.fn(() => new Promise<boolean>((r) => (done = r)));
+      setup({ updater: { ...IDLE, check } });
+      fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
+      expect(await screen.findByRole("button", { name: "Checking…" })).toBeDisabled();
+      done(false);
+      expect(await screen.findByText("Up to date")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Check for updates" })).toBeEnabled();
+    });
+
+    it("a failed check shows Check failed", async () => {
+      setup({ updater: { ...IDLE, check: vi.fn().mockRejectedValue(new Error("x")) } });
+      fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
+      expect(await screen.findByText("Check failed")).toBeInTheDocument();
+    });
+
+    it("shows download progress", () => {
+      setup({ updater: { ...IDLE, phase: "downloading", version: "2.0.0", progress: 42 } });
+      expect(screen.getByText("Downloading… 42%")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
+    });
+
+    it.each([["available"], ["ready"]] as const)("%s shows the version and Install & restart", (phase) => {
+      const installNow = vi.fn();
+      setup({ updater: { ...IDLE, phase, version: "2.0.0", installNow } });
+      expect(screen.getByText(`v2.0.0 ${phase}`)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Install & restart" }));
+      expect(installNow).toHaveBeenCalledTimes(1);
+    });
   });
 });

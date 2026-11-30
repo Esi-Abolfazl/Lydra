@@ -16,8 +16,11 @@ vi.mock("./api", () => ({
   logMessage: vi.fn().mockResolvedValue(undefined),
   quitApp: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("./update", () => ({
-  autoUpdateOnce: vi.fn().mockResolvedValue(undefined),
+vi.mock("./update", async () => ({
+  checkForUpdate: vi.fn().mockResolvedValue(null),
+  downloadUpdate: vi.fn().mockResolvedValue(undefined),
+  installUpdate: vi.fn().mockResolvedValue(undefined),
+  nextUpdatePhase: (await vi.importActual<typeof import("./update")>("./update")).nextUpdatePhase,
   restartToUpdate: vi.fn().mockResolvedValue(undefined),
   installBeforeQuit: vi.fn().mockResolvedValue(undefined),
 }));
@@ -49,7 +52,10 @@ beforeEach(() => {
   mocked(api.openAccount).mockReset().mockResolvedValue(undefined);
   mocked(api.syncNow).mockReset().mockResolvedValue(undefined);
   mocked(api.updateSettings).mockReset();
-  mocked(update.autoUpdateOnce).mockClear();
+  mocked(update.checkForUpdate).mockReset().mockResolvedValue(null);
+  mocked(update.downloadUpdate).mockReset().mockResolvedValue(undefined);
+  mocked(update.installUpdate).mockReset().mockResolvedValue(undefined);
+  mocked(update.restartToUpdate).mockClear();
 });
 afterEach(() => vi.useRealTimers());
 
@@ -279,27 +285,44 @@ describe("App", () => {
     await waitFor(() => expect(screen.getByRole("switch", { name: "Install updates automatically" })).not.toBeChecked());
   });
 
-  it("checks for updates at start when automatic updates are on, and not when off", async () => {
-    render(<App />);
-    await waitFor(() => expect(update.autoUpdateOnce).toHaveBeenCalledTimes(1));
-    expect(mocked(update.autoUpdateOnce).mock.calls[0][0]).toBe("macos");
-    mocked(update.autoUpdateOnce).mockClear();
+  it("with automatic updates off the start check runs and nothing downloads", async () => {
     mocked(api.getSettings).mockResolvedValue({ ...SETTINGS, settings: { ...SETTINGS.settings, autoUpdate: false } });
+    mocked(update.checkForUpdate).mockResolvedValue({ version: "2.0.0" });
     render(<App />);
+    await waitFor(() => expect(update.checkForUpdate).toHaveBeenCalledTimes(1));
     await flush();
     await flush();
-    expect(update.autoUpdateOnce).not.toHaveBeenCalled();
+    expect(update.downloadUpdate).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Restart to update" })).toBeNull();
   });
 
-  it("shows Restart to update once an update is ready, and the button restarts", async () => {
-    mocked(update.autoUpdateOnce).mockImplementation(async (_os: string, h: { onReady: (v: string) => void }) =>
-      h.onReady("2.0.0"),
-    );
+  it("with automatic updates on it downloads, installs on macOS and shows Restart to update", async () => {
+    mocked(update.checkForUpdate).mockResolvedValue({ version: "2.0.0" });
     render(<App />);
     const btn = await screen.findByRole("button", { name: "Restart to update" });
+    expect(update.downloadUpdate).toHaveBeenCalledTimes(1);
+    expect(update.installUpdate).toHaveBeenCalledTimes(1);
     fireEvent.click(btn);
     await waitFor(() => expect(update.restartToUpdate).toHaveBeenCalled());
-    mocked(update.autoUpdateOnce).mockResolvedValue(undefined);
+  });
+
+  it("on Windows it downloads but does not install mid-session", async () => {
+    mocked(api.getSettings).mockResolvedValue({ ...SETTINGS, os: "windows" });
+    mocked(update.checkForUpdate).mockResolvedValue({ version: "2.0.0" });
+    render(<App />);
+    await screen.findByRole("button", { name: "Restart to update" });
+    expect(update.installUpdate).not.toHaveBeenCalled();
+  });
+
+  it("Settings offers Install & restart when a release waits, and it downloads then restarts", async () => {
+    mocked(api.getSettings).mockResolvedValue({ ...SETTINGS, settings: { ...SETTINGS.settings, autoUpdate: false } });
+    mocked(update.checkForUpdate).mockResolvedValue({ version: "2.0.0" });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    expect(await screen.findByText("v2.0.0 available")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Install & restart" }));
+    await waitFor(() => expect(update.restartToUpdate).toHaveBeenCalled());
+    expect(update.downloadUpdate).toHaveBeenCalledTimes(1);
   });
 
   it("has no restart button before an update is ready", async () => {
@@ -308,13 +331,10 @@ describe("App", () => {
     expect(screen.queryByRole("button", { name: "Restart to update" })).toBeNull();
   });
 
-  it("sends an update failure to the backend log", async () => {
-    mocked(update.autoUpdateOnce).mockImplementation(async (_os: string, h: { log: (m: string) => void }) =>
-      h.log("update check failed: boom"),
-    );
+  it("sends a failed check to the backend log", async () => {
+    mocked(update.checkForUpdate).mockRejectedValue(new Error("boom"));
     render(<App />);
-    await waitFor(() => expect(api.logMessage).toHaveBeenCalledWith("update check failed: boom"));
-    mocked(update.autoUpdateOnce).mockResolvedValue(undefined);
+    await waitFor(() => expect(api.logMessage).toHaveBeenCalledWith(expect.stringContaining("update check failed: Error: boom")));
   });
 
   it("a quit request installs a downloaded update first, then quits", async () => {

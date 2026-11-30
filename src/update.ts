@@ -1,5 +1,5 @@
-// Updater wiring, as Qanary `update.ts` (pinned handle, installed-handle memory). Settings decides whether the
-// automatic round runs. A failed check (no release yet, offline, bad signature) is logged to the backend log, never thrown.
+// Updater wiring, as Qanary `update.ts` (pinned handle, installed-handle memory). App decides when to check,
+// download and install.
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 
@@ -7,11 +7,7 @@ export interface UpdateInfo {
   version: string;
 }
 
-export interface Hooks {
-  /** A new version is downloaded (macOS and Linux: installed too) and waits for a restart. */
-  onReady: (version: string) => void;
-  log: (message: string) => void;
-}
+export type UpdatePhase = "available" | "downloading" | "ready";
 
 let pending: Update | null = null;
 // Set once a download starts. From then on `pending` is the handle on disk, and a newer release found later waits
@@ -40,41 +36,56 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
   }
 }
 
-async function install(): Promise<void> {
+/**
+ * Supersede rule: once a download starts or finishes, a newer release found later does not replace
+ * the pinned handle, so it does not replace the shown version either.
+ */
+export function nextUpdatePhase(
+  current: { phase: UpdatePhase | null; version: string | null },
+  info: UpdateInfo | null,
+): { phase: UpdatePhase | null; version: string | null } {
+  if (!info) return current;
+  if (current.phase === "downloading" || current.phase === "ready") return current;
+  if (info.version !== current.version) return { phase: "available", version: info.version };
+  return current;
+}
+
+/** Downloads the pinned update. Calls onProgress with 0-100, held at 99 until the download finishes. */
+export async function downloadUpdate(onProgress: (pct: number) => void): Promise<void> {
+  if (!pending) throw new Error("no pending update");
+  let total = 0;
+  let received = 0;
+  committed = true;
+  try {
+    await pending.download((event) => {
+      if (event.event === "Started") {
+        total = event.data.contentLength ?? 0;
+        onProgress(0);
+      } else if (event.event === "Progress") {
+        received += event.data.chunkLength;
+        onProgress(total > 0 ? Math.min(99, Math.round((received / total) * 100)) : 0);
+      } else if (event.event === "Finished") {
+        onProgress(100);
+      }
+    });
+  } catch (e) {
+    committed = false; // nothing usable on disk: a later attempt may try again
+    throw e;
+  }
+}
+
+/** Installs the downloaded update unless already installed. macOS and Linux keep running; Windows' installer closes the app. */
+export async function installUpdate(): Promise<void> {
   if (!pending) throw new Error("no update downloaded");
   if (installed === pending) return;
   await pending.install();
   installed = pending;
 }
 
-/**
- * One automatic round. A downloaded update is not fetched again: it waits for a restart.
- * macOS and Linux install at once (the app keeps running; the new version starts at the next launch).
- * Windows only downloads: its installer closes the app, so install runs on Quit or on "Restart to update".
- */
-export async function autoUpdateOnce(os: string, hooks: Hooks): Promise<void> {
-  if (committed) return;
-  try {
-    const info = await checkForUpdate();
-    if (!info || !pending) return;
-    committed = true;
-    try {
-      await pending.download();
-    } catch (e) {
-      committed = false; // nothing usable on disk: a later round may try again
-      throw e;
-    }
-    if (os !== "windows") await install();
-    hooks.onReady(pending.version);
-  } catch (e) {
-    hooks.log(`update check failed: ${e}`);
-  }
-}
-
 /** Installs the downloaded update (unless already installed) and relaunches. */
 export async function restartToUpdate(): Promise<void> {
   if (!committed || !pending) throw new Error("no update downloaded");
-  await install();
+  await installUpdate();
   await relaunch();
 }
 
@@ -82,7 +93,7 @@ export async function restartToUpdate(): Promise<void> {
 export async function installBeforeQuit(quit: () => unknown, log: (m: string) => void): Promise<void> {
   if (committed && pending) {
     try {
-      await install();
+      await installUpdate();
     } catch (e) {
       log(`install on quit failed: ${e}`);
     }

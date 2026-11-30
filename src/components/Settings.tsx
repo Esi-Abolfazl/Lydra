@@ -1,5 +1,18 @@
-import { useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
+import { useEffect, useState } from "react";
+import type { UpdatePhase } from "../update";
 import type { Settings as S, SettingsPatch } from "../types";
+
+/** The update state App owns; Settings only renders it. */
+export interface Updater {
+  phase: UpdatePhase | null;
+  version: string | null;
+  progress: number;
+  /** Resolves true when a release is known. Rejects when the check failed. */
+  check: () => Promise<boolean>;
+  /** Download if needed, then install and restart. */
+  installNow: () => void;
+}
 
 interface Props {
   settings: S;
@@ -11,6 +24,7 @@ interface Props {
   onChange: (patch: SettingsPatch) => Promise<S>;
   /** Resolves when done. Rejects with the line to show. */
   onRestartAll: () => Promise<void>;
+  updater: Updater;
 }
 
 const INTERVALS: ReadonlyArray<readonly [number, string]> = [
@@ -23,11 +37,26 @@ const INTERVALS: ReadonlyArray<readonly [number, string]> = [
   [3600, "1 hour"],
 ];
 
-export default function Settings({ settings, os, syncEnabled, loginAvailable, onChange, onRestartAll }: Props) {
+export default function Settings({ settings, os, syncEnabled, loginAvailable, onChange, onRestartAll, updater }: Props) {
   const [s, setS] = useState(settings);
   const [error, setError] = useState<string | null>(null);
   const [restarting, setRestarting] = useState(false);
   const [restartError, setRestartError] = useState<string | null>(null);
+
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [checkResult, setCheckResult] = useState<"idle" | "checking" | "up-to-date" | "error">("idle");
+  useEffect(() => {
+    getVersion().then(setAppVersion, () => {});
+  }, []);
+
+  const checkUpdate = async () => {
+    setCheckResult("checking");
+    try {
+      setCheckResult((await updater.check()) ? "idle" : "up-to-date");
+    } catch {
+      setCheckResult("error");
+    }
+  };
 
   const restart = async () => {
     setRestarting(true);
@@ -104,6 +133,25 @@ export default function Settings({ settings, os, syncEnabled, loginAvailable, on
         </button>
       </div>
       )}
+      <div className="row">
+        <span>Lydra{appVersion && ` v${appVersion}`}</span>
+        <span className="update-actions">
+          {updater.phase === null && checkResult === "up-to-date" && <span className="hint">Up to date</span>}
+          {updater.phase === null && checkResult === "error" && <span className="error">Check failed</span>}
+          {updater.phase === "downloading" ? (
+            <span className="hint">Downloading… {updater.progress}%</span>
+          ) : updater.phase !== null && updater.version ? (
+            <>
+              <span className="hint">v{updater.version} {updater.phase === "ready" ? "ready" : "available"}</span>
+              <button type="button" className="btn" onClick={updater.installNow}>Install &amp; restart</button>
+            </>
+          ) : (
+            <button type="button" className="btn" disabled={checkResult === "checking"} onClick={() => void checkUpdate()}>
+              {checkResult === "checking" ? "Checking…" : "Check for updates"}
+            </button>
+          )}
+        </span>
+      </div>
       {restartError && <p className="error">{restartError}</p>}
       {error && <p className="error">{error}</p>}
     </div>
