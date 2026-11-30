@@ -649,7 +649,7 @@ mod tests {
             "default root has no flag"
         );
         assert!(calls.contains(&format!("launch Some({:?})", r("c"))));
-        assert!(!calls.iter().any(|c| c.contains(r("b").to_str().unwrap())));
+        assert!(!calls.iter().any(|c| c.contains(&format!("{:?}", r("b")))));
         assert!(ops.launched_held.get(), "launches run inside the sync hold");
     }
 
@@ -664,7 +664,7 @@ mod tests {
         let calls = ops.calls();
         let launches: Vec<_> = calls.iter().filter(|c| c.starts_with("launch")).collect();
         assert_eq!(launches.len(), 1, "{calls:?}");
-        assert!(launches[0].contains(r("a").to_str().unwrap()));
+        assert_eq!(*launches[0], format!("launch Some({:?})", r("a")));
         assert_eq!(
             calls.iter().filter(|c| *c == "sleep").count() as u64,
             QUIT_WAIT_SECS
