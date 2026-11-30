@@ -16,6 +16,7 @@ pub mod tray_menu;
 use state::AppState;
 use std::sync::Mutex;
 use tauri::Manager;
+use tauri_plugin_autostart::ManagerExt as _;
 
 pub fn run() {
     let mut builder = tauri::Builder::default();
@@ -68,12 +69,12 @@ pub fn run() {
                 last_tray: Mutex::new(None),
             });
             let state = handle.state::<AppState>();
-            // The login item is enabled on the first run only; afterwards the OS state is read back.
             let mut settings = settings;
+            let os_enabled = handle.autolaunch().is_enabled().unwrap_or(false);
             commands::apply_login(
                 &handle,
                 &mut settings,
-                settings::login_action(!existed, cfg!(debug_assertions), None),
+                settings::login_action(!existed, os_enabled, cfg!(debug_assertions), None),
             );
             commands::apply_dock(&handle, &settings);
             *state.settings.lock().unwrap() = settings;

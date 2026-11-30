@@ -112,7 +112,7 @@ pub fn update_settings(
     patch: SettingsPatch,
 ) -> Result<Settings, String> {
     let dock_changed = patch.show_in_dock.is_some();
-    let action = settings::login_action(false, cfg!(debug_assertions), patch.open_at_login);
+    let action = settings::login_action(false, false, cfg!(debug_assertions), patch.open_at_login);
     let saved = {
         let mut s = state.settings.lock().unwrap();
         let mut next = s.clone();

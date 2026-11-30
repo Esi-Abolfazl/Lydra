@@ -122,14 +122,20 @@ pub enum LoginAction {
     Nothing,
 }
 
-/// What to do about the login item. It is enabled only on the first run (no settings file yet) and when the user
-/// turns it on; a debug build never enables it (it would register a dev binary). Otherwise the OS state is
-/// left alone and read back into the setting (`reconcile`).
-pub fn login_action(first_run: bool, debug_build: bool, user_toggle: Option<bool>) -> LoginAction {
+/// What to do about the login item. It is enabled on the first run (no settings file yet), when the user turns it
+/// on, and again at each start while the OS has it on: that re-registers the running binary, so the item survives a
+/// rename or move of the app. A debug build never enables it (it would register a dev binary). Otherwise the OS
+/// state is left alone and read back into the setting (`reconcile`).
+pub fn login_action(
+    first_run: bool,
+    os_enabled: bool,
+    debug_build: bool,
+    user_toggle: Option<bool>,
+) -> LoginAction {
     match user_toggle {
         Some(false) => LoginAction::Disable,
         Some(true) if !debug_build => LoginAction::Enable,
-        None if first_run && !debug_build => LoginAction::Enable,
+        None if (first_run || os_enabled) && !debug_build => LoginAction::Enable,
         _ => LoginAction::Nothing,
     }
 }
@@ -154,25 +160,32 @@ mod tests {
     #[test]
     fn login_item_decisions() {
         use LoginAction::*;
-        // (first_run, debug, toggle) -> action
+        // (first_run, os_enabled, debug, toggle) -> action
         for (args, want) in [
-            ((true, false, None), Enable),
-            ((true, true, None), Nothing),
-            ((false, false, None), Nothing),
-            ((false, true, None), Nothing),
-            ((false, false, Some(true)), Enable),
-            ((false, true, Some(true)), Nothing),
-            ((false, false, Some(false)), Disable),
-            ((false, true, Some(false)), Disable),
+            ((true, false, false, None), Enable),
+            ((true, false, true, None), Nothing),
+            ((false, false, false, None), Nothing),
+            ((false, false, true, None), Nothing),
+            // On at the OS: re-register the running binary (a renamed or moved app keeps its login item).
+            ((false, true, false, None), Enable),
+            ((false, true, true, None), Nothing),
+            ((false, false, false, Some(true)), Enable),
+            ((false, false, true, Some(true)), Nothing),
+            ((false, false, false, Some(false)), Disable),
+            ((false, true, true, Some(false)), Disable),
         ] {
-            assert_eq!(login_action(args.0, args.1, args.2), want, "{args:?}");
+            assert_eq!(
+                login_action(args.0, args.1, args.2, args.3),
+                want,
+                "{args:?}"
+            );
         }
     }
 
     #[test]
     fn login_available_follows_whether_the_toggle_can_enable() {
         for debug in [true, false] {
-            let can_enable = login_action(false, debug, Some(true)) == LoginAction::Enable;
+            let can_enable = login_action(false, false, debug, Some(true)) == LoginAction::Enable;
             assert_eq!(login_available(debug), can_enable, "debug={debug}");
         }
         assert!(!login_available(true));
