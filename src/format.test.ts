@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import parity from "../tests/fixtures/usage-band-parity.json";
+import tokens from "./tokens.css?raw";
 import { labelOk, meterColor, PALETTE, updatedText } from "./format";
 
 describe("meterColor", () => {
@@ -51,5 +52,12 @@ describe("format against the usage-band parity fixture", () => {
 
   it("refuses what a frame file may not hold", () => {
     for (const bad of ["a:b", "a,b", "x".repeat(17), "tab\there"]) expect(labelOk(bad), bad).toBe(false);
+  });
+});
+
+describe("Fable shade", () => {
+  it("matches usage-band's FABLE in dark mode (shared fixture)", () => {
+    const dark = tokens.match(/--sfab:\s*light-dark\([^,]+,\s*([^)]+)\)/)?.[1].trim();
+    expect(dark).toBe(parity.colors.fable);
   });
 });

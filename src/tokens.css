@@ -26,7 +26,7 @@
   /* #c08a1e is 2.9:1 on white; text uses a darker step for 4.5:1. */
   --warn-text: light-dark(#8a5f0e, #e9b44c);
   --hot: light-dark(#cf4a34, #ff7a63);
-  /* Fable's own shade (owner's pick); 5-hour and 7-day use usage-band's meterColor (format.ts). */
+  /* Fable's own shade (owner's pick); its dark value equals usage-band FABLE (pills.ts), checked in format.test.ts. 5-hour and 7-day use usage-band's meterColor (format.ts). */
   --sfab: light-dark(#7444f0, #8a5cff);
   --sfab-track: light-dark(#e9e1fd, #352a59);
   --focus: light-dark(#2563eb, #8fb4ff);
