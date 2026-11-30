@@ -4,6 +4,13 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.1.3]
+
+## What's new
+
+- Settings now shows your Lydra version and a "Check for updates" button. When a new version is out, click "Install & restart".
+- Lydra checks for updates even with "Install updates automatically" off. With it off, nothing downloads until you choose to install.
+
 ## [0.1.2]
 
 ## What's new
