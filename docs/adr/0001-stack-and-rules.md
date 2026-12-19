@@ -10,14 +10,17 @@ People with several Claude accounts run the Claude desktop app once per account,
 
 The app must run on macOS, Windows and Linux, live in the tray, start at login and update itself.
 
+Amended 2026-12-19: Lydra also becomes the background hub for the owner's scripts and agents. A headless daemon, lydrad, records and delivers notifications and runs jobs. It runs on macOS and in Docker. The window views it. ADR 0002 holds the hub's invariants.
+
 ## Decision
 
 - **Stack:** Tauri 2 with a Rust core and a React UI, built with pnpm and Vite.
-- **Claude only.** The Claude-specific code sits in one Rust module. There is no adapter layer for other clients.
-- **No tokens, ever.** Lydra never reads, copies, stores or sends Claude tokens or cookies. It asks for no sign-in. Its only network call is the update check. Usage comes from files on disk.
+- **Claude only, for accounts.** The Claude-specific code sits in one Rust module. There is no adapter layer for other clients. The hub (`hub/` crate) is not Claude-specific and holds no Claude code.
+- **No tokens, ever.** Lydra never reads, copies, stores or sends Claude tokens or cookies. It asks for no Claude sign-in. Usage comes from files on disk.
+- **Network calls.** Lydra calls only the update endpoint, the channels the user configures (Telegram, webhooks) and the user's own hosts (other lydrad instances). Amended 2026-12-19: before the hub, its only network call was the update check.
 - **Companion to usage-band.** Lydra works alone. When the usage-band mod is installed, Lydra reads its limits and frame files for reset times, the model-scoped weekly limit and the shared account frame.
 - **Fail closed.** If Lydra cannot tell whether a Claude window runs, it treats every window as running and writes nothing.
-- **Platforms.** macOS has full sync in v1. Windows and Linux ship with sync off until a spike confirms Claude's folders and launch behaviour there.
+- **Platforms.** macOS has full sync in v1. Windows and Linux ship with sync off until a spike confirms Claude's folders and launch behaviour there. lydrad runs on macOS (LaunchAgent) and in a Linux Docker image. The Windows and Linux app builds compile the hub client out.
 
 ## Alternatives considered
 

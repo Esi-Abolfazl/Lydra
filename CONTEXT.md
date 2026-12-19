@@ -27,3 +27,57 @@ _Avoid_: border, theme
 **Limits**:
 The usage rows of an account (5-hour and weekly use, reset times) from usage-band's `limits/<uuid>.json`. Without usage-band, Lydra reads `plan-usage-history.json`.
 _Avoid_: quota, usage (bare)
+
+## Background hub
+
+**Notification**:
+One message a script or agent hands to Lydra: a source, a title, a message and an optional path to open.
+_Avoid_: alert, event, notice
+
+**Source**:
+The dotted id of the script, job or agent that sent a notification, such as `resume.job-scan`. Routes match on it.
+_Avoid_: app, sender name, origin
+
+**History**:
+The append-only file of every notification Lydra handled, with the delivery result per channel.
+_Avoid_: log, inbox, feed
+
+**Channel**:
+One named place a notification can go: the desktop, a Telegram chat or a webhook. The user configures it once and routes refer to it by name.
+_Avoid_: backend, provider, target
+
+**Route**:
+The rule that maps a source pattern to a list of channels. The first match wins, and `default` applies when nothing else matches.
+_Avoid_: rule, subscription, filter
+
+**lydrad**:
+The headless daemon on one machine that records notifications, delivers them and runs jobs. It is the only writer of the hub store. On a Mac it starts at login; on a NAS or server it runs in Docker.
+_Avoid_: server, service, backend, agent
+
+**Host**:
+One machine that runs lydrad, as a client sees it: a name, a URL and a pinned certificate fingerprint.
+_Avoid_: node, server, remote, device
+
+**Job**:
+A command lydrad runs on a schedule as its child, so a failed run becomes a notification.
+_Avoid_: task (bare), cron, agent
+
+**Pending job**:
+A job added through the CLI, MCP or a remote client that does not run until the owner approves it in the window.
+_Avoid_: draft, queued job, proposed job
+
+**Adopted job**:
+A launchd label the Mac viewer lists and controls read-only. Lydra never writes, loads or removes its plist.
+_Avoid_: external job, watched job
+
+**Agent token**:
+The token scripts and agents use. It can notify, read and add pending jobs, but cannot approve, enable or configure.
+_Avoid_: API key, client token
+
+**Owner token**:
+The token only the Lydra window holds. It approves and enables jobs and changes channels, routes and remote access.
+_Avoid_: admin token, master key
+
+**Live session**:
+A running Claude Code session process, with its child processes, under one account.
+_Avoid_: agent, worker, chat

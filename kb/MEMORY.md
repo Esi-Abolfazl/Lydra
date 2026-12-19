@@ -6,7 +6,7 @@ What this project has learned: the owner's answers, rules they set, and mistakes
 - [Updater key backup](updater-key-backup.md) · the owner keeps it in safe places of their own; don't ask again
 
 ## Rules and choices
-- [No tokens, ever](no-tokens.md) · Lydra never reads, copies, stores or sends Claude tokens or cookies
+- [No tokens, ever](no-tokens.md) · no Claude tokens or cookies; network only to the updater, user channels and the user's own hosts
 - [Expanded row hides its summary](expanded-row-hides-summary.md) · an open row drops the mini meters its details repeat
 
 ## Mistakes not to repeat

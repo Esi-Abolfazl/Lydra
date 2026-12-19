@@ -57,9 +57,9 @@ sudo apt install ./Lydra_*_Linux_x64.deb
 
 Lydra never reads, copies, stores or sends Claude tokens or cookies.
 
-- It reads local files only.
-- It asks for no sign-in.
-- Its only network call is the update check.
+- It reads Claude's local files only.
+- It asks for no Claude sign-in.
+- Its only network calls go to the update check, the channels you set up (Telegram, webhooks) and your own hosts (another lydrad).
 
 ## Status for scripts
 

@@ -1,11 +1,12 @@
 # Lydra · project notes
 
-Tray app that runs several Claude desktop accounts side by side, syncs their sessions and shows their limits.
+Tray app that runs several Claude desktop accounts side by side, syncs their sessions and shows their limits. It is also the background hub: the `lydrad` daemon records and delivers notifications and runs jobs for scripts and agents (ADR 0002).
 
 ## Stack
 
 - **Tauri 2** (Rust backend) and **React + Vite + TypeScript** frontend, the same as Qanary.
 - Claude code lives in one module (`claude/`). There is no adapter interface.
+- The hub lives in the `hub/` crate (no Tauri dependency): store, channels, scheduler, runner, API, CLI and MCP. `lydrad` runs on macOS and in Docker.
 - Lydra is a companion to usage-band. It works alone.
 
 ## Build / run
@@ -32,8 +33,9 @@ pnpm test:rust                 # backend only: cargo test
 
 Lydra never reads, copies, stores or sends Claude tokens or cookies.
 
-- It asks for no sign-in.
-- Its only network call is the update check.
+- It asks for no Claude sign-in.
+- Its only network calls go to the update check, the user's channels and the user's own hosts.
+- Hub secrets live only in `secrets.json`, `clients/hosts.json`, `owner.token` and `agent.token` (all mode 600), and never reach a log (ADR 0002).
 - Never add code that breaks this rule.
 
 ## Releases
