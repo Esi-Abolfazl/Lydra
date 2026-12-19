@@ -4,6 +4,12 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.1.6]
+
+## Fix
+
+- The settings button is now a gear. In 0.1.5 it looked like a sun, so it read as a light and dark switch.
+
 ## [0.1.5]
 
 ## What's new
