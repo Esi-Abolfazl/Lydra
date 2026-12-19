@@ -1,0 +1,40 @@
+[package]
+name = "hub"
+version = "0.1.6"
+description = "Lydra hub: store, history, channels and routes. No Tauri dependency."
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+tokio = { version = "1", features = ["process", "time", "rt", "rt-multi-thread", "net", "signal", "sync", "macros", "io-util"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+sha2 = "0.11"
+subtle = "2"
+getrandom = "0.3"
+jiff = "0.2"
+fs2 = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[features]
+# Off by default: src-tauri ships a `lydrad` wrapper, and two same-named bins in one workspace collide in target/.
+bin = []
+
+[[bin]]
+name = "lydrad"
+path = "src/bin/lydrad.rs"
+required-features = ["bin"]

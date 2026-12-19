@@ -3,8 +3,8 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
@@ -111,38 +111,14 @@ pub fn guard_notify(
     Ok(true)
 }
 
-/// Appends lines; past `max_bytes` the file becomes `<name>.1` (one generation).
-pub struct RotatingLog {
-    pub path: PathBuf,
-    pub max_bytes: u64,
-}
-
-impl RotatingLog {
-    pub fn line(&self, now: f64, msg: &str) -> io::Result<()> {
-        if let Some(d) = self.path.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        if std::fs::metadata(&self.path)
-            .map(|m| m.len() >= self.max_bytes)
-            .unwrap_or(false)
-        {
-            let mut old = self.path.clone().into_os_string();
-            old.push(".1");
-            std::fs::rename(&self.path, old)?;
-        }
-        let mut f = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
-        writeln!(f, "{} {}", super::utc_stamp(now), msg)
-    }
-}
+pub use hub::log::RotatingLog;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::claude::testutil::*;
     use std::cell::Cell;
+    use std::path::PathBuf;
 
     #[test]
     fn two_runs_never_overlap() {

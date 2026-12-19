@@ -1,0 +1,107 @@
+//! Delivers one notification to one channel. Errors become a short kind
+//! (`connect`, `timeout`, `status:<code>`, `body`, ...), never the error text:
+//! a reqwest error holds the URL, and a Telegram URL holds the bot token.
+use crate::config::{Channel, Kind};
+use crate::history::Entry;
+use std::time::Duration;
+
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+pub fn client() -> reqwest::Client {
+    crate::tls::init();
+    reqwest::Client::builder()
+        .timeout(TIMEOUT)
+        .build()
+        .expect("reqwest client")
+}
+
+fn kind_of(e: reqwest::Error) -> String {
+    let e = e.without_url();
+    if e.is_timeout() {
+        "timeout"
+    } else if e.is_connect() {
+        "connect"
+    } else if e.is_body() || e.is_decode() {
+        "body"
+    } else {
+        "request"
+    }
+    .to_string()
+}
+
+async fn send(req: reqwest::RequestBuilder) -> Result<(), String> {
+    let resp = req.send().await.map_err(kind_of)?;
+    let st = resp.status();
+    if st.is_success() {
+        Ok(())
+    } else {
+        Err(format!("status:{}", st.as_u16()))
+    }
+}
+
+/// `Ok(())` when delivered; `Err(kind)` otherwise. `secret` is `secrets.json` `channel.<name>`.
+pub async fn deliver(
+    http: &reqwest::Client,
+    ch: &Channel,
+    secret: Option<&str>,
+    e: &Entry,
+) -> Result<(), String> {
+    match ch.kind {
+        Kind::Desktop => desktop(&e.title, &e.message).await,
+        Kind::Telegram => {
+            let token = secret.ok_or("no-secret")?;
+            let chat = ch.chat_id.as_deref().ok_or("no-chat")?;
+            let body = serde_json::json!({
+                "chat_id": chat,
+                "text": format!("{}\n{}", e.title, e.message),
+            });
+            let url = format!("https://api.telegram.org/bot{token}/sendMessage");
+            send(
+                http.post(url)
+                    .header("content-type", "application/json")
+                    .body(body.to_string()),
+            )
+            .await
+        }
+        Kind::Webhook => {
+            let url = ch.url.as_deref().ok_or("no-url")?;
+            let body = serde_json::to_string(e).map_err(|_| "body".to_string())?;
+            let mut req = http
+                .post(url)
+                .header("content-type", "application/json")
+                .body(body);
+            if let Some(t) = secret {
+                req = req.bearer_auth(t);
+            }
+            send(req).await
+        }
+    }
+}
+
+/// The text goes in as argv, never into the script, so it cannot inject AppleScript.
+#[cfg(target_os = "macos")]
+async fn desktop(title: &str, message: &str) -> Result<(), String> {
+    let run = tokio::process::Command::new("osascript")
+        .args([
+            "-e",
+            "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run",
+            title,
+            message,
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .status();
+    match tokio::time::timeout(TIMEOUT, run).await {
+        Err(_) => Err("timeout".into()),
+        Ok(Err(_)) => Err("spawn".into()),
+        Ok(Ok(s)) if s.success() => Ok(()),
+        Ok(Ok(s)) => Err(format!("exit:{}", s.code().unwrap_or(-1))),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn desktop(_title: &str, _message: &str) -> Result<(), String> {
+    Err("unsupported".into())
+}

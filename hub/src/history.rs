@@ -1,0 +1,143 @@
+use chrono::{DateTime, Duration, NaiveDateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::ops::Bound;
+use std::path::Path;
+
+const STAMP: &str = "%Y%m%dT%H%M%SZ";
+const MAX_BYTES: u64 = 1_000_000;
+const KEEP_LINES: usize = 2000;
+
+/// One `history.jsonl` line (Contract, `"v":1`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Entry {
+    pub v: u32,
+    pub id: String,
+    pub ts: String,
+    pub host: String,
+    pub source: String,
+    pub title: String,
+    pub message: String,
+    pub open_path: Option<String>,
+    /// Channel name to `ok` or `error:<kind>`; `fallback` to `desktop:ok` or `desktop:error:<kind>`.
+    pub delivered: BTreeMap<String, String>,
+}
+
+/// Parses `YYYYMMDDTHHMMSSZ-xxxx` into its second and 4-hex suffix.
+fn parse_id(id: &str) -> Option<(DateTime<Utc>, u16)> {
+    let (stamp, suffix) = id.split_once('-')?;
+    let t = NaiveDateTime::parse_from_str(stamp, STAMP).ok()?.and_utc();
+    Some((t, u16::from_str_radix(suffix, 16).ok()?))
+}
+
+/// The next ID after `last`. lydrad is the only writer, so it goes after the last ID:
+/// IDs sort by time even inside one second, and a clock set back never makes one go down.
+pub fn next_id(now: DateTime<Utc>, last: Option<&str>) -> String {
+    let now = DateTime::from_timestamp(now.timestamp(), 0).unwrap_or(now);
+    let (t, n) = match last.and_then(parse_id) {
+        Some((lt, ln)) if lt >= now => match ln.checked_add(1) {
+            Some(n) => (lt, n),
+            None => (lt + Duration::seconds(1), 0),
+        },
+        _ => (now, 0),
+    };
+    format!("{}-{:04x}", t.format(STAMP), n)
+}
+
+/// The highest ID among lines that parse. Appends can land out of ID order and the
+/// last line can be torn, so neither the file order nor the last line is enough.
+pub fn last_id(path: &Path) -> Option<String> {
+    let s = std::fs::read_to_string(path).ok()?;
+    s.lines().filter_map(|l| serde_json::from_str::<Entry>(l).ok()).map(|e| e.id).max()
+}
+
+/// A new entry with the next ID after `last`. It is not stored until `append`.
+pub fn new_entry(
+    last: Option<&str>,
+    now: DateTime<Utc>,
+    host: &str,
+    source: &str,
+    title: &str,
+    message: &str,
+    open_path: Option<String>,
+) -> Entry {
+    let id = next_id(now, last);
+    let ts = parse_id(&id).map_or(now, |p| p.0);
+    Entry {
+        v: 1,
+        id,
+        ts: ts.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        host: host.to_string(),
+        source: source.to_string(),
+        title: title.to_string(),
+        message: message.to_string(),
+        open_path,
+        delivered: BTreeMap::new(),
+    }
+}
+
+/// Appends one line (file mode 600), then trims past 1 MB to the newest 2000 lines by ID.
+/// Concurrent notifies can append out of ID order, so readers and trim sort by ID.
+pub fn append(path: &Path, e: &Entry) -> io::Result<()> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).read(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut f = opts.open(path)?;
+    let mut line = serde_json::to_string(e).map_err(io::Error::other)?;
+    line.push('\n');
+    // A torn last line (crash mid-write) must not swallow this entry.
+    if f.metadata()?.len() > 0 {
+        let mut last = [0u8; 1];
+        f.seek(SeekFrom::End(-1))?;
+        f.read_exact(&mut last)?;
+        if last[0] != b'\n' {
+            line.insert(0, '\n');
+        }
+    }
+    f.write_all(line.as_bytes())?;
+    f.sync_all()?;
+    if f.metadata()?.len() > MAX_BYTES {
+        trim(path)?;
+    }
+    Ok(())
+}
+
+fn trim(path: &Path) -> io::Result<()> {
+    let s = std::fs::read_to_string(path)?;
+    let mut lines: Vec<(String, &str)> = s
+        .lines()
+        .filter_map(|l| Some((serde_json::from_str::<Entry>(l).ok()?.id, l)))
+        .collect();
+    lines.sort_by(|a, b| a.0.cmp(&b.0));
+    let keep = &lines[lines.len().saturating_sub(KEEP_LINES)..];
+    let mut out = String::new();
+    for (_, l) in keep {
+        out.push_str(l);
+        out.push('\n');
+    }
+    crate::store::write_atomic(path, out.as_bytes())
+}
+
+/// Lines with an ID greater than `after` (all when `None`) and inside `bound`.
+/// A trimmed `after` still pages.
+pub fn read_after(path: &Path, after: Option<&str>, bound: Bound<String>) -> io::Result<Vec<Entry>> {
+    let s = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e),
+    };
+    let mut v: Vec<Entry> = s
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Entry>(l).ok())
+        .filter(|e| after.is_none_or(|a| e.id.as_str() > a))
+        .filter(|e| match &bound {
+            Bound::Excluded(b) => e.id < *b,
+            Bound::Included(b) => e.id <= *b,
+            Bound::Unbounded => true,
+        })
+        .collect();
+    v.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(v)
+}

@@ -21,8 +21,9 @@ jobs:
           PKG=$(jq -r .version package.json)
           CONF=$(jq -r .version src-tauri/tauri.conf.json)
           CARGO=$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | head -1)
-          echo "tag=$VER package.json=$PKG tauri.conf.json=$CONF Cargo.toml=$CARGO"
-          [ "$PKG" = "$VER" ] && [ "$CONF" = "$VER" ] && [ "$CARGO" = "$VER" ]
+          HUB=$(sed -n 's/^version = "\(.*\)"$/\1/p' hub/Cargo.toml | head -1)
+          echo "tag=$VER package.json=$PKG tauri.conf.json=$CONF Cargo.toml=$CARGO hub/Cargo.toml=$HUB"
+          [ "$PKG" = "$VER" ] && [ "$CONF" = "$VER" ] && [ "$CARGO" = "$VER" ] && [ "$HUB" = "$VER" ]
 
   create-release:
     needs: [verify, versions]
@@ -117,7 +118,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: ". -> target"
 
       - run: pnpm install
 

@@ -12,3 +12,4 @@ src-tauri/target
 .claude/*
 .idea
 .DS_Store
+/target
