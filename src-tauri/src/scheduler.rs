@@ -104,6 +104,8 @@ pub fn spawn(app: AppHandle) {
                 next = Instant::now() + interval();
             }
             crate::tray::refresh(&app);
+            // The menu bar unread count: one history read per host per tick.
+            crate::hub_view::refresh_unread(&app);
             let wait = next.saturating_duration_since(Instant::now()).min(TICK);
             let woke = wait_for_wake(&state.wake, wait);
             if woke.reschedule {

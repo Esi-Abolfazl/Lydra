@@ -5,6 +5,10 @@ import AddAccount from "./components/AddAccount";
 import AttentionBlock from "./components/AttentionBlock";
 import { BackIcon, GearIcon, PlusIcon, SyncIcon } from "./components/icons";
 import Settings from "./components/Settings";
+import { Jobs, HubCallout, Notifications, Sessions, type HostFilter } from "./components/HubViews";
+import { AddMachine, Channels, CliButtons, HubMenu, Launchd, Machines, PAGE_TITLES, type SetupPage } from "./components/HubSetup";
+import { badgeText, hostKey, hostLabel, jobGroup } from "./hub";
+import { unreadOf, useHub } from "./useHub";
 import { checkForUpdate, downloadUpdate, installBeforeQuit, installUpdate, nextUpdatePhase, restartToUpdate, type UpdatePhase } from "./update";
 import type { SettingsPatch, SettingsView, StatusPayload } from "./types";
 
@@ -12,10 +16,15 @@ const REFRESH_MS = 30_000;
 const UPDATE_EVERY_MS = 6 * 3_600_000;
 const UPDATE_RETRY_MS = 5 * 60_000;
 
+type Tab = "accounts" | "notifications" | "jobs" | "sessions";
+
 export default function App() {
   const [payload, setPayload] = useState<StatusPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<"accounts" | "settings">("accounts");
+  const [tab, setTab] = useState<Tab>("accounts");
+  const [page, setPage] = useState<SetupPage | null>(null);
+  const [filter, setFilter] = useState<HostFilter>(undefined);
   const [settings, setSettings] = useState<SettingsView | null>(null);
   const [settingsDone, setSettingsDone] = useState(false);
   const [warning, setWarning] = useState<string | null>(null);
@@ -56,7 +65,11 @@ export default function App() {
       setSettings(v);
       if (v.warning) setWarning(v.warning);
     }, (e) => setError(`Could not read settings: ${e}`)).finally(() => setSettingsDone(true));
-    const un = api.onNavigate((page) => page === "settings" && setView("settings"));
+    const un = api.onNavigate((p) => {
+      if (p !== "settings") return;
+      setPage(null);
+      setView("settings");
+    });
     return () => void un.then((f) => f());
   }, []);
 
@@ -198,6 +211,36 @@ export default function App() {
     return saved;
   };
 
+  // The hub shows on macOS only: lydrad and its login agent exist there (Windows and Linux builds hide it).
+  const hubOn = settings?.os === "macos";
+  const { data: hub, refresh: refreshHub, forget } = useHub(hubOn);
+  const machines = hub.view?.machines ?? [];
+  const multi = machines.length > 1;
+  const unread = machines.reduce((n, m) => n + unreadOf(hub, hostKey(m.name)).length, 0);
+  const pending = machines.reduce((n, m) => {
+    const j = hub.jobs[hostKey(m.name)];
+    return n + (Array.isArray(j) ? j.filter((x) => jobGroup(x) === "pending").length : 0);
+  }, 0);
+  const tabs: [Tab, string, number, string][] = hubOn
+    ? [["accounts", "Accounts", 0, ""], ["notifications", "Notifications", unread, ""], ["jobs", "Jobs", pending, " warn"], ["sessions", "Sessions", 0, ""]]
+    : [];
+  const showTab = hubOn ? tab : "accounts";
+  // Arrow keys move between tabs (WAI-ARIA tabs pattern); the selected tab is the only one in the tab order.
+  const onTabKey = (e: React.KeyboardEvent, i: number) => {
+    const to = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : e.key === "ArrowRight" ? (i + 1) % tabs.length : e.key === "ArrowLeft" ? (i - 1 + tabs.length) % tabs.length : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    const next = tabs[to][0];
+    setTab(next);
+    document.getElementById(`tab-${next}`)?.focus();
+  };
+  // A removed machine leaves the filter and its cached rows.
+  const onMachineRemoved = (key: string) => {
+    forget(key);
+    if (filter !== undefined && hostKey(filter) === key) setFilter(undefined);
+    void refreshHub();
+  };
+
   const onSyncNow = async () => {
     await api.syncNow();
     void refresh();
@@ -212,31 +255,67 @@ export default function App() {
         {view === "accounts" ? (
           <>
             <span className="brand">Lydra</span>
+            {multi && (showTab === "notifications" || showTab === "jobs") && (
+              <select className="host-pick" aria-label="Machine" value={filter === undefined ? "*" : hostKey(filter)}
+                onChange={(e) => setFilter(e.target.value === "*" ? undefined : e.target.value === "." ? null : e.target.value)}>
+                <option value="*">All machines</option>
+                {machines.map((m) => <option key={hostKey(m.name)} value={hostKey(m.name)}>{hostLabel(m.name)}</option>)}
+              </select>
+            )}
             {updatePhase === "ready" && (
               <button type="button" className="btn" title={`Version ${updateVersion} is ready`} onClick={() => void onRestart()}>
                 Restart to update
               </button>
             )}
-            <button type="button" className="icon-btn" aria-label="Add account" title="Add account" onClick={() => setAdding(true)}>
-              <PlusIcon />
-            </button>
+            {showTab === "accounts" && (
+              <button type="button" className="icon-btn" aria-label="Add account" title="Add account" onClick={() => setAdding(true)}>
+                <PlusIcon />
+              </button>
+            )}
             <button type="button" className="icon-btn" aria-label="Settings" title="Settings" onClick={() => setView("settings")}>
               <GearIcon />
             </button>
           </>
         ) : (
           <>
-            <button type="button" className="icon-btn" aria-label="Back" title="Back" onClick={() => setView("accounts")}>
+            <button type="button" className="icon-btn" aria-label="Back" title="Back"
+              onClick={() => (page ? setPage(page === "add-machine" ? "machines" : null) : setView("accounts"))}>
               <BackIcon />
             </button>
-            <h1>Settings</h1>
+            <h1>{page ? PAGE_TITLES[page] : "Settings"}</h1>
           </>
         )}
       </header>
-      <main className="content">
+      {view === "accounts" && tabs.length > 0 && (
+        <nav className="tabs" role="tablist" aria-label="Views">
+          {tabs.map(([t, label, n, cls], i) => (
+            <button key={t} id={`tab-${t}`} type="button" role="tab" className="tab" aria-selected={showTab === t} aria-controls="panel"
+              tabIndex={showTab === t ? 0 : -1} onClick={() => setTab(t)} onKeyDown={(e) => onTabKey(e, i)}>
+              {label}
+              {n > 0 && <span className={`badge${cls}`} aria-label={`${n} ${t === "jobs" ? "waiting for approval" : "unread"}`}>{badgeText(n)}</span>}
+            </button>
+          ))}
+        </nav>
+      )}
+      <main className="content" id="panel" role={tabs.length ? "tabpanel" : undefined} aria-labelledby={tabs.length && view === "accounts" ? `tab-${showTab}` : undefined}>
         {warning && <p className="error">{warning}</p>}
-        {view === "settings" ? (
+        {view === "settings" && page === "machines" ? (
+          <Machines d={hub} onAdd={() => setPage("add-machine")} onRemoved={onMachineRemoved} />
+        ) : view === "settings" && page === "add-machine" ? (
+          <AddMachine names={machines.flatMap((m) => (m.name ? [m.name] : []))} onDone={() => { setPage("machines"); void refreshHub(); }} />
+        ) : view === "settings" && page === "channels" ? (
+          <Channels d={hub} />
+        ) : view === "settings" && page === "cli" ? (
+          <>
+            <p className="dim hint">The lydra command lets scripts send notifications and add jobs. Agents use it through MCP; paste the agent setup into their config.</p>
+            <CliButtons />
+          </>
+        ) : view === "settings" && page === "launchd" ? (
+          <Launchd d={hub} onChanged={() => void refreshHub()} />
+        ) : view === "settings" ? (
           settings && (
+            <>
+            {hubOn && <HubMenu onOpen={setPage} />}
             <Settings
               settings={settings.settings}
               os={settings.os}
@@ -246,7 +325,20 @@ export default function App() {
               onRestartAll={api.restartAllClaude}
               updater={{ phase: updatePhase, version: updateVersion, progress: updateProgress, check: runUpdateCheck, installNow: () => void onRestart() }}
             />
+            </>
           )
+        ) : showTab === "notifications" ? (
+          <>
+            <HubCallout d={hub} onChanged={() => void refreshHub()} />
+            <Notifications d={hub} filter={filter} multi={multi} onRefresh={() => void refreshHub()} onEmptyCli={<CliButtons />} onOpenMachines={() => { setPage("machines"); setView("settings"); }} />
+          </>
+        ) : showTab === "jobs" ? (
+          <>
+            <HubCallout d={hub} onChanged={() => void refreshHub()} />
+            <Jobs d={hub} filter={filter} multi={multi} onRefresh={() => void refreshHub()} onOpenMachines={() => { setPage("machines"); setView("settings"); }} />
+          </>
+        ) : showTab === "sessions" ? (
+          <Sessions d={hub} onRefresh={() => void refreshHub()} />
         ) : (
           <>
             {error && <p className="error">{error}</p>}

@@ -9,7 +9,8 @@ Lydra is a tray app for macOS, Windows and Linux. It runs several Claude desktop
 - Shows the 5-hour and weekly use of each account.
 - Lets you give each account a color and a label.
 - Lists each account's scheduled tasks (read only) and warns when one would run twice or never.
-- Lives in the tray. The menu lists your accounts, a "Sync now" item, "Restart all Claude windows" (macOS) and "Quit".
+- Collects notifications from your scripts and agents, and runs background jobs, on this Mac and on your other machines (macOS, see "Background hub").
+- Lives in the tray. The menu bar shows the number of unread notifications. The menu lists your accounts, a "Sync now" item, "Restart all Claude windows" (macOS) and "Quit".
 
 Sync is macOS only for now. Windows and Linux builds run with sync off until Claude's folders and launch behavior are confirmed there.
 
@@ -53,11 +54,26 @@ sudo apt install ./Lydra_*_Linux_x64.deb
   - Install updates automatically.
   - Sync every: how often sessions sync.
 
+## Background hub (macOS)
+
+The window has four tabs: Accounts, Notifications, Jobs and Sessions. `lydrad`, a background service, does the work, so notifications and jobs keep going when the window is closed.
+
+- **Notifications**: what your scripts and agents sent, newest first. Click "Show in Finder" on a notification that names a file to reveal it. "Mark all read" clears the count in the menu bar. With more than one machine, a menu at the top picks one machine or all.
+- **Jobs**: commands that run on a schedule. A job an agent adds waits under "Needs approval" until you click "Approve and enable". Open a job to see its command, schedule and the last 20 lines of its log.
+- **Sessions**: the Claude Code sessions running on this Mac. Stop asks first, then sends the session a stop signal.
+- **Settings** (gear) holds the hub pages:
+  - Machines: this Mac and the machines you added, with their state. "Add a machine" checks the machine's certificate fingerprint for you.
+  - Channels: where notifications go (desktop, Telegram, webhook). Tokens are stored on the machine and never shown again.
+  - Command line and agents: installs the `lydra` command and copies the agent setup.
+  - launchd jobs: pick existing launchd jobs to show under Jobs. Lydra can start and stop them. It never edits, loads or removes them.
+
+The first launch installs lydrad as a login item. If you turn it off in System Settings, Login Items, Lydra leaves it off and says so.
+
 ## Use with agents
 
 The `lydra` command sends notifications and adds background jobs. Agents call it, or its MCP server.
 
-Install it from the Lydra window with "Install command line tool". The action links `~/.local/bin/lydra` to the tool inside the app. The window button arrives in a later release.
+Install it from the Lydra window: Settings, "Command line and agents", "Install command line tool". The action links `~/.local/bin/lydra` to the tool inside the app.
 
 Connect an agent with one of these:
 
@@ -81,7 +97,7 @@ lydra [--host H] notify | job add|list|run|stop|log|remove | status | host add|l
 
 - `notify [--source S] [--open PATH] TITLE [MESSAGE]` sends a notification.
 - `job add --name N (--every 30m | --at HH:MM) ... -- CMD` adds a job. The owner approves it before it runs.
-- `host add NAME URL TOKEN` saves another machine. Compare its fingerprint with `lydra token show --fingerprint` on that machine.
+- `host add NAME URL` saves another machine. It asks for the token (or reads it from stdin). Compare its fingerprint with `lydra token show --fingerprint` on that machine.
 - `--host H` runs a command on a saved machine.
 - `lydra status` shows the hub status. The accounts table stays in `lydra-status`.
 
@@ -117,10 +133,16 @@ docker exec lydrad lydra token show
 docker exec lydrad lydra token show --fingerprint
 ```
 
-On the Mac, add the host with the token and fingerprint from those commands, then send to it:
+In the Lydra window, open Settings, Machines, "Add a machine". Paste the token, then the fingerprint; Lydra compares it for you. To approve the NAS's jobs from the window, paste its owner token instead of the agent token:
 
 ```bash
-lydra host add nas https://<nas-ip>:7878 <token> --fingerprint <fingerprint>
+docker exec lydrad cat /data/owner.token
+```
+
+From the command line, add the host with the fingerprint from those commands. It asks for the token; paste it there. Then send to it:
+
+```bash
+lydra host add nas https://<nas-ip>:7878 --fingerprint <fingerprint>
 lydra --host nas notify --source test.nas Hello
 ```
 

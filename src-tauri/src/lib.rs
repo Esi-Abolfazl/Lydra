@@ -3,6 +3,7 @@ pub mod adopt;
 pub mod bootstrap;
 mod cli_install;
 mod daemon;
+mod hub_view;
 pub mod claude;
 mod commands;
 pub mod open;
@@ -137,6 +138,7 @@ pub fn run() {
             commands::agent_setup,
             commands::daemon_status,
             commands::open_login_items,
+            hub_view::hub,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Lydra");

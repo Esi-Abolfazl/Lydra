@@ -19,6 +19,10 @@ pub struct Settings {
     pub open_at_login: bool,
     pub auto_update: bool,
     pub sync_interval_secs: u64,
+    /// Hub host (`.` is this Mac) to the newest notification ID the owner marked read.
+    pub last_read: std::collections::BTreeMap<String, String>,
+    /// launchd labels the owner picked to show under Jobs (read only, `adopt.rs`).
+    pub adopted_labels: Vec<String>,
 }
 
 impl Default for Settings {
@@ -29,6 +33,8 @@ impl Default for Settings {
             open_at_login: true,
             auto_update: true,
             sync_interval_secs: 120,
+            last_read: Default::default(),
+            adopted_labels: vec![],
         }
     }
 }

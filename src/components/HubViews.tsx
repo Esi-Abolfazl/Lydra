@@ -1,0 +1,551 @@
+// The hub tabs: Notifications, Jobs and Sessions (option A of .claude/samples/hub/structure.md).
+import { useEffect, useState, type ReactNode } from "react";
+import * as api from "../api";
+import { badgeText, dayText, failedChannels, hostKey, hostLabel, jobGroup, lastRunText, machineLine, scheduleText, timeText, type JobGroup } from "../hub";
+import { unreadOf, type HubData } from "../useHub";
+import type { AdoptedJob, HubJob, HubNote, LiveSession, Machine } from "../types";
+import { WarnIcon } from "./icons";
+
+/** `undefined` is every machine; `null` is this Mac. */
+export type HostFilter = string | null | undefined;
+
+export function Callout({ children, acts, hot }: { children: ReactNode; acts?: ReactNode; hot?: boolean }) {
+  return (
+    <div className={`callout${hot ? " hot" : ""}`} role={hot ? "alert" : undefined}>
+      <WarnIcon />
+      <div className="body">
+        <p>{children}</p>
+        {acts && <div className="acts">{acts}</div>}
+      </div>
+    </div>
+  );
+}
+
+const Sub = ({ parts }: { parts: ReactNode[] }) => (
+  <div className="a-sub">
+    {parts.filter((p) => p !== false && p != null && p !== "").map((p, i) => <span key={i}>{p}</span>)}
+  </div>
+);
+
+const Code = ({ children }: { children: ReactNode }) => <span className="code">{children}</span>;
+
+/** This Mac's lydrad cannot be reached: say why and offer the one fix that applies. */
+export function HubCallout({ d, onChanged }: { d: HubData; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const local = d.view?.machines.find((m) => m.name === null);
+  if (!d.view || !local || local.state !== "down") return null;
+  const install = async () => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      const st = await api.hubInstallDaemon();
+      const why: Partial<Record<typeof st, string>> = {
+        turnedOff: "it is turned off in Login Items",
+        translocated: "move Lydra to Applications first",
+        notFound: "macOS did not find it in the app. Try again, or reinstall Lydra if it fails again",
+        notRegistered: "macOS did not register it",
+      };
+      if (st !== "enabled") setFailed(why[st] ?? "macOS did not start it");
+    } catch (e) {
+      setFailed(String(e));
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  };
+  if (failed)
+    return (
+      <Callout hot acts={<button type="button" className="btn" onClick={() => void install()}>Try again</button>}>
+        Could not start lydrad: {failed}.
+      </Callout>
+    );
+  switch (d.view.daemon) {
+    case "notRegistered":
+    case "notFound":
+      return (
+        <Callout acts={<button type="button" className="btn primary" disabled={busy} onClick={() => void install()}>{busy ? "Installing…" : "Install background hub"}</button>}>
+          Background hub is not installed. Scripts and agents send notifications and jobs through it.
+        </Callout>
+      );
+    case "turnedOff":
+      return (
+        <Callout acts={<button type="button" className="btn" onClick={() => void api.openLoginItems()}>Open Login Items</button>}>
+          lydrad is turned off in Login Items. Turn it on there to get notifications and run jobs.
+        </Callout>
+      );
+    case "translocated":
+      return <Callout>Move Lydra to Applications and open it again. lydrad cannot start from a download folder.</Callout>;
+    case "unsupported":
+      return <Callout>lydrad is not running on this Mac. Development builds do not install it.</Callout>;
+    default:
+      return <Callout>lydrad is not running on this Mac. macOS restarts it within a minute.</Callout>;
+  }
+}
+
+/** Hosts the filter covers, in machine order. */
+function hostsOf(d: HubData, filter: HostFilter): Machine[] {
+  const all = d.view?.machines ?? [];
+  return filter === undefined ? all : all.filter((m) => m.name === filter);
+}
+
+/** One callout per covered host that cannot be read now. */
+function HostProblems({ d, filter, onOpenMachines }: { d: HubData; filter: HostFilter; onOpenMachines: () => void }) {
+  return (
+    <>
+      {hostsOf(d, filter)
+        .filter((m) => m.name !== null && m.state !== "online" && m.state !== "mismatch")
+        .map((m) => {
+          const k = hostKey(m.name);
+          const at = d.seen[k];
+          const upTo = at ? ` Showing what it sent up to ${timeText(new Date(at).toISOString())}.` : "";
+          const hot = m.state === "pin" || m.state === "refused" || m.state === "error";
+          return (
+            <Callout key={k} hot={hot} acts={m.state === "pin" || m.state === "refused" ? <button type="button" className="btn" onClick={onOpenMachines}>Open machines</button> : undefined}>
+              {m.state === "offline" ? `${hostLabel(m.name)} is offline.${upTo}` : `${hostLabel(m.name)}: ${machineLine(m).text}`}
+            </Callout>
+          );
+        })}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- Notifications
+
+export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onOpenMachines }: {
+  d: HubData;
+  filter: HostFilter;
+  multi: boolean;
+  onEmptyCli: ReactNode;
+  onRefresh: () => void;
+  onOpenMachines: () => void;
+}) {
+  const hosts = hostsOf(d, filter);
+  const loaded = hosts.some((m) => d.notes[hostKey(m.name)]);
+  // Each note keeps the machine it came from: the line's own `host` is lydrad's hostname, not the name used here.
+  const from = new Map<HubNote, string>();
+  const notes = hosts
+    .flatMap((m) => (d.notes[hostKey(m.name)] ?? []).map((n) => (from.set(n, hostLabel(m.name)), n)))
+    .sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0));
+  const unread = new Set(hosts.flatMap((m) => unreadOf(d, hostKey(m.name))));
+  const [marking, setMarking] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const markAll = async () => {
+    setMarking(true);
+    setErr(null);
+    try {
+      for (const m of hosts) {
+        const list = d.notes[hostKey(m.name)] ?? [];
+        if (list.length && unreadOf(d, hostKey(m.name)).length) await api.hubMarkRead(m.name, list[list.length - 1].id);
+      }
+    } catch (e) {
+      setErr(`Could not mark as read: ${e}`);
+    } finally {
+      setMarking(false);
+      onRefresh();
+    }
+  };
+  const live = hosts.some((m) => m.state === "online" || m.state === "mismatch");
+  // Only this Mac's notifications can open a path: a remote path means nothing here.
+  const localNotes = new Set(d.notes[hostKey(null)] ?? []);
+
+  if (!loaded && live)
+    return (
+      <ul className="a-list" aria-busy="true" aria-label="Loading notifications">
+        {[0, 1, 2].map((i) => <li key={i} className="a-item skeleton" />)}
+      </ul>
+    );
+
+  const days: [string, HubNote[]][] = [];
+  for (const n of notes) {
+    const day = dayText(n.ts);
+    if (days.length && days[days.length - 1][0] === day) days[days.length - 1][1].push(n);
+    else days.push([day, [n]]);
+  }
+  return (
+    <>
+      <HostProblems d={d} filter={filter} onOpenMachines={onOpenMachines} />
+      {notes.length === 0 ? (
+        loaded && (
+          <div className="empty-state">
+            <p className="title">Nothing yet</p>
+            <p className="dim">Scripts send notifications with <Code>lydra notify</Code>.</p>
+            {onEmptyCli}
+          </div>
+        )
+      ) : (
+        <>
+          <div className="toolbar">
+            <span>{unread.size ? `${badgeText(unread.size)} unread` : "All read"}</span>
+            <button type="button" className="btn" disabled={!unread.size || marking} onClick={() => void markAll()}>Mark all read</button>
+          </div>
+          {err && <p className="error">{err}</p>}
+          {days.map(([day, list]) => (
+            <section key={day} aria-label={day}>
+              <p className="group-h">{day}</p>
+              <ul className="a-list">
+                {list.map((n) => (
+                  <NoteRow key={`${from.get(n)}/${n.id}`} n={n} unread={unread.has(n)} machine={multi && filter === undefined ? from.get(n)! : null} local={localNotes.has(n)} />
+                ))}
+              </ul>
+            </section>
+          ))}
+        </>
+      )}
+    </>
+  );
+}
+
+const LONG = 180;
+// The day header already names the day: rows show the time only.
+const clock = (iso: string) => timeText(iso, new Date(iso));
+
+function NoteRow({ n, unread, machine, local }: { n: HubNote; unread: boolean; machine: string | null; local: boolean }) {
+  const [more, setMore] = useState(false);
+  const [openErr, setOpenErr] = useState<string | null>(null);
+  const long = n.message.length > LONG || n.message.split("\n").length > 3;
+  const failed = failedChannels(n);
+  return (
+    <li className="a-item">
+      <div className="h-row lead">
+        <span className={`dot ${unread ? "unread" : ""}`} aria-label={unread ? "Unread" : undefined} role={unread ? "img" : undefined} />
+        <div className="h-main">
+          <div className={`h-title${unread ? "" : " read"}`}>
+            <b>{n.title}</b>
+            <span className="t">{clock(n.ts)}</span>
+          </div>
+          {n.message && <div className={`h-msg${more ? " all" : ""}`}>{n.message}</div>}
+          {long && (
+            <button type="button" className="h-more" aria-expanded={more} onClick={() => setMore(!more)}>
+              {more ? "Show less" : "Show more"}
+            </button>
+          )}
+          <Sub parts={[
+            <span className="mono">{n.source}</span>,
+            machine,
+            n.open_path && <span className="mono">{n.open_path}</span>,
+            failed.length > 0 && <span className="warn">Not delivered to {failed.join(", ")}</span>,
+          ]} />
+          {openErr && <p className="error">{openErr}</p>}
+        </div>
+        {n.open_path && local ? (
+          <button type="button" className="btn" onClick={() => api.hubOpenPath(n.open_path!).then(() => setOpenErr(null), (e) => setOpenErr(String(e)))}>Show in Finder</button>
+        ) : <span />}
+      </div>
+    </li>
+  );
+}
+
+// ---------------------------------------------------------------- Jobs
+
+const GROUPS: [JobGroup, string][] = [
+  ["pending", "Needs approval"],
+  ["running", "Running"],
+  ["scheduled", "Scheduled"],
+  ["off", "Off"],
+];
+
+export function Jobs({ d, filter, multi, onRefresh, onOpenMachines }: { d: HubData; filter: HostFilter; multi: boolean; onRefresh: () => void; onOpenMachines: () => void }) {
+  const hosts = hostsOf(d, filter);
+  const rows = hosts.flatMap((m) => {
+    const j = d.jobs[hostKey(m.name)];
+    return Array.isArray(j) ? j.map((job) => ({ m, job })) : [];
+  });
+  const errors = hosts.flatMap((m) => {
+    const j = d.jobs[hostKey(m.name)];
+    return j && !Array.isArray(j) ? [`${hostLabel(m.name)}: ${j.error}`] : [];
+  });
+  const adopted = filter === undefined || filter === null ? d.adopted?.items ?? [] : [];
+  const loaded = hosts.some((m) => d.jobs[hostKey(m.name)]);
+  return (
+    <>
+      <HostProblems d={d} filter={filter} onOpenMachines={onOpenMachines} />
+      {errors.map((e) => <Callout key={e} hot>{e}</Callout>)}
+      {loaded && rows.length === 0 && adopted.length === 0 && (
+        <div className="empty-state">
+          <p className="title">No jobs{filter === undefined ? "" : ` on ${hostLabel(filter)}`}</p>
+          <p className="dim">Agents add them with <Code>job_add</Code>; you approve them here.</p>
+        </div>
+      )}
+      {GROUPS.map(([g, title]) => {
+        const list = rows.filter((r) => jobGroup(r.job) === g);
+        return list.length > 0 && (
+          <section key={g} aria-label={title}>
+            <p className="group-h">{title}</p>
+            <ul className="a-list">
+              {list.map(({ m, job }) => <JobRow key={`${hostKey(m.name)}/${job.job.name}`} m={m} j={job} multi={multi && filter === undefined} onRefresh={onRefresh} />)}
+            </ul>
+          </section>
+        );
+      })}
+      {adopted.length > 0 && (
+        <section aria-label="Adopted from launchd">
+          <p className="group-h">Adopted from launchd · read only</p>
+          <ul className="a-list">
+            {adopted.map((a) => <AdoptedRow key={a.label} a={a} onRefresh={onRefresh} />)}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
+
+/** Why owner actions are off on this machine, or null when they work. */
+function ownerBlock(m: Machine): string | null {
+  if (m.state === "mismatch") return `${hostLabel(m.name)} runs another API version, so its jobs are read only here.`;
+  if (!m.owner) return `Approving and editing jobs on ${hostLabel(m.name)} needs its owner token. Add the machine again with it.`;
+  return null;
+}
+
+function useLog(open: boolean, load: () => Promise<{ lines: string[] }>, key: string) {
+  const [log, setLog] = useState<string[] | string | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    load().then((r) => live && setLog(r.lines), (e) => live && setLog(String(e)));
+    return () => {
+      live = false;
+    };
+  }, [open, key]);
+  return log;
+}
+
+function LogBlock({ log }: { log: string[] | string | null }) {
+  if (log === null) return <p className="empty">Loading the log…</p>;
+  if (typeof log === "string") return <p className="error">{log}</p>;
+  if (log.length === 0) return <p className="empty">No output yet.</p>;
+  return <pre className="log mono">{log.join("\n")}</pre>;
+}
+
+function JobRow({ m, j, multi, onRefresh }: { m: Machine; j: HubJob; multi: boolean; onRefresh: () => void }) {
+  const [open, setOpen] = useState(j.job.state === "pending");
+  const [busy, setBusy] = useState<api.JobAct | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const g = jobGroup(j);
+  const name = j.job.name;
+  const log = useLog(open && g !== "pending", () => api.hubJobLog(m.name, name), `${hostKey(m.name)}/${name}/${j.run.lastRunAt}`);
+  const block = ownerBlock(m);
+  const act = async (a: api.JobAct) => {
+    setBusy(a);
+    setErr(null);
+    try {
+      await api.hubJobAct(m.name, name, a);
+      setConfirm(false);
+    } catch (e) {
+      const verb = { approve: "approve", enable: "enable", disable: "disable", run: "run", stop: "stop", remove: "remove" }[a];
+      setErr(`Could not ${verb}: ${e}`);
+    } finally {
+      setBusy(null);
+      onRefresh();
+    }
+  };
+  const last = lastRunText(j);
+  const tag =
+    g === "pending" ? <span className="tag warn">Needs approval</span>
+    : g === "running" ? <span className="tag run">Running</span>
+    : g === "off" ? <span className="tag off">Off</span>
+    : null;
+  const line: ReactNode[] =
+    g === "pending" ? [`Added by ${j.job.createdBy}`, "runs only after approval"]
+    : g === "running" ? [j.run.lastRunAt && `Started ${timeText(j.run.lastRunAt)}`]
+    : g === "off" ? ["Off", last && <span className={last.failed ? "hot" : ""}>{last.text}</span>]
+    : [scheduleText(j.job.schedule), last && <span className={last.failed ? "hot" : ""}>{last.text}</span>, j.run.nextRunAt && `next ${timeText(j.run.nextRunAt)}`];
+  const main =
+    g === "running" ? <button type="button" className="btn" disabled={!!busy} onClick={() => void act("stop")}>{busy === "stop" ? "Stopping…" : "Stop"}</button>
+    : g === "scheduled" ? <button type="button" className="btn" disabled={!!busy || m.state === "mismatch"} onClick={() => void act("run")}>{busy === "run" ? "Starting…" : "Run now"}</button>
+    : g === "off" ? <button type="button" className="btn" disabled={!!busy || !!block} title={block ?? undefined} onClick={() => void act("enable")}>{busy === "enable" ? "Enabling…" : "Enable"}</button>
+    : <span />;
+  return (
+    <li className="a-item" data-open={open || undefined}>
+      <div className="h-row">
+        <button type="button" className="row-toggle" aria-expanded={open} onClick={() => { setOpen(!open); setConfirm(false); }}>
+          <span className="h-main">
+            <span className="h-title">
+              <b>{name}</b>
+              {tag}
+              {multi && <span className="tag host">{hostLabel(m.name)}</span>}
+            </span>
+            {!open && <Sub parts={line} />}
+          </span>
+          <span className="chev" aria-hidden="true">›</span>
+        </button>
+        {main}
+      </div>
+      {err && <p className="error row-err">{err}</p>}
+      {open && (
+        <div className="detail">
+          <dl className="kv">
+            <dt>Command</dt>
+            <dd className="mono">{j.job.cmd.join(" ")}</dd>
+            <dt>Working folder</dt>
+            <dd className={j.job.cwd ? "mono" : ""}>{j.job.cwd ?? "Its own folder in the hub store"}</dd>
+            <dt>Schedule</dt>
+            <dd>{scheduleText(j.job.schedule)}{g === "pending" && j.job.schedule.every ? ", first run one period after approval" : ""}</dd>
+            {Object.keys(j.job.env).length > 0 && <><dt>Environment</dt><dd className="mono">{Object.keys(j.job.env).join(", ")}</dd></>}
+            <dt>Timeout</dt>
+            <dd>{Math.round(j.job.timeoutSecs / 60)} min</dd>
+            <dt>Added by</dt>
+            <dd>{j.job.createdBy}</dd>
+            {multi && <><dt>Machine</dt><dd>{hostLabel(m.name)}</dd></>}
+            {g !== "pending" && last && <><dt>Last run</dt><dd className={last.failed ? "hot-text" : ""}>{last.text.replace(/^last ran /, "")}</dd></>}
+          </dl>
+          {g === "pending" && <p className="dim note">It runs as you, with your files. Approve only a command you recognise.</p>}
+          {g !== "pending" && <LogBlock log={log} />}
+          {block && <p className="dim note">{block}</p>}
+          <div className="detail-actions">
+            {confirm ? <span /> : g === "pending" ? (
+              <button type="button" className="btn primary" disabled={!!busy || !!block} onClick={() => void act("approve")}>{busy === "approve" ? "Approving…" : "Approve and enable"}</button>
+            ) : g === "off" ? <span /> : (
+              <button type="button" className="btn" disabled={!!busy || !!block} onClick={() => void act("disable")}>{busy === "disable" ? "Turning off…" : "Turn off"}</button>
+            )}
+            <div className="remove">
+              {confirm ? (
+                <>
+                  <p className="note">Remove {name} from {hostLabel(m.name)}? Its log goes too.</p>
+                  <div className="actions">
+                    <button type="button" className="btn" onClick={() => setConfirm(false)}>Cancel</button>
+                    <button type="button" className="btn danger" disabled={!!busy} onClick={() => void act("remove")}>{busy === "remove" ? "Removing…" : "Remove job"}</button>
+                  </div>
+                </>
+              ) : (
+                <button type="button" className="btn danger" disabled={!!block} onClick={() => setConfirm(true)}>Remove</button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function AdoptedRow({ a, onRefresh }: { a: AdoptedJob; onRefresh: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const log = useLog(open, () => api.hubAdoptedLog(a.label), `${a.label}/${a.runs}`);
+  const running = a.pid != null;
+  const act = async (x: "run" | "stop") => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.hubAdoptedAct(a.label, x);
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      setBusy(false);
+      onRefresh();
+    }
+  };
+  const line: ReactNode[] = a.error
+    ? [<span className="hot">Could not read this launchd job: {a.error}</span>]
+    : [a.schedule, !a.loaded ? <span className="warn">Not loaded in launchd</span> : running ? "running" : "not running", a.lastExit != null && `last exit ${a.lastExit}`];
+  return (
+    <li className="a-item" data-open={open || undefined}>
+      <div className="h-row">
+        <button type="button" className="row-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span className="h-main">
+            <span className="h-title"><b>{a.label}</b>{running && <span className="tag run">Running</span>}</span>
+            {!open && <Sub parts={line} />}
+          </span>
+          <span className="chev" aria-hidden="true">›</span>
+        </button>
+        {running ? (
+          <button type="button" className="btn" disabled={busy} onClick={() => void act("stop")}>{busy ? "Stopping…" : "Stop"}</button>
+        ) : (
+          <button type="button" className="btn" disabled={busy || !a.loaded || !!a.error} title={!a.loaded ? "Load it with launchctl first" : undefined} onClick={() => void act("run")}>
+            {busy ? "Starting…" : "Run now"}
+          </button>
+        )}
+      </div>
+      {err && <p className="error row-err">{err}</p>}
+      {open && (
+        <div className="detail">
+          <dl className="kv">
+            <dt>Program</dt>
+            <dd className="mono">{a.program.join(" ") || "unknown"}</dd>
+            <dt>Schedule</dt>
+            <dd>{a.schedule ?? "None"}</dd>
+            <dt>State</dt>
+            <dd>{a.error ? <span className="hot-text">{a.error}</span> : !a.loaded ? "Not loaded in launchd" : [a.state, a.runs != null && `${a.runs} runs`, a.lastExit != null && `last exit ${a.lastExit}`].filter(Boolean).join(" · ")}</dd>
+          </dl>
+          <LogBlock log={log} />
+          <p className="dim note">Read only. Lydra does not edit, load or remove this launchd job. A job that launchd keeps alive starts again after Stop.</p>
+        </div>
+      )}
+    </li>
+  );
+}
+
+// ---------------------------------------------------------------- Sessions
+
+function ago(startSecs: number): string {
+  const s = Math.max(0, Date.now() / 1000 - startSecs);
+  if (s < 3600) return `started ${Math.max(1, Math.floor(s / 60))} min ago`;
+  if (s < 86_400) return `started ${Math.floor(s / 3600)}h ago`;
+  return `started ${Math.floor(s / 86_400)} d ago`;
+}
+
+export function Sessions({ d, onRefresh }: { d: HubData; onRefresh: () => void }) {
+  if (d.sessions === null) return <p className="empty">Loading sessions…</p>;
+  if (d.sessions === "unknown") return <Callout hot>Lydra could not read running processes, so it cannot list sessions.</Callout>;
+  if (d.sessions.length === 0)
+    return (
+      <div className="empty-state">
+        <p className="title">No sessions</p>
+        <p className="dim">No Claude Code sessions are running.</p>
+      </div>
+    );
+  return (
+    <>
+      <p className="empty">Claude Code sessions running on this Mac</p>
+      <ul className="a-list">
+        {d.sessions.map((s) => <SessionRow key={`${s.pid}/${s.start}`} s={s} onRefresh={onRefresh} />)}
+      </ul>
+    </>
+  );
+}
+
+function SessionRow({ s, onRefresh }: { s: LiveSession; onRefresh: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const title = s.title ?? "Untitled";
+  const stop = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.hubStopSession(s.pid, s.start);
+      setConfirm(false);
+    } catch (e) {
+      setErr(String(e));
+    }
+    setBusy(false);
+    onRefresh();
+  };
+  return (
+    <li className="a-item" data-open={confirm || undefined}>
+      <div className="h-row">
+        <div className="h-main">
+          <div className="h-title"><b className={s.title ? "" : "dim"}>{title}</b></div>
+          <Sub parts={[s.account ?? "unknown account", s.cwd && <span className="mono">{s.cwd}</span>, ago(s.start)]} />
+        </div>
+        {busy ? (
+          <button type="button" className="btn" disabled>Stopping…</button>
+        ) : confirm ? <span /> : (
+          <button type="button" className="btn danger" aria-label={`Stop ${title}`} onClick={() => setConfirm(true)}>Stop</button>
+        )}
+        {confirm && !busy && (
+          <div className="confirm">
+            <p>Stop “{title}”? Claude gets a stop signal. Work it has not saved may be lost.</p>
+            <div className="acts">
+              <button type="button" className="btn" onClick={() => setConfirm(false)}>Cancel</button>
+              <button type="button" className="btn danger" onClick={() => void stop()}>Stop session</button>
+            </div>
+          </div>
+        )}
+      </div>
+      {err && <p className="error row-err">{err}</p>}
+    </li>
+  );
+}

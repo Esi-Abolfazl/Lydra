@@ -101,3 +101,95 @@ export interface SettingsView {
   loginAvailable: boolean;
   warning: string | null;
 }
+
+// ---- Background hub (hub_view.rs). `host` null is this Mac. ----
+
+export type MachineState = "online" | "down" | "offline" | "pin" | "refused" | "mismatch" | "error";
+
+export interface Machine {
+  /** null is this Mac. */
+  name: string | null;
+  url: string | null;
+  fingerprint: string | null;
+  state: MachineState;
+  version?: string;
+  apiVersion?: number;
+  uptime?: number;
+  /** The token can approve, enable and configure. */
+  owner?: boolean;
+  error?: string;
+}
+
+export type DaemonState = "enabled" | "turnedOff" | "notRegistered" | "notFound" | "unsupported" | "translocated";
+
+export interface MachinesView {
+  machines: Machine[];
+  /** Settings key (`.` is this Mac) to the newest ID marked read. */
+  lastRead: Record<string, string>;
+  daemon: DaemonState;
+}
+
+export interface HubNote {
+  id: string;
+  ts: string;
+  host: string;
+  source: string;
+  title: string;
+  message: string;
+  open_path: string | null;
+  /** Channel to `ok` or `error:<kind>`; `fallback` to `desktop:ok` or `desktop:error:<kind>`. */
+  delivered: Record<string, string>;
+}
+
+export interface HubJob {
+  job: {
+    name: string;
+    schedule: { every?: string; at?: string[]; weekdays?: number[] };
+    cmd: string[];
+    cwd: string | null;
+    env: Record<string, string>;
+    timeoutSecs: number;
+    state: "pending" | "enabled" | "disabled";
+    createdBy: string;
+  };
+  run: { lastRunAt: string | null; lastExit: string | null; nextRunAt: string | null; interrupted: boolean };
+  running: boolean;
+}
+
+export interface AdoptedJob {
+  label: string;
+  program: string[];
+  schedule: string | null;
+  stdoutPath: string | null;
+  stderrPath: string | null;
+  loaded: boolean;
+  state: string | null;
+  pid: number | null;
+  lastExit: number | null;
+  runs: number | null;
+  error: string | null;
+}
+
+export interface LiveSession {
+  pid: number;
+  start: number;
+  account: string | null;
+  dataDir: string;
+  sessionId: string | null;
+  title: string | null;
+  cwd: string | null;
+}
+
+export interface HubChannel {
+  kind: "desktop" | "telegram" | "webhook";
+  chatId?: string;
+  url?: string;
+}
+
+export interface HubConfig {
+  channels: Record<string, HubChannel>;
+  routes: { source: string; channels: string[] }[];
+  defaultRoute: string[];
+  remote: { enabled: boolean; port: number };
+  tz: string | null;
+}

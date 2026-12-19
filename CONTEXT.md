@@ -4,6 +4,10 @@ Tray app that runs several Claude desktop accounts and keeps their sessions in s
 
 ## Language
 
+**Read watermark**:
+The per-machine id of the newest notification the owner has read. Notifications after it count as unread.
+_Avoid_: last seen, cursor
+
 **Account**:
 One Claude desktop sign-in that Lydra manages. It has an id, a name and a data dir. Its uuid comes from `lastKnownAccountUuid` in `<dataDir>/config.json`.
 _Avoid_: profile, user

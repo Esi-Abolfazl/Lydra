@@ -136,6 +136,22 @@ fn on_menu(app: &AppHandle, id: &str) {
     }
 }
 
+/// The unread count next to the icon (macOS menu bar); blank at 0.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn set_unread(app: &AppHandle, n: usize) {
+    let title = match n {
+        0 => None,
+        1..=99 => Some(n.to_string()),
+        _ => Some("99+".to_string()),
+    };
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(tray) = handle.tray_by_id("main") {
+            let _ = tray.set_title(title);
+        }
+    });
+}
+
 /// Redraw the icon and menu from the current files and sync state. Cheap: it skips an unchanged result.
 pub fn refresh(app: &AppHandle) {
     let (accounts, _) = app.state::<AppState>().status();

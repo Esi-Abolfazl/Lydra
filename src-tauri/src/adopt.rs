@@ -1,8 +1,6 @@
 //! Adopted launchd jobs: owner-picked labels that Lydra shows and can start or stop.
 //! Lydra never writes, loads, unloads, boots out or removes a plist. It never keeps `EnvironmentVariables`
 //! or any `launchctl print` line outside the four it parses.
-// shortcut: no log tail yet. P8 adds it after `hub::jobs` exposes its protected-path check, and never reads a log
-// under a protected folder. Until then only the log paths are returned.
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -73,7 +71,7 @@ fn plain_schedule(j: &serde_json::Value) -> Option<String> {
     let mut parts = vec![];
     if let Some(n) = j.get("StartInterval").and_then(|v| v.as_u64()) {
         parts.push(match n {
-            n if n % 3600 == 0 => format!("every {} h", n / 3600),
+            n if n % 3600 == 0 => format!("every {}h", n / 3600),
             n if n % 60 == 0 => format!("every {} min", n / 60),
             n => format!("every {n} s"),
         });
@@ -216,6 +214,45 @@ pub fn run(label: &str, adopted: &[String]) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 pub fn stop(label: &str, adopted: &[String]) -> Result<(), String> {
     launchctl(&["kill", "SIGTERM"], label, adopted)
+}
+
+/// The last `n` lines of the job's stdout and stderr logs (one file when both name it). A log inside a protected
+/// folder is never opened: Lydra would trigger a folder prompt in its own name (ADR 0002).
+pub fn log_tail(a: &Adopted, home: &Path, n: usize) -> Result<Vec<String>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut paths: Vec<&PathBuf> = a.stdout_path.iter().chain(a.stderr_path.iter()).collect();
+    paths.dedup();
+    if paths.is_empty() {
+        return Err("This launchd job writes no log file.".into());
+    }
+    let split = paths.len() > 1;
+    let per = if split { n / 2 } else { n };
+    let mut lines = vec![];
+    for (i, p) in paths.into_iter().enumerate() {
+        // Resolve links first so a symlink cannot point a log into a protected folder.
+        let p = &match std::fs::canonicalize(p) {
+            Ok(c) => c,
+            // A job that has not logged yet: nothing to show, and nothing is opened.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err("The log file cannot be read.".into()),
+        };
+        if hub::jobs::is_protected(p, home) {
+            return Err("The log is in a protected folder, so Lydra does not open it.".into());
+        }
+        let Ok(mut f) = std::fs::File::open(p) else { continue };
+        // Only the end of the file: logs that never rotate can be large.
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let _ = f.seek(SeekFrom::Start(len.saturating_sub(64 * 1024)));
+        let mut buf = vec![];
+        let _ = f.read_to_end(&mut buf);
+        let mut block: Vec<String> = String::from_utf8_lossy(&buf).lines().map(String::from).collect();
+        let block = block.split_off(block.len().saturating_sub(per));
+        if split {
+            lines.push(if i == 0 { "stdout:" } else { "stderr:" }.into());
+        }
+        lines.extend(block);
+    }
+    Ok(lines)
 }
 
 #[cfg(not(target_os = "macos"))]

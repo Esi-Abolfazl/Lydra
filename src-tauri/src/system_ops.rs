@@ -100,7 +100,6 @@ impl Ops for SystemOps<'_> {
 /// Ask one live session to quit. Refuses when the pid was reused (start time differs) or is no longer a session.
 /// One SIGTERM, never SIGKILL, never a process group. The confirm dialog is the UI's job.
 #[cfg(target_os = "macos")]
-#[allow(dead_code)] // P8 wires the command that calls it
 pub fn stop_session(pid: u32, start: f64) -> Result<(), String> {
     use crate::claude::process::{exact_start, ProcessSource};
     let gone = || "The session already ended.".to_string();
@@ -123,7 +122,6 @@ pub fn stop_session(pid: u32, start: f64) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-#[allow(dead_code)] // P8 wires the command that calls it
 pub fn stop_session(_: u32, _: f64) -> Result<(), String> {
     Err("not supported".into())
 }

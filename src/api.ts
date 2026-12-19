@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { Settings, SettingsPatch, SettingsView, StatusPayload } from "./types";
+import type {
+  AdoptedJob, DaemonState, HubConfig, HubJob, HubNote, LiveSession, MachinesView, Settings, SettingsPatch, SettingsView, StatusPayload,
+} from "./types";
 
 export const getStatus = () => invoke<StatusPayload>("get_status");
 export const getSettings = () => invoke<SettingsView>("get_settings");
@@ -28,14 +30,7 @@ export const logMessage = (message: string) => invoke<void>("log_message", { mes
 export const quitApp = () => invoke<void>("quit_app");
 /** Links `~/.local/bin/lydra` to the bundled command line tool. Resolves with the link path. */
 export const installCli = () => invoke<string>("install_cli");
-/** lydrad's login-agent state; "turnedOff" means the user switched it off in Login Items. */
-export type DaemonState =
-  | "enabled"
-  | "turnedOff"
-  | "notRegistered"
-  | "notFound"
-  | "unsupported"
-  | "translocated";
+export type { DaemonState } from "./types";
 export const daemonStatus = () => invoke<DaemonState>("daemon_status");
 export const openLoginItems = () => invoke<void>("open_login_items");
 /** MCP commands and AGENTS.md lines that connect an agent to the hub. */
@@ -43,3 +38,32 @@ export const agentSetup = () => invoke<string>("agent_setup");
 /** The tray's Quit asks the window to install a downloaded update first (Windows). */
 export const onRequestQuit = (cb: () => void): Promise<UnlistenFn> =>
   listen("request-quit", () => cb());
+
+// ---- Background hub: one `hub` command with a named operation (hub_view.rs). `host` null is this Mac. ----
+type Host = string | null;
+const hub = <T>(op: Record<string, unknown>) => invoke<T>("hub", { op });
+export const hubMachines = () => hub<MachinesView>({ op: "machines" });
+export const hubHistory = (host: Host, after: string | null) => hub<HubNote[]>({ op: "history", host, after });
+export const hubJobs = (host: Host) => hub<HubJob[]>({ op: "jobs", host });
+export type JobAct = "approve" | "enable" | "disable" | "run" | "stop" | "remove";
+export const hubJobAct = (host: Host, name: string, act: JobAct) => hub<unknown>({ op: "jobAct", host, name, act });
+export const hubJobLog = (host: Host, name: string) => hub<{ lines: string[] }>({ op: "jobLog", host, name });
+export const hubConfig = (host: Host) => hub<HubConfig>({ op: "config", host });
+export const hubSetConfig = (host: Host, config: HubConfig) => hub<HubConfig>({ op: "setConfig", host, config });
+/** Write-only; an empty value removes it. */
+export const hubSetSecret = (host: Host, key: string, value: string) => hub<unknown>({ op: "setSecret", host, key, value });
+/** Reads the certificate fingerprint of a new machine. Sends no token. */
+export const hubProbeHost = (url: string) => hub<{ fingerprint: string; host: string | null }>({ op: "probeHost", url });
+export const hubAddHost = (name: string, url: string, token: string, fingerprint: string) =>
+  hub<unknown>({ op: "addHost", name, url, token, fingerprint });
+export const hubRemoveHost = (name: string) => hub<unknown>({ op: "removeHost", name });
+export const hubMarkRead = (host: Host, id: string) => hub<unknown>({ op: "markRead", host, id });
+export const hubAdopted = () => hub<{ candidates: string[]; items: AdoptedJob[] }>({ op: "adopted" });
+export const hubSetAdopted = (labels: string[]) => hub<unknown>({ op: "setAdopted", labels });
+export const hubAdoptedAct = (label: string, act: "run" | "stop") => hub<unknown>({ op: "adoptedAct", label, act });
+export const hubAdoptedLog = (label: string) => hub<{ lines: string[] }>({ op: "adoptedLog", label });
+/** Rejects with "unknown" when the process list could not be read. */
+export const hubSessions = () => hub<LiveSession[]>({ op: "sessions" });
+export const hubStopSession = (pid: number, start: number) => hub<unknown>({ op: "stopSession", pid, start });
+export const hubInstallDaemon = () => hub<DaemonState>({ op: "installDaemon" });
+export const hubOpenPath = (path: string) => hub<unknown>({ op: "openPath", path });
