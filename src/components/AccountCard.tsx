@@ -43,12 +43,12 @@ function RemoveBlock({ a, onRemove }: { a: AccountStatus; onRemove: Props["onRem
         <>
           <p className="note">{`Remove ${a.name} from Lydra? Its Claude data folder stays on disk.`}</p>
           <div className="actions">
-            <button type="button" className="quiet" onClick={() => setAsking(false)}>Keep</button>
-            <button type="button" className="btn" disabled={busy} onClick={remove}>Remove</button>
+            <button type="button" className="btn" onClick={() => setAsking(false)}>Keep</button>
+            <button type="button" className="btn danger" disabled={busy} onClick={remove}>Remove</button>
           </div>
         </>
       ) : (
-        <button type="button" className="quiet" onClick={() => setAsking(true)}>Remove from Lydra</button>
+        <button type="button" className="btn danger" onClick={() => setAsking(true)}>Remove from Lydra</button>
       )}
       {error && <p className="note">{error}</p>}
     </div>
@@ -90,6 +90,9 @@ function TaskList({ tasks, nowMs }: { tasks: Task[]; nowMs: number }) {
   );
 }
 
+/** No-break spaces inside "2d 6h" and "9 d", and before " ·", so a wrapped status line never splits a time or orphans a separator. */
+const keep = (t: string) => t.replace(/([dhm]) (?=\d)/g, "$1\u00a0").replace(/(\d) (?=[a-z])/g, "$1\u00a0").replace(/([dhm]|min) (?=ago\b)/g, "$1\u00a0").replace(/ ·/g, "\u00a0·");
+
 const STATUS_CLASS = { unresolved: "warn", out: "hot", nearly: "hot" } as const;
 
 /** The row's one status line: the account's most urgent problem (attention.ts), else why there are no numbers. */
@@ -129,14 +132,14 @@ export default function AccountCard({ a, nowMs, opening, openError, otherRunning
               </span>
               <span className="a-sub">
                 {s ? (
-                  <span className={s.cls}>{s.text}</span>
+                  <span className={s.cls}>{keep(s.text)}</span>
                 ) : (
                   <>
                     {a.plan && <span>{a.plan}</span>}
-                    {!old && week?.leftMs != null && <span>Week resets in {fmtSpan(week.leftMs)}</span>}
+                    {!old && week?.leftMs != null && <span>{keep(`Week resets in ${fmtSpan(week.leftMs)}`)}</span>}
                   </>
                 )}
-                {old && <span>{updatedText(a.at!, nowMs)}</span>}
+                {old && <span>{keep(updatedText(a.at!, nowMs))}</span>}
               </span>
             </span>
             <span className="a-mini" aria-hidden="true">
@@ -182,7 +185,7 @@ export default function AccountCard({ a, nowMs, opening, openError, otherRunning
                 <FrameEditor a={a} onSave={(c, l) => onSaveFrame(a.id, c, l)} onDone={() => setEditing(false)} />
               ) : (
                 <div className="detail-actions">
-                  <button type="button" className="quiet" onClick={() => setEditing(true)}>Edit label and color</button>
+                  <button type="button" className="btn" onClick={() => setEditing(true)}>Edit label and color</button>
                   {a.removable && <RemoveBlock a={a} onRemove={onRemove} />}
                 </div>
               )}

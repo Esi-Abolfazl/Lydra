@@ -53,6 +53,9 @@ button, input, select { font: inherit; color: inherit; }
 }
 @media (hover: hover) { .btn:hover:not(:disabled) { background: var(--btn-hover); } }
 .btn:disabled { opacity: 0.5; cursor: default; }
+/* Destructive: danger text and edge at rest, so it never reads like the safe action beside it. */
+.btn.danger { color: var(--hot-text); border-color: color-mix(in srgb, var(--hot) 50%, var(--btn-edge)); }
+@media (hover: hover) { .btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--hot) 12%, var(--btn-bg)); } }
 .quiet {
   font-size: var(--fs-body); background: transparent; border: 1px solid transparent; color: var(--dim);
   height: 24px; padding: 0 10px; border-radius: var(--btn-radius); cursor: pointer;
@@ -96,9 +99,10 @@ button, input, select { font: inherit; color: inherit; }
   font-size: var(--fs-tag); font-weight: 650; color: var(--focus); flex: none;
   border: 1px solid color-mix(in srgb, var(--focus) 45%, transparent); border-radius: 4px; padding: 0 5px; line-height: 15px;
 }
-.a-sub { font-size: var(--fs-small); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.a-sub > span + span::before { content: " · "; color: var(--dim); }
-.a-sub .hot { color: var(--hot); }
+/* Wraps, never truncates: the tail is the reset time or the next action. */
+.a-sub { font-size: var(--fs-small); color: var(--dim); overflow-wrap: anywhere; text-wrap: pretty; }
+.a-sub > span + span::before { content: "\00a0· "; color: var(--dim); }
+.a-sub .hot { color: var(--hot-text); }
 .a-sub .warn { color: var(--warn-text); }
 .a-mini { display: grid; gap: 5px; transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1), visibility 150ms; }
 /* The open row shows full meters below, so its mini meters go. */
@@ -120,10 +124,11 @@ button, input, select { font: inherit; color: inherit; }
 .a-detail-in { padding: 0 var(--s3) var(--s3) 42px; display: grid; gap: var(--s2); font-size: var(--fs-small); }
 .a-detail-in p { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .a-detail, .a-mini { transition: none; } }
-.detail-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s1); margin-left: -10px; }
-.remove { display: flex; flex-direction: column; gap: var(--s2); align-items: flex-start; }
+/* Remove sits at the far edge, apart from the safe Edit. */
+.detail-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: var(--s2); }
+.remove { display: flex; flex-direction: column; gap: var(--s2); align-items: flex-end; margin-left: auto; }
 .remove .actions { display: flex; gap: var(--s2); }
-.remove .note { margin: 0 0 0 10px; color: var(--text); }
+.remove .note { margin: 0; color: var(--text); }
 
 .empty-state { padding: 48px var(--s3); text-align: center; display: grid; gap: var(--s2); justify-items: center; }
 .empty-state p { margin: 0; }
