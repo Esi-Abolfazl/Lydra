@@ -4,6 +4,21 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.2.0]
+
+## What's new
+
+- Lydra is now a hub for your scripts and agents. A background service, lydrad, keeps their notifications, sends them to your desktop, Telegram or a webhook, and runs jobs on a schedule. It keeps working when the window is closed.
+- New tabs: Notifications, Jobs and Sessions. The menu bar shows how many notifications you have not read.
+- A job an agent adds waits under "Needs approval" until you approve it. Agents cannot approve their own jobs.
+- Sessions lists the Claude Code sessions running on this Mac. You can stop one; Lydra asks first.
+- Settings has new pages: Machines, Channels, Command line and agents, and launchd jobs.
+- Add a NAS or another machine that runs lydrad in Docker. Lydra compares its certificate fingerprint for you.
+- Install the `lydra` command from Settings to send notifications from scripts. Copy the agent setup to connect Claude Code, Codex or Cursor.
+- Pick existing launchd jobs to show under Jobs. Lydra can start and stop them. It never changes them.
+- The Docker image is `ghcr.io/esi-abolfazl/lydrad`.
+- The hub runs on macOS. The Windows and Linux builds keep the accounts window only.
+
 ## [0.1.6]
 
 ## What's new
