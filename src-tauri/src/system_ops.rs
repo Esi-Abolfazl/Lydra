@@ -97,6 +97,37 @@ impl Ops for SystemOps<'_> {
     }
 }
 
+/// Ask one live session to quit. Refuses when the pid was reused (start time differs) or is no longer a session.
+/// One SIGTERM, never SIGKILL, never a process group. The confirm dialog is the UI's job.
+#[cfg(target_os = "macos")]
+#[allow(dead_code)] // P8 wires the command that calls it
+pub fn stop_session(pid: u32, start: f64) -> Result<(), String> {
+    use crate::claude::process::{exact_start, ProcessSource};
+    let gone = || "The session already ended.".to_string();
+    match exact_start(pid) {
+        Some(s) if (s - start).abs() <= 0.001 => {}
+        _ => return Err(gone()),
+    }
+    let procs = SysinfoSource.list()?;
+    let is_session = procs
+        .iter()
+        .any(|p| p.pid == pid && crate::claude::sessions::session_data_dir(&p.exe).is_some());
+    if !is_session {
+        return Err(gone());
+    }
+    // SAFETY: kill(2) with a pid and a signal number touches no memory.
+    let rc = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+    (rc == 0)
+        .then_some(())
+        .ok_or_else(|| "Could not ask the session to quit.".into())
+}
+
+#[cfg(not(target_os = "macos"))]
+#[allow(dead_code)] // P8 wires the command that calls it
+pub fn stop_session(_: u32, _: f64) -> Result<(), String> {
+    Err("not supported".into())
+}
+
 /// `open -n -a Claude [--args --user-data-dir=<root>]`: a new instance, with its own data dir unless it is the default.
 pub fn mac_open_args(spec: &LaunchSpec) -> Vec<String> {
     let mut a: Vec<String> = ["-n", "-a", "Claude"].map(String::from).into();
