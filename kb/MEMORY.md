@@ -12,4 +12,6 @@ What this project has learned: the owner's answers, rules they set, and mistakes
 ## Mistakes not to repeat
 - [Unix-only tests need a gate](unix-only-tests.md) · symlinks, file modes, / paths or scratch paths: add #[cfg(unix)] before a push
 
+- [Sealed signature for the login item](sealed-signature-for-login-item.md) · keep signingIdentity "-"; check codesign --strict before a release
+
 ## Reference

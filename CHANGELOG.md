@@ -4,6 +4,12 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.2.1]
+
+## Fixes
+
+- The background hub now starts on macOS. Lydra 0.2.0 shipped without a sealed app signature, so macOS refused to start lydrad and Jobs said it could not find it.
+
 ## [0.2.0]
 
 ## What's new
