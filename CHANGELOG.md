@@ -4,6 +4,12 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.2.2]
+
+## What's new
+
+- On its first start the background hub posts "Background hub is on" to Notifications, so you can see the install worked.
+
 ## [0.2.1]
 
 ## Fixes

@@ -72,6 +72,12 @@ async fn run(store: Store) -> i32 {
     hub.log(&format!("lydrad {} starting on {}", crate::VERSION, hub.store.root.display()));
     if fresh {
         hub.log("tokens created: owner.token and agent.token");
+        // First start only: confirms the install, since a working hub shows no other sign.
+        let h = hub.clone();
+        tokio::spawn(async move {
+            let msg = "Scripts and agents can now send notifications and add jobs on this machine.";
+            let _ = h.notify("lydrad", "Background hub is on", msg, None).await;
+        });
     }
     if !runner::disclaim_available() {
         hub.log("responsibility disclaim is unavailable; jobs spawn normally and may prompt in Lydra's name");
