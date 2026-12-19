@@ -4,12 +4,6 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
-## [0.1.6]
-
-## Fix
-
-- The settings button is now a gear. In 0.1.5 it looked like a sun, so it read as a light and dark switch.
-
 ## [0.1.5]
 
 ## What's new
@@ -19,6 +13,7 @@ Format: one `## [version]` heading per release. The lines under it, until the ne
 - Open no longer asks for macOS Automation permission, also after a Lydra update.
 - macOS names the app "Lydra" in its background-activity notice. "Open at login" keeps working after the rename.
 - Fable's share of the weekly bar is a deeper purple, so it stands out on every bar color.
+- Settings opens from a gear button at the top right. Add account is the + beside it.
 
 ## [0.1.4]
 
