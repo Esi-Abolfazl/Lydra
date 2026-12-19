@@ -14,6 +14,7 @@ pub struct ProcInfo {
     pub args: Vec<String>,
     /// Start time, epoch seconds.
     pub start: f64,
+    pub ppid: Option<u32>,
 }
 
 pub trait ProcessSource {
@@ -160,6 +161,7 @@ impl ProcessSource for SysinfoSource {
                 exe,
                 args,
                 start,
+                ppid: p.parent().map(|x| x.as_u32()),
             });
         }
         Ok(out)
@@ -213,6 +215,7 @@ mod tests {
             exe: exe.into(),
             args: args.iter().map(|s| s.to_string()).collect(),
             start,
+            ppid: None,
         }
     }
 
@@ -403,6 +406,7 @@ mod tests {
             exe: "/odd/place/Claude-bin".into(),
             args: vec!["x".into()],
             start: 1.0,
+            ppid: None,
         };
         let src = Fake(Ok(vec![odd]));
         assert_eq!(running_roots(&src, &[a.clone(), b], &a).len(), 2);
@@ -412,6 +416,7 @@ mod tests {
             exe: "/Users/u/.local/bin/claude".into(),
             args: vec!["claude".into()],
             start: 1.0,
+            ppid: None,
         };
         assert!(
             running_roots(&Fake(Ok(vec![cli])), std::slice::from_ref(&a), &a).is_empty(),

@@ -203,6 +203,7 @@ mod tests {
                 exe: MAIN.into(),
                 args: vec![format!("--user-data-dir={}", r.display())],
                 start: 1.0,
+                ppid: None,
             })
             .collect()))
     }

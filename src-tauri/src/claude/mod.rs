@@ -11,6 +11,7 @@ pub mod records;
 pub mod resolve;
 pub mod runctl;
 pub mod scratch;
+pub mod sessions;
 pub mod status;
 pub mod tasks;
 #[cfg(test)]

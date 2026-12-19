@@ -403,6 +403,7 @@ mod tests {
                 format!("--user-data-dir={}", f.accts[0].data_dir.display()),
             ],
             start: 500.0,
+            ppid: None,
         }]);
         let all = f.run(&st, &procs);
         assert_eq!((all[0].new_count, all[1].new_count), (2, 0));
@@ -415,6 +416,7 @@ mod tests {
             exe: MAIN.into(),
             args: vec![MAIN.into(), format!("--user-data-dir={}", root.display())],
             start,
+            ppid: None,
         }
     }
 

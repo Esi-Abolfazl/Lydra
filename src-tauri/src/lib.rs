@@ -1,4 +1,5 @@
 //! Lydra backend entrypoint: load settings, manage shared state, build the tray, start the sync scheduler.
+pub mod adopt;
 pub mod bootstrap;
 pub mod claude;
 mod commands;
