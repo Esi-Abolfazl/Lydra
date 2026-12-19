@@ -4,6 +4,16 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.1.5]
+
+## What's new
+
+- The accounts window is now one list. Each account is a compact row with its 5-hour and weekly bars and an Open button. Click a row to see its full limits, scheduled tasks and the edit options.
+- An account's problem (sign-in needed, a limit used up or nearly used up) shows on that account's row. The box at the top keeps only scheduled-task warnings.
+- Open no longer asks for macOS Automation permission, also after a Lydra update.
+- macOS names the app "Lydra" in its background-activity notice. "Open at login" keeps working after the rename.
+- Fable's share of the weekly bar is a deeper purple, so it stands out on every bar color.
+
 ## [0.1.4]
 
 ## What's new
