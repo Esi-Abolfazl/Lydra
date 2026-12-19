@@ -190,6 +190,15 @@ const PROTECTED: [&str; 7] = [
     "Library/Mobile Documents",
 ];
 
+/// True when `p` lies in a protected folder under `home`. The window uses it before reading
+/// an adopted job's log, so Lydra itself never triggers a folder prompt.
+pub fn is_protected(p: &Path, home: &Path) -> bool {
+    // APFS ignores case, so compare lowercased.
+    let low = |p: &Path| std::path::PathBuf::from(p.to_string_lossy().to_lowercase());
+    let p = low(p);
+    PROTECTED.iter().any(|d| p.starts_with(low(&home.join(d))))
+}
+
 /// A warning when cmd, args or cwd point into a protected folder.
 pub fn protected_warning(job: &Job, home: &Path) -> Option<String> {
     let hit = job
@@ -197,7 +206,7 @@ pub fn protected_warning(job: &Job, home: &Path) -> Option<String> {
         .iter()
         .map(String::as_str)
         .chain(job.cwd.as_deref())
-        .any(|p| PROTECTED.iter().any(|d| Path::new(p).starts_with(home.join(d))));
+        .any(|p| is_protected(Path::new(p), home));
     if !hit {
         return None;
     }

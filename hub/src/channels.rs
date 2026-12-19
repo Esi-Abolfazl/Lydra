@@ -11,6 +11,8 @@ pub fn client() -> reqwest::Client {
     crate::tls::init();
     reqwest::Client::builder()
         .timeout(TIMEOUT)
+        // A redirect would resend the webhook's bearer secret to whatever host it names.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .expect("reqwest client")
 }

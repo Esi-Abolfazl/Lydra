@@ -200,6 +200,9 @@ impl Client {
     pub async fn post(&self, path: &str, body: Value) -> Result<Value, ClientErr> {
         self.call(reqwest::Method::POST, path, Some(body)).await
     }
+    pub async fn put(&self, path: &str, body: Value) -> Result<Value, ClientErr> {
+        self.call(reqwest::Method::PUT, path, Some(body)).await
+    }
     pub async fn delete(&self, path: &str) -> Result<Value, ClientErr> {
         self.call(reqwest::Method::DELETE, path, None).await
     }
@@ -232,13 +235,17 @@ impl Client {
     }
     pub async fn history_after(&self, after: Option<&str>) -> Result<Value, ClientErr> {
         let q = match after {
-            // History IDs are `[0-9TZ-a-f]`; anything else is refused instead of encoded.
-            Some(a) if a.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') && !a.is_empty() => format!("?after={a}"),
+            Some(a) if valid_history_id(a) => format!("?after={a}"),
             Some(_) => return Err(ClientErr::Invalid("invalid history id")),
             None => String::new(),
         };
         self.get(&format!("/v1/history{q}")).await
     }
+}
+
+/// History ids are refused, not encoded, when outside this charset.
+pub fn valid_history_id(a: &str) -> bool {
+    !a.is_empty() && a.len() <= 64 && a.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
 }
 
 /// A job name in a path. Names are `[a-z0-9-]`, so nothing needs encoding.

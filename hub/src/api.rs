@@ -99,9 +99,11 @@ async fn require_owner(Extension(s): Extension<Scope>, req: Request, next: Next)
     }
 }
 
-async fn status(State(hub): State<Arc<Hub>>) -> Res {
+async fn status(State(hub): State<Arc<Hub>>, Extension(scope): Extension<Scope>) -> Res {
     Ok(Json(json!({
         "host": hub.host,
+        // The window shows owner actions only when its token can do them.
+        "scope": if scope == Scope::Owner { "owner" } else { "agent" },
         "version": crate::VERSION,
         "apiVersion": 1,
         "uptime": hub.started.elapsed().as_secs(),
@@ -118,7 +120,7 @@ struct NotifyReq {
     open_path: Option<String>,
 }
 
-fn valid_source(s: &str) -> bool {
+pub fn valid_source(s: &str) -> bool {
     (1..=100).contains(&s.len())
         && s.bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-'))
@@ -229,6 +231,13 @@ async fn add_job(
     }
     if job.state == JobState::Enabled {
         scheduler::arm(&hub, &job);
+    } else if job.state == JobState::Pending {
+        // The owner learns about a pending job without opening the window (journey 2).
+        let msg = format!("{} added {}. Open Jobs in Lydra to review it.", if owner { "A client" } else { "An agent" }, job.name);
+        let h = hub.clone();
+        tokio::spawn(async move {
+            let _ = h.notify("lydrad", "New job waiting for approval", &msg, None).await;
+        });
     }
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
     let warning = jobs::protected_warning(&job, &home);
