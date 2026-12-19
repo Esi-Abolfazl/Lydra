@@ -4,6 +4,13 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.1.6]
+
+## What's new
+
+- "Edit label and color" and "Remove from Lydra" now look like buttons. Remove is red and sits on its own at the right.
+- An account's status line wraps to a second line instead of cutting off, so you always see the full reset time.
+
 ## [0.1.5]
 
 ## What's new
