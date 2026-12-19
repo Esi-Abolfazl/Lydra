@@ -39,6 +39,12 @@ const SETTINGS: SettingsView = {
 };
 const mocked = <T extends (...a: never[]) => unknown>(f: T) => f as unknown as ReturnType<typeof vi.fn>;
 
+/** Opens an account row's details. */
+async function expand(name: string) {
+  const row = await screen.findByRole("group", { name: `${name} account` });
+  fireEvent.click(within(row).getAllByRole("button", { expanded: false })[0]);
+}
+
 async function flush() {
   await act(async () => {
     await Promise.resolve();
@@ -84,17 +90,20 @@ describe("App", () => {
   it("shows an empty state with no accounts", async () => {
     mocked(api.getStatus).mockResolvedValue(payload([]));
     render(<App />);
-    expect(await screen.findByText("No accounts yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No accounts yet")).toBeInTheDocument();
     expect(screen.getByText("Accounts are read from /cfg/lydra/accounts.json.")).toBeInTheDocument();
   });
 
-  it("shows the attention block from the status", async () => {
+  it("puts each account's problem on its own row, and task warnings in the attention block", async () => {
     const nearly = { ...WORK, limits: [{ ...WORK.limits[0], pct: 90, alert: "hot" as const }], split: null };
-    mocked(api.getStatus).mockResolvedValue(payload([nearly, { ...HOME, resolved: false }]));
+    mocked(api.getStatus).mockResolvedValue(
+      payload([nearly, { ...HOME, resolved: false }], { taskWarnings: ["Task A is on in Work and Home. It runs twice."] }),
+    );
     render(<App />);
     const block = await screen.findByRole("region", { name: "Needs attention" });
-    expect(within(block).getByText("Sign in to this account in Claude")).toBeInTheDocument();
-    expect(within(block).getByText("5-hour limit is nearly used up · 90%")).toBeInTheDocument();
+    expect(within(block).getByText("Task A is on in Work and Home. It runs twice.")).toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Home account" })).getByText("Sign in to this account in Claude")).toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Work account" })).getByText("5-hour at 90% · resets in 1h 29m")).toBeInTheDocument();
   });
 
   it("an old reading raises no attention item, only its quiet age line", async () => {
@@ -129,8 +138,8 @@ describe("App", () => {
   it("Remove from Lydra goes through the api after the confirm, then refreshes", async () => {
     mocked(api.removeAccount).mockResolvedValue(undefined);
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit Home label and color" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove from Lydra" }));
+    await expand("Home");
+    fireEvent.click(within(screen.getByRole("group", { name: "Home account" })).getByRole("button", { name: "Remove from Lydra" }));
     expect(api.removeAccount).not.toHaveBeenCalled();
     const before = mocked(api.getStatus).mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
@@ -141,8 +150,8 @@ describe("App", () => {
   it("a failed removal shows the reason on the card", async () => {
     mocked(api.removeAccount).mockRejectedValue("A sync is running. Try again in a moment.");
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit Home label and color" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove from Lydra" }));
+    await expand("Home");
+    fireEvent.click(within(screen.getByRole("group", { name: "Home account" })).getByRole("button", { name: "Remove from Lydra" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     expect(await screen.findByText("A sync is running. Try again in a moment.")).toBeInTheDocument();
   });
@@ -224,7 +233,8 @@ describe("App", () => {
   it("saving a frame goes through the api and refreshes", async () => {
     mocked(api.saveFrame).mockResolvedValue(undefined);
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit Work label and color" }));
+    await expand("Work");
+    fireEvent.click(within(screen.getByRole("group", { name: "Work account" })).getByRole("button", { name: "Edit label and color" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.saveFrame).toHaveBeenCalledWith("work", "#9333ea", "WORK"));
   });

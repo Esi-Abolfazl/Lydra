@@ -21,6 +21,8 @@ const base = {
 };
 
 const TASK = { id: "t1", name: "Daily report", enabled: true, kind: "code" as const, lastRunAt: "2026-10-14T11:00:00.000Z", fireAt: null, cron: "0 9 * * *", stale: false };
+/** The row's expand toggle: the first button that reports aria-expanded. */
+const expandToggle = () => screen.getAllByRole("button", { expanded: false })[0];
 const NOTE = "Quit your other Claude windows before you sign in. The sign-in can open in another account.";
 
 describe("AccountCard", () => {
@@ -32,8 +34,19 @@ describe("AccountCard", () => {
     expect(screen.getByText("Updated 4 min ago")).toBeInTheDocument();
     const open = screen.getByRole("button", { name: "Open Work, 2 new" });
     expect(within(open).getByText("2")).toBeInTheDocument();
-    // Frame strip uses the solid shade.
-    expect(screen.getByTestId("strip")).toHaveStyle({ background: "#7629bb" });
+    // The row toggle opens the details and back; closed details are inert, and the open row drops its mini meters.
+    const toggle = expandToggle();
+    const item = toggle.closest("li")!;
+    const detail = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+    expect(detail).toHaveAttribute("inert");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(item).toHaveAttribute("data-open");
+    expect(detail).not.toHaveAttribute("inert");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(item).not.toHaveAttribute("data-open");
+    expect(detail).toHaveAttribute("inert");
   });
 
   it("shows a Use next badge only on the chosen account", () => {
@@ -50,7 +63,8 @@ describe("AccountCard", () => {
     const five = screen.getByTestId("limit-five_hour");
     expect(within(five).getByText("5-hour")).toBeInTheDocument();
     expect(within(five).getByText("22%")).toBeInTheDocument();
-    expect(within(five).getByText("resets in 1h 29m")).toBeInTheDocument();
+    expect(within(five).getByText("Resets in 1h 29m")).toBeInTheDocument();
+    expect(within(five).getByRole("meter", { name: "5-hour" })).toHaveAttribute("aria-valuetext", "22% used, resets in 1h 29m");
     const week = screen.getByTestId("limit-seven_day");
     expect(within(week).getByText("41%")).toHaveClass("warn");
     expect(screen.getByText("Full in ~2h, before the reset.")).toBeInTheDocument();
@@ -101,7 +115,7 @@ describe("AccountCard", () => {
   });
 
   describe("remove from Lydra", () => {
-    const edit = () => fireEvent.click(screen.getByRole("button", { name: "Edit Work label and color" }));
+    const edit = () => fireEvent.click(expandToggle());
 
     it("asks first, with the folder-stays line, and Keep backs out", () => {
       const onRemove = vi.fn().mockResolvedValue(null);
@@ -163,9 +177,12 @@ describe("AccountCard", () => {
   });
 
   describe("frame editor", () => {
-    const edit = () => fireEvent.click(screen.getByRole("button", { name: "Edit Work label and color" }));
+    const edit = () => {
+      fireEvent.click(expandToggle());
+      fireEvent.click(screen.getByRole("button", { name: "Edit label and color" }));
+    };
 
-    it("opens from the pencil with the current label and color", () => {
+    it("opens from the edit button with the current label and color", () => {
       render(<AccountCard a={WORK} {...base} />);
       expect(screen.queryByLabelText("Label")).toBeNull();
       edit();

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api";
-import { attention, taskItems } from "./attention";
 import AccountCard from "./components/AccountCard";
 import AddAccount from "./components/AddAccount";
 import AttentionBlock from "./components/AttentionBlock";
+import { BackIcon, GearIcon, PlusIcon, SyncIcon } from "./components/icons";
 import Settings from "./components/Settings";
 import { checkForUpdate, downloadUpdate, installBeforeQuit, installUpdate, nextUpdatePhase, restartToUpdate, type UpdatePhase } from "./update";
 import type { SettingsPatch, SettingsView, StatusPayload } from "./types";
@@ -211,21 +211,25 @@ export default function App() {
       <header className="topbar">
         {view === "accounts" ? (
           <>
-            <span className="actions">
-              {updatePhase === "ready" && (
-                <button type="button" className="quiet" title={`Version ${updateVersion} is ready`} onClick={() => void onRestart()}>
-                  Restart to update
-                </button>
-              )}
-              <button type="button" className="quiet" onClick={() => setAdding(true)}>Add account</button>
-              <button type="button" className="quiet" onClick={() => setView("settings")}>Settings</button>
-            </span>
+            <span className="brand">Lydra</span>
+            {updatePhase === "ready" && (
+              <button type="button" className="btn" title={`Version ${updateVersion} is ready`} onClick={() => void onRestart()}>
+                Restart to update
+              </button>
+            )}
+            <button type="button" className="icon-btn" aria-label="Add account" title="Add account" onClick={() => setAdding(true)}>
+              <PlusIcon />
+            </button>
+            <button type="button" className="icon-btn" aria-label="Settings" title="Settings" onClick={() => setView("settings")}>
+              <GearIcon />
+            </button>
           </>
         ) : (
           <>
-            <button type="button" className="quiet" onClick={() => setView("accounts")}>Back</button>
+            <button type="button" className="icon-btn" aria-label="Back" title="Back" onClick={() => setView("accounts")}>
+              <BackIcon />
+            </button>
             <h1>Settings</h1>
-            <span />
           </>
         )}
       </header>
@@ -254,25 +258,31 @@ export default function App() {
                 onDone={() => setAdding(false)}
               />
             )}
-            {payload && <AttentionBlock items={[...attention(payload.accounts), ...taskItems(payload.taskWarnings)]} />}
-            {payload?.accounts.map((a) => (
-              <AccountCard
-                key={a.id}
-                a={a}
-                nowMs={payload.nowMs}
-                opening={opening.has(a.id)}
-                openError={openErrors[a.id]}
-                otherRunning={payload.accounts.some((o) => o.id !== a.id && o.running)}
-                onOpen={onOpen}
-                onSaveFrame={onSaveFrame}
-                onRemove={onRemoveAccount}
-              />
-            ))}
-            {payload && payload.accounts.length === 0 && (
-              <>
-                <p className="empty">No accounts yet.</p>
-                <p className="empty">Accounts are read from {payload.accountsPath}.</p>
-              </>
+            {payload && <AttentionBlock warnings={payload.taskWarnings} />}
+            {payload && payload.accounts.length > 0 && (
+              <ul className="a-list">
+                {payload.accounts.map((a) => (
+                  <AccountCard
+                    key={a.id}
+                    a={a}
+                    nowMs={payload.nowMs}
+                    opening={opening.has(a.id)}
+                    openError={openErrors[a.id]}
+                    otherRunning={payload.accounts.some((o) => o.id !== a.id && o.running)}
+                    onOpen={onOpen}
+                    onSaveFrame={onSaveFrame}
+                    onRemove={onRemoveAccount}
+                  />
+                ))}
+              </ul>
+            )}
+            {payload && payload.accounts.length === 0 && !adding && (
+              <div className="empty-state">
+                <p className="title">No accounts yet</p>
+                <p className="dim">Add a Claude account to run it in its own window.</p>
+                <button type="button" className="btn primary" onClick={() => setAdding(true)}>Add account</button>
+                <p className="dim path">Accounts are read from {payload.accountsPath}.</p>
+              </div>
             )}
             {!payload && !error && <p className="empty">Loading…</p>}
           </>
@@ -281,7 +291,8 @@ export default function App() {
       {view === "accounts" && payload && (
         <footer className="footer">
           <span className={`line ${payload.sync && !payload.sync.ok ? "bad" : ""}`}>{payload.syncLine}</span>
-          <button type="button" className="quiet nowrap" disabled={payload?.syncing} onClick={() => void onSyncNow()}>
+          <button type="button" className="quiet nowrap" disabled={payload.syncing} onClick={() => void onSyncNow()}>
+            <SyncIcon />
             Sync now
           </button>
         </footer>

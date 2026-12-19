@@ -1,18 +1,16 @@
-import type { AttentionItem } from "../attention";
+import { WarnIcon } from "./icons";
 
-export default function AttentionBlock({ items }: { items: AttentionItem[] }) {
-  if (items.length === 0) return null;
+/** Problems that span accounts (the backend's task warnings). An account's own problem lives on its row. */
+export default function AttentionBlock({ warnings }: { warnings: string[] }) {
+  if (warnings.length === 0) return null;
   return (
     <section className="attention" role="region" aria-label="Needs attention">
-      <h2>Needs attention</h2>
-      <ul>
-        {items.map((i) => (
-          <li key={`${i.accountId}:${i.kind}:${i.text}`} className={i.kind}>
-            {i.accountName && <span className="who">{i.accountName}</span>}
-            <span>{i.text}</span>
-          </li>
-        ))}
-      </ul>
+      {warnings.map((w) => (
+        <p key={w} className="callout">
+          <WarnIcon />
+          <span>{w}</span>
+        </p>
+      ))}
     </section>
   );
 }

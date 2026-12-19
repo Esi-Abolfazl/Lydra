@@ -28,14 +28,19 @@ export function fmtSpan(ms: number): string {
   return h % 24 === 0 ? `${Math.floor(h / 24)}d` : `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
-/** The reading's age, the one place it is formatted: "Updated just now", "Updated 5 min ago", "3 h ago", "2 d ago". */
-export function updatedText(atMs: number, nowMs: number): string {
+/** An age, the one place it is formatted: "just now", "5 min ago", "3 h ago", "2 d ago". */
+function ageText(atMs: number, nowMs: number): string {
   const s = Math.max(0, Math.floor((nowMs - atMs) / 1000));
-  if (s < 60) return "Updated just now";
-  if (s < 3600) return `Updated ${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `Updated ${Math.floor(s / 3600)} h ago`;
-  return `Updated ${Math.floor(s / 86400)} d ago`;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} d ago`;
 }
+
+export const updatedText = (atMs: number, nowMs: number) => `Updated ${ageText(atMs, nowMs)}`;
+
+/** A reading older than this shows its age on the collapsed row too. Fresher ones show it only in the details. */
+export const OLD_READING_MS = 3_600_000;
 
 /** The label rule of usage-band and the Rust side: at most 16 UTF-16 units, no ":" or ",", no control character. */
 export function labelOk(label: string): boolean {

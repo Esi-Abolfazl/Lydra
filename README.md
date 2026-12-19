@@ -42,12 +42,12 @@ sudo apt install ./Lydra_*_Linux_x64.deb
 
 ## Use
 
-- **Add account**: click "Add account" and give it a name. Then click Open on its card and sign in to Claude there. Lydra asks for no sign-in of its own.
-- **Open**: click Open on an account's card to open its Claude window.
+- **Add account**: click the + button and give it a name. Then click Open on its row and sign in to Claude there. Lydra asks for no sign-in of its own.
+- **Open**: click Open on an account's row to open its Claude window. Click the rest of the row to show its limits, tasks and edit options.
 - **Restart all Claude windows**: tray menu item or button in Settings. Use it after a Claude update. Lydra asks each window to quit, syncs once and reopens the ones that were open. A window that does not quit stays open and you quit it yourself.
-- **Scheduled tasks**: a card with tasks shows a "Scheduled tasks (N)" line. Lydra never changes or copies a task.
+- **Scheduled tasks**: an account with tasks shows a "Scheduled tasks (N)" line in its details. Lydra never changes or copies a task.
 - **Sign in**: quit your other Claude windows first. The sign-in can open in another account.
-- **Settings**: click "Settings" in the window.
+- **Settings**: click the gear button in the window.
   - Show in Dock (macOS): off keeps Lydra in the menu bar only.
   - Open at login: Lydra starts hidden in the tray.
   - Install updates automatically.
