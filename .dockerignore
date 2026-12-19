@@ -1,0 +1,17 @@
+# The build needs Cargo.toml, Cargo.lock, hub/ and the src-tauri manifest and sources
+# (cargo loads every workspace member). Everything else stays out.
+**/target
+node_modules
+dist
+.git
+.github
+.claude
+src
+public
+tests
+docs
+kb
+src-tauri/icons
+src-tauri/gen
+src-tauri/capabilities
+*.md

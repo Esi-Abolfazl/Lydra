@@ -21,6 +21,8 @@ getrandom = "0.3"
 jiff = "0.2"
 fs2 = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"] }
+rmcp = { version = "3.16", default-features = false, features = ["base64", "macros", "server", "transport-io"] }
+schemars = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 
 [dev-dependencies]
@@ -37,4 +39,9 @@ bin = []
 [[bin]]
 name = "lydrad"
 path = "src/bin/lydrad.rs"
+required-features = ["bin"]
+
+[[bin]]
+name = "lydra-cli"
+path = "src/bin/lydra-cli.rs"
 required-features = ["bin"]

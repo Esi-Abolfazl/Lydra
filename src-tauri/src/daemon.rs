@@ -1,0 +1,156 @@
+//! Registers `lydrad` as a login agent (SMAppService) and restarts it after an app update.
+use serde::Serialize;
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const LABEL: &str = "io.github.esi-abolfazl.lydra.daemon";
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub enum DaemonState {
+    Enabled,
+    /// The user switched it off in Login Items. Lydra never turns it back on.
+    TurnedOff,
+    NotRegistered,
+    NotFound,
+    /// Not macOS, or a debug build (no bundle in `tauri dev`).
+    Unsupported,
+    /// The app runs from a quarantine path; nothing is registered until it is moved.
+    Translocated,
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::*;
+    use objc2_foundation::NSString;
+    use objc2_service_management::{SMAppService, SMAppServiceStatus};
+
+    const PLIST: &str = "io.github.esi-abolfazl.lydra.daemon.plist";
+
+    fn service() -> objc2::rc::Retained<SMAppService> {
+        // SAFETY: plain Objective-C constructor call with a valid NSString.
+        unsafe { SMAppService::agentServiceWithPlistName(&NSString::from_str(PLIST)) }
+    }
+
+    pub fn status() -> DaemonState {
+        // SAFETY: `status` has no preconditions.
+        match unsafe { service().status() } {
+            SMAppServiceStatus::Enabled => DaemonState::Enabled,
+            SMAppServiceStatus::RequiresApproval => DaemonState::TurnedOff,
+            SMAppServiceStatus::NotRegistered => DaemonState::NotRegistered,
+            _ => DaemonState::NotFound,
+        }
+    }
+
+    /// Registers the agent. Returns the NSError code on failure (never its text).
+    pub fn register() -> Result<(), isize> {
+        // SAFETY: `registerAndReturnError` has no preconditions.
+        unsafe { service().registerAndReturnError() }.map_err(|e| e.code())
+    }
+
+    pub fn open_login_items() {
+        // SAFETY: `openSystemSettingsLoginItems` has no preconditions.
+        unsafe { SMAppService::openSystemSettingsLoginItems() }
+    }
+}
+
+pub fn open_login_items() {
+    #[cfg(target_os = "macos")]
+    mac::open_login_items();
+}
+
+pub fn status() -> DaemonState {
+    if cfg!(debug_assertions) {
+        return DaemonState::Unsupported;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let exe = std::env::current_exe().unwrap_or_default();
+        if exe.to_string_lossy().contains("/AppTranslocation/") {
+            return DaemonState::Translocated;
+        }
+        mac::status()
+    }
+    #[cfg(not(target_os = "macos"))]
+    DaemonState::Unsupported
+}
+
+/// Registers the daemon when it is not registered. A turned-off daemon stays off: the user's choice wins.
+pub fn ensure(log: &dyn Fn(&str)) -> DaemonState {
+    if cfg!(debug_assertions) {
+        return DaemonState::Unsupported;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let st = status();
+        if matches!(st, DaemonState::NotRegistered | DaemonState::NotFound) {
+            if let Err(code) = mac::register() {
+                log(&format!("lydrad: register failed (NSError code {code})"));
+            }
+            return mac::status();
+        }
+        st
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = log;
+        DaemonState::Unsupported
+    }
+}
+
+/// After an app update the running lydrad is the old version. Restart it through launchd and wait
+/// for the new version (its shutdown can take 15 s). A down lydrad is not stale: launchd starts it.
+#[cfg(target_os = "macos")]
+pub async fn restart_if_stale(log: impl Fn(&str)) {
+    use std::time::Duration;
+    // Parses `x.y.z` as numbers; None when it is not that shape.
+    fn parse(v: &str) -> Option<(u64, u64, u64)> {
+        let mut p = v.split('.').map(|n| n.parse::<u64>().ok());
+        Some((p.next()??, p.next()??, p.next()??)).filter(|_| p.next().is_none())
+    }
+    let Ok(root) = hub::store::root(std::env::consts::OS, &|k| std::env::var(k).ok()) else { return };
+    let Ok(store) = hub::store::Store::new(root) else { return };
+    let version = || async {
+        let c = hub::client::Client::local(&store, false).map_err(|e| e.to_string())?;
+        let v = c.status().await.map_err(|e| e.to_string())?;
+        Ok::<_, String>(v.get("version").and_then(|v| v.as_str()).unwrap_or("").to_string())
+    };
+    let running = match version().await {
+        Ok(v) => v,
+        Err(e) => return log(&format!("lydrad: version check skipped: {e}")),
+    };
+    match (parse(&running), parse(hub::VERSION)) {
+        (Some(r), Some(b)) if r < b => {}
+        (Some(_), Some(_)) => return,
+        _ => return log(&format!("lydrad: cannot compare versions {running} and {}; not restarting", hub::VERSION)),
+    }
+    log(&format!("lydrad: running {running}, bundled {}; restarting", hub::VERSION));
+    if let Err(e) = kickstart().await {
+        return log(&format!("lydrad: restart failed: {e}"));
+    }
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if version().await.is_ok_and(|v| v == hub::VERSION) {
+            return log(&format!("lydrad: restarted on {}", hub::VERSION));
+        }
+    }
+    log("lydrad: still not on the bundled version after 30 s");
+}
+
+/// `launchctl kickstart -k gui/<uid>/<label>`. `LYDRA_LAUNCHCTL` replaces the binary (tests, odd setups).
+#[cfg(target_os = "macos")]
+async fn kickstart() -> Result<(), String> {
+    let bin = std::env::var("LYDRA_LAUNCHCTL").unwrap_or_else(|_| "/bin/launchctl".into());
+    // SAFETY: getuid cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let out = tokio::process::Command::new(bin)
+        .args(["kickstart", "-k", &format!("gui/{uid}/{LABEL}")])
+        .output()
+        .await
+        .map_err(|e| format!("{:?}", e.kind()))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!("launchctl exit {:?}", out.status.code()))
+    }
+}

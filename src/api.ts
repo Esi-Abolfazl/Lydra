@@ -26,6 +26,20 @@ export const onNavigate = (cb: (page: string) => void): Promise<UnlistenFn> =>
 export const logMessage = (message: string) => invoke<void>("log_message", { message });
 /** Quit for real (the window install step on Windows runs first). */
 export const quitApp = () => invoke<void>("quit_app");
+/** Links `~/.local/bin/lydra` to the bundled command line tool. Resolves with the link path. */
+export const installCli = () => invoke<string>("install_cli");
+/** lydrad's login-agent state; "turnedOff" means the user switched it off in Login Items. */
+export type DaemonState =
+  | "enabled"
+  | "turnedOff"
+  | "notRegistered"
+  | "notFound"
+  | "unsupported"
+  | "translocated";
+export const daemonStatus = () => invoke<DaemonState>("daemon_status");
+export const openLoginItems = () => invoke<void>("open_login_items");
+/** MCP commands and AGENTS.md lines that connect an agent to the hub. */
+export const agentSetup = () => invoke<string>("agent_setup");
 /** The tray's Quit asks the window to install a downloaded update first (Windows). */
 export const onRequestQuit = (cb: () => void): Promise<UnlistenFn> =>
   listen("request-quit", () => cb());

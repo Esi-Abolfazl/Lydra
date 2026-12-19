@@ -1,5 +1,7 @@
 //! Lydra backend entrypoint: load settings, manage shared state, build the tray, start the sync scheduler.
 pub mod bootstrap;
+mod cli_install;
+mod daemon;
 pub mod claude;
 mod commands;
 pub mod open;
@@ -99,6 +101,15 @@ pub fn run() {
             if !std::env::args().any(|a| a == "--hidden") {
                 tray::show_main(&handle);
             }
+            let st = daemon::ensure(&|m| state.log(m));
+            if st != daemon::DaemonState::Unsupported {
+                state.log(&format!("lydrad: {st:?}"));
+            }
+            #[cfg(target_os = "macos")]
+            if st == daemon::DaemonState::Enabled {
+                let h = handle.clone();
+                tauri::async_runtime::spawn(daemon::restart_if_stale(move |m| h.state::<AppState>().log(m)));
+            }
             scheduler::spawn(handle);
             Ok(())
         })
@@ -121,6 +132,10 @@ pub fn run() {
             commands::remove_account,
             commands::log_message,
             commands::quit_app,
+            commands::install_cli,
+            commands::agent_setup,
+            commands::daemon_status,
+            commands::open_login_items,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Lydra");

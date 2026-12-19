@@ -47,7 +47,7 @@ pub async fn deliver(
     e: &Entry,
 ) -> Result<(), String> {
     match ch.kind {
-        Kind::Desktop => desktop(&e.title, &e.message).await,
+        Kind::Desktop => banner(&e.title, &e.message).await,
         Kind::Telegram => {
             let token = secret.ok_or("no-secret")?;
             let chat = ch.chat_id.as_deref().ok_or("no-chat")?;
@@ -78,9 +78,10 @@ pub async fn deliver(
     }
 }
 
+/// Desktop banner, also used by the CLI when lydrad is down.
 /// The text goes in as argv, never into the script, so it cannot inject AppleScript.
 #[cfg(target_os = "macos")]
-async fn desktop(title: &str, message: &str) -> Result<(), String> {
+pub async fn banner(title: &str, message: &str) -> Result<(), String> {
     let run = tokio::process::Command::new("osascript")
         .args([
             "-e",
@@ -102,6 +103,6 @@ async fn desktop(title: &str, message: &str) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-async fn desktop(_title: &str, _message: &str) -> Result<(), String> {
+pub async fn banner(_title: &str, _message: &str) -> Result<(), String> {
     Err("unsupported".into())
 }

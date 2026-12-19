@@ -252,6 +252,33 @@ pub fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+/// Links `~/.local/bin/lydra` to the bundled CLI. Returns the link path.
+#[tauri::command]
+pub fn install_cli(app: AppHandle) -> Result<String, String> {
+    let home = app.path().home_dir().map_err(|_| "no home folder".to_string())?;
+    let exe = std::env::current_exe().map_err(|_| "cannot find the app".to_string())?;
+    crate::cli_install::install_cli(&home, &exe).map(|p| p.display().to_string())
+}
+
+/// The MCP and AGENTS.md text that connects an agent to the hub.
+#[tauri::command]
+pub fn agent_setup(app: AppHandle) -> Result<String, String> {
+    let home = app.path().home_dir().map_err(|_| "no home folder".to_string())?;
+    Ok(hub::setup::agent_setup(&hub::setup::cli_path(&home)))
+}
+
+/// Whether lydrad is registered and running as a login agent.
+#[tauri::command]
+pub fn daemon_status() -> crate::daemon::DaemonState {
+    crate::daemon::status()
+}
+
+/// Opens System Settings at Login Items, where the user can turn lydrad back on.
+#[tauri::command]
+pub fn open_login_items() {
+    crate::daemon::open_login_items();
+}
+
 #[tauri::command(async)]
 pub fn save_frame(
     app: AppHandle,

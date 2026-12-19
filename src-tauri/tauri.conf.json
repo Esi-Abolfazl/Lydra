@@ -37,6 +37,11 @@
     "active": true,
     "createUpdaterArtifacts": true,
     "targets": "all",
+    "macOS": {
+      "files": {
+        "Library/LaunchAgents/io.github.esi-abolfazl.lydra.daemon.plist": "LaunchAgents/io.github.esi-abolfazl.lydra.daemon.plist"
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

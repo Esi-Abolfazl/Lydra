@@ -102,7 +102,7 @@ async fn require_owner(Extension(s): Extension<Scope>, req: Request, next: Next)
 async fn status(State(hub): State<Arc<Hub>>) -> Res {
     Ok(Json(json!({
         "host": hub.host,
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": crate::VERSION,
         "apiVersion": 1,
         "uptime": hub.started.elapsed().as_secs(),
     })))

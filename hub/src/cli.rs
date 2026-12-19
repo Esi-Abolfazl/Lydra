@@ -1,0 +1,301 @@
+//! `lydra`: the command line client of the hub. Hand-parsed args, results as JSON on stdout,
+//! errors as `lydra: <message>` on stderr. Exit 0 ok, 1 error, 2 usage.
+use crate::client::{self, ClientErr};
+use crate::store::{self, Store};
+use crate::{hosts, tls};
+use serde_json::Value;
+use std::io::Write;
+
+const USAGE: &str = "usage: lydra [--host H] <command>
+  notify [--source S] [--open PATH] TITLE [MESSAGE]
+  job add --name N (--every 30m | --at HH:MM [--at ...] [--weekdays 1,2,3]) [--cwd DIR] [--env K=V ...] [--timeout SECS] -- CMD [ARGS...]
+  job list | job run N | job stop N | job log N [--tail N] | job remove N
+  status
+  history [--after ID]
+  host add NAME URL TOKEN [--fingerprint FP] | host list | host remove NAME
+  token show [--fingerprint]
+  mcp";
+
+enum E {
+    Usage,
+    Fail(String),
+}
+
+impl From<ClientErr> for E {
+    fn from(e: ClientErr) -> E {
+        E::Fail(e.to_string())
+    }
+}
+
+fn fail<T>(m: impl Into<String>) -> Result<T, E> {
+    Err(E::Fail(m.into()))
+}
+
+/// Removes `--name VALUE` pairs and returns the values.
+fn take_all(a: &mut Vec<String>, name: &str) -> Result<Vec<String>, E> {
+    let mut out = vec![];
+    while let Some(i) = a.iter().position(|x| x == name) {
+        if i + 1 >= a.len() {
+            return Err(E::Usage);
+        }
+        out.push(a.remove(i + 1));
+        a.remove(i);
+    }
+    Ok(out)
+}
+
+fn take(a: &mut Vec<String>, name: &str) -> Result<Option<String>, E> {
+    let mut v = take_all(a, name)?;
+    match v.len() {
+        0 => Ok(None),
+        1 => Ok(v.pop()),
+        _ => Err(E::Usage),
+    }
+}
+
+fn take_flag(a: &mut Vec<String>, name: &str) -> bool {
+    let n = a.len();
+    a.retain(|x| x != name);
+    a.len() != n
+}
+
+/// Leading global options only: `--host H`. Stops at the first word that is not an option,
+/// so nothing after the subcommand is global. Returns the host and the rest.
+fn global(mut a: Vec<String>) -> Result<(Option<String>, Vec<String>), E> {
+    let mut host = None;
+    while a.first().is_some_and(|x| x.starts_with('-')) {
+        if a[0] != "--host" || host.is_some() || a.len() < 2 {
+            return Err(E::Usage);
+        }
+        host = Some(a.remove(1));
+        a.remove(0);
+    }
+    Ok((host, a))
+}
+
+fn print(v: &Value) {
+    println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+}
+
+pub fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(args.as_slice(), [h] if h == "--help" || h == "-h") {
+        println!("{USAGE}");
+        std::process::exit(0);
+    }
+    let code = match run(args) {
+        Ok(()) => 0,
+        Err(E::Usage) => {
+            eprintln!("{USAGE}");
+            2
+        }
+        Err(E::Fail(m)) => {
+            eprintln!("lydra: {m}");
+            1
+        }
+    };
+    std::process::exit(code);
+}
+
+fn run(a: Vec<String>) -> Result<(), E> {
+    let (host, a) = global(a)?;
+    let root = store::root(std::env::consts::OS, &|k| std::env::var(k).ok()).map_err(E::Fail)?;
+    let store = Store::new(root).map_err(E::Fail)?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| E::Fail("cannot start the async runtime".into()))?;
+    let mut it = a.into_iter();
+    let cmd = it.next().ok_or(E::Usage)?;
+    let rest: Vec<String> = it.collect();
+    rt.block_on(dispatch(&store, host, &cmd, rest))
+}
+
+async fn dispatch(store: &Store, host: Option<String>, cmd: &str, mut a: Vec<String>) -> Result<(), E> {
+    let api = || client::resolve(store, host.as_deref()).map_err(E::Fail);
+    match cmd {
+        "status" if a.is_empty() => print(&api()?.status().await?),
+        "history" => {
+            let after = take(&mut a, "--after")?;
+            if !a.is_empty() {
+                return Err(E::Usage);
+            }
+            print(&api()?.history_after(after.as_deref()).await?);
+        }
+        "notify" => {
+            let source = take(&mut a, "--source")?.unwrap_or_else(|| "cli".into());
+            let open = take(&mut a, "--open")?;
+            let (title, message) = match a.as_slice() {
+                [t] => (t.as_str(), ""),
+                [t, m] => (t.as_str(), m.as_str()),
+                _ => return Err(E::Usage),
+            };
+            // The local case keeps the typed error: a missing agent.token is Down too.
+            let r = match &host {
+                None => match client::Client::local(store, false) {
+                    Ok(c) => c.notify(&source, title, message, open.as_deref()).await,
+                    Err(e) => Err(e),
+                },
+                Some(_) => api()?.notify(&source, title, message, open.as_deref()).await,
+            };
+            match r {
+                Ok(v) => print(&v),
+                Err(ClientErr::Down) if host.is_none() => {
+                    if cfg!(target_os = "macos") {
+                        let _ = crate::channels::banner(&format!("{title} (lydrad is down)"), message).await;
+                    }
+                    return Err(ClientErr::Down.into());
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        "job" => job(api, a).await?,
+        "host" => hosts_cmd(a).await?,
+        "token" => token(store, a)?,
+        "mcp" if a.is_empty() => crate::mcp::run(store.clone()).await.map_err(E::Fail)?,
+        _ => return Err(E::Usage),
+    }
+    Ok(())
+}
+
+async fn job(api: impl Fn() -> Result<client::Client, E>, mut a: Vec<String>) -> Result<(), E> {
+    if a.is_empty() {
+        return Err(E::Usage);
+    }
+    let sub = a.remove(0);
+    if sub == "list" && a.is_empty() {
+        print(&api()?.job_list().await?);
+        return Ok(());
+    }
+    if sub == "add" {
+        let spec = job_spec(a)?;
+        let r = api()?.job_add(&spec).await?;
+        if let Some(w) = r.get("warning").and_then(Value::as_str) {
+            eprintln!("lydra: warning: {w}");
+        }
+        print(&r);
+        eprintln!("The job is pending until the owner approves it in the Lydra window.");
+        return Ok(());
+    }
+    let tail = if sub == "log" { take(&mut a, "--tail")? } else { None };
+    let [name] = a.as_slice() else { return Err(E::Usage) };
+    let c = api()?;
+    match sub.as_str() {
+        "run" => print(&c.job_run(name).await?),
+        "stop" => print(&c.job_stop(name).await?),
+        "remove" => print(&c.job_remove(name).await?),
+        "log" => {
+            let tail = tail.map(|t| t.parse::<usize>().map_err(|_| E::Usage)).transpose()?;
+            let v = c.job_log(name, tail).await?;
+            for l in v["lines"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                println!("{l}");
+            }
+        }
+        _ => return Err(E::Usage),
+    }
+    Ok(())
+}
+
+/// The job from `job add` args. `JobSpec::validate` and the server check every value.
+fn job_spec(mut a: Vec<String>) -> Result<client::JobSpec, E> {
+    let split = a.iter().position(|x| x == "--").ok_or(E::Usage)?;
+    let cmd: Vec<String> = a.split_off(split).into_iter().skip(1).collect();
+    let name = take(&mut a, "--name")?.ok_or(E::Usage)?;
+    let every = take(&mut a, "--every")?;
+    let at = take_all(&mut a, "--at")?;
+    let weekdays = match take(&mut a, "--weekdays")? {
+        Some(w) => w.split(',').map(|d| d.trim().parse::<u8>()).collect::<Result<Vec<u8>, _>>().map_err(|_| E::Usage)?,
+        None => vec![],
+    };
+    let cwd = take(&mut a, "--cwd")?;
+    let timeout_secs = take(&mut a, "--timeout")?.map(|t| t.parse::<u64>().map_err(|_| E::Usage)).transpose()?;
+    let mut env = std::collections::BTreeMap::new();
+    for kv in take_all(&mut a, "--env")? {
+        let (k, v) = kv.split_once('=').ok_or(E::Usage)?;
+        env.insert(k.to_string(), v.to_string());
+    }
+    if !a.is_empty() {
+        return Err(E::Usage);
+    }
+    let spec = client::JobSpec { name, every, at, weekdays, cmd, cwd, env, timeout_secs };
+    spec.validate().map_err(|e| E::Fail(e.to_string()))?;
+    Ok(spec)
+}
+
+fn confirm() -> bool {
+    print!("Same fingerprint? [y/N] ");
+    let _ = std::io::stdout().flush();
+    let mut s = String::new();
+    std::io::stdin().read_line(&mut s).is_ok() && matches!(s.trim().to_lowercase().as_str(), "y" | "yes")
+}
+
+async fn hosts_cmd(mut a: Vec<String>) -> Result<(), E> {
+    if a.is_empty() {
+        return Err(E::Usage);
+    }
+    let sub = a.remove(0);
+    match sub.as_str() {
+        "list" if a.is_empty() => {
+            for h in hosts::load().map_err(E::Fail)? {
+                println!("{}\t{}\t{}", h.name, h.url, h.fingerprint);
+            }
+        }
+        "remove" => {
+            let [name] = a.as_slice() else { return Err(E::Usage) };
+            if !hosts::remove(name).map_err(E::Fail)? {
+                return fail(format!("no host named {name}"));
+            }
+        }
+        "add" => {
+            let given = take(&mut a, "--fingerprint")?;
+            let [name, url, token] = a.as_slice() else { return Err(E::Usage) };
+            let mut h = hosts::Host { name: name.clone(), url: url.clone(), fingerprint: String::new(), token: token.clone() };
+            hosts::validate(&h).map_err(E::Fail)?;
+            // SAFETY: isatty only reads the state of file descriptor 0.
+            let tty = unsafe { libc::isatty(0) } == 1;
+            h.fingerprint = match given {
+                Some(g) => g,
+                None if !tty => return fail("give --fingerprint, or run this in a terminal to compare it by eye"),
+                None => {
+                    // The token is not sent until the user has confirmed this fingerprint.
+                    let (fp, host) = client::fetch_fingerprint(url).await?;
+                    println!("Host: {}", host.as_deref().unwrap_or("unknown"));
+                    println!("Fingerprint: {fp}");
+                    println!("Compare it with `lydra token show --fingerprint` on that host.");
+                    if !confirm() {
+                        return fail("not added");
+                    }
+                    fp
+                }
+            };
+            // The token goes out only through the pinned client.
+            match client::Client::remote(&h)?.status().await {
+                Ok(_) => {}
+                Err(ClientErr::Pin) => return fail("the fingerprint does not match: not added"),
+                Err(e) => return Err(e.into()),
+            }
+            hosts::add(h).map_err(E::Fail)?;
+            println!("Added host {name}.");
+        }
+        _ => return Err(E::Usage),
+    }
+    Ok(())
+}
+
+fn token(store: &Store, mut a: Vec<String>) -> Result<(), E> {
+    if a.first().map(String::as_str) != Some("show") {
+        return Err(E::Usage);
+    }
+    a.remove(0);
+    let fp = take_flag(&mut a, "--fingerprint");
+    if !a.is_empty() {
+        return Err(E::Usage);
+    }
+    let out = if fp {
+        tls::existing_fingerprint(&store.tls_dir()).map_err(|_| E::Fail("HTTPS was never enabled on this host: no certificate yet".into()))
+    } else {
+        std::fs::read_to_string(store.agent_token()).map(|t| t.trim().to_string()).map_err(|_| E::Fail(ClientErr::Down.to_string()))
+    }?;
+    println!("{out}");
+    Ok(())
+}

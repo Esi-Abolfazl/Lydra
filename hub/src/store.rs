@@ -23,6 +23,20 @@ pub fn root(os: &str, get: &dyn Fn(&str) -> Option<String>) -> Result<PathBuf, S
     Ok(PathBuf::from("/data"))
 }
 
+/// Folder of `hosts.json` (client side secrets). `LYDRA_CLIENTS`, else a per-OS config folder.
+/// It never depends on `LYDRA_HOME` and never lies inside the hub store: lydrad is that store's only writer.
+pub fn clients_dir(os: &str, get: &dyn Fn(&str) -> Option<String>) -> Result<PathBuf, String> {
+    let var = |k: &str| get(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if let Some(c) = var("LYDRA_CLIENTS") {
+        return Ok(c);
+    }
+    let home = var("HOME").ok_or("HOME is not set; set LYDRA_CLIENTS")?;
+    if os == "macos" {
+        return Ok(home.join("Library/Application Support/io.github.esi-abolfazl.lydra/clients"));
+    }
+    Ok(var("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")).join("lydra/clients"))
+}
+
 impl Store {
     /// Fails when the socket path is too long for a unix socket.
     pub fn new(root: PathBuf) -> Result<Store, String> {

@@ -1,4 +1,7 @@
 //! Lydra hub core: store, history, routes, channels, secrets, jobs and the daemon. No Tauri dependency.
+/// The one version of lydrad. The window compares its running daemon against this.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub mod auth;
 pub mod channels;
 pub mod config;
@@ -7,6 +10,7 @@ pub mod jobs;
 pub mod log;
 pub mod routes;
 pub mod secrets;
+pub mod setup;
 pub mod store;
 pub mod tls;
 
@@ -21,3 +25,11 @@ pub mod daemon;
 pub mod runner;
 #[cfg(unix)]
 pub mod scheduler;
+#[cfg(unix)]
+pub mod cli;
+#[cfg(unix)]
+pub mod client;
+#[cfg(unix)]
+pub mod hosts;
+#[cfg(unix)]
+pub mod mcp;

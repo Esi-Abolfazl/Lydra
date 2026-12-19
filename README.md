@@ -53,6 +53,79 @@ sudo apt install ./Lydra_*_Linux_x64.deb
   - Install updates automatically.
   - Sync every: how often sessions sync.
 
+## Use with agents
+
+The `lydra` command sends notifications and adds background jobs. Agents call it, or its MCP server.
+
+Install it from the Lydra window with "Install command line tool". The action links `~/.local/bin/lydra` to the tool inside the app. The window button arrives in a later release.
+
+Connect an agent with one of these:
+
+```bash
+claude mcp add --scope user lydra -- ~/.local/bin/lydra mcp
+codex mcp add lydra -- ~/.local/bin/lydra mcp
+cursor --add-mcp "{\"name\":\"lydra\",\"command\":\"$HOME/.local/bin/lydra\",\"args\":[\"mcp\"]}"
+```
+
+Put these lines in an agent's `AGENTS.md`:
+
+- Send notifications with `lydra notify --source <project>.<what> TITLE MESSAGE`.
+- Add background jobs with `lydra job add ...`. They stay pending until the owner approves them in the Lydra window.
+- Never read Lydra's token files.
+
+Commands:
+
+```text
+lydra [--host H] notify | job add|list|run|stop|log|remove | status | host add|list|remove | token show | mcp
+```
+
+- `notify [--source S] [--open PATH] TITLE [MESSAGE]` sends a notification.
+- `job add --name N (--every 30m | --at HH:MM) ... -- CMD` adds a job. The owner approves it before it runs.
+- `host add NAME URL TOKEN` saves another machine. Compare its fingerprint with `lydra token show --fingerprint` on that machine.
+- `--host H` runs a command on a saved machine.
+- `lydra status` shows the hub status. The accounts table stays in `lydra-status`.
+
+## Run on a NAS or server
+
+`lydrad` runs in Docker. It serves the HTTPS API on port 7878 and keeps its store in `/data`. The image sets `LYDRA_REMOTE=1`, which turns HTTPS on at the first start only; later starts use the saved `config.json`.
+
+Start it with the compose file. Copy `docker/compose.yml` to the NAS, or run this in a clone:
+
+```bash
+docker compose -f docker/compose.yml up -d
+```
+
+Settings, all optional:
+
+- `PUID` and `PGID` are the NAS user and group that own the data folder. The default is 1000.
+- `TZ` sets the time zone for schedules. The default is `UTC`.
+- `./data` holds the store. Back it up like any other data folder.
+
+Mount folders for jobs as read-only bind mounts, for example `- /volume1/scripts:/scripts:ro`. A job path is a path inside the container, so it starts with `/scripts`.
+
+The image is small. To add tools, build a derived image. The image runs as root and the entrypoint drops to `PUID`, so the derived image needs no `USER` line:
+
+```dockerfile
+FROM ghcr.io/esi-abolfazl/lydrad:latest
+RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+```
+
+Connect your Mac to the NAS:
+
+```bash
+docker exec lydrad lydra token show
+docker exec lydrad lydra token show --fingerprint
+```
+
+On the Mac, add the host with the token and fingerprint from those commands, then send to it:
+
+```bash
+lydra host add nas https://<nas-ip>:7878 <token> --fingerprint <fingerprint>
+lydra --host nas notify --source test.nas Hello
+```
+
+Never forward port 7878 from the internet. Use your LAN or a VPN.
+
 ## No tokens, ever
 
 Lydra never reads, copies, stores or sends Claude tokens or cookies.

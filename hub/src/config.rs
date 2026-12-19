@@ -57,7 +57,9 @@ pub struct Config {
 
 impl Config {
     /// First-start config: macOS gets a desktop channel and routes everything to it.
-    pub fn seed(os: &str) -> Config {
+    /// `remote` turns HTTPS on from the start (Docker sets `LYDRA_REMOTE=1`). Only the first
+    /// start reads this: later starts use the saved `config.json`.
+    pub fn seed(os: &str, remote: bool) -> Config {
         let mut c = Config::default();
         if os == "macos" {
             c.channels.insert(
@@ -66,6 +68,7 @@ impl Config {
             );
             c.default_route = vec!["desktop".into()];
         }
+        c.remote.enabled = remote;
         c
     }
 

@@ -28,10 +28,17 @@ pub fn load_or_create(
     ))
 }
 
-/// SHA-256 of the DER cert as `AB:CD:...`, for `token show --fingerprint`.
-pub fn fingerprint(dir: &Path) -> std::io::Result<String> {
+/// SHA-256 of DER bytes as `AB:CD:...`. The one format of every pinned or shown fingerprint.
+pub fn fingerprint_of(der: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    let (cert, _) = load_or_create(dir)?;
-    let d = Sha256::digest(cert.as_ref());
-    Ok(d.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":"))
+    Sha256::digest(der).iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":")
+}
+
+/// Fingerprint of the existing `cert.pem`, for `token show --fingerprint`. Never creates
+/// files: a client must not write the store (ADR 0002).
+pub fn existing_fingerprint(dir: &Path) -> std::io::Result<String> {
+    let pem = std::fs::read(dir.join("cert.pem"))?;
+    let cert = CertificateDer::from_pem_slice(&pem)
+        .map_err(|_| std::io::Error::other("tls files are not valid PEM"))?;
+    Ok(fingerprint_of(cert.as_ref()))
 }
