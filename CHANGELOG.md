@@ -4,6 +4,13 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.4.2]
+
+## Fixes
+
+- lydrad comes back on its own after an update. Before, an update could leave it stopped ("lydrad is not running") until you removed it by hand. The first launch after an update can take about 30 seconds to bring it back.
+- Job strips show earlier runs today in gray when Lydra has no record of how they ended, for example runs from before lydrad kept a run list.
+
 ## [0.4.1]
 
 ## What's new

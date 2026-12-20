@@ -48,13 +48,10 @@ mod mac {
         unsafe { service().registerAndReturnError() }.map_err(|e| e.code())
     }
 
-    /// Unregisters and registers again, so Background Task Management records the bundle as it
-    /// is now. Replacing the app bundle (an update, a reinstall) can leave the old record pointing
-    /// at nothing; launchd then fails every spawn with EX_CONFIG.
-    pub fn reregister() -> Result<(), isize> {
-        // SAFETY: neither call has preconditions.
+    /// Unregisters the agent. Errors are ignored: the job may already be gone.
+    pub fn unregister() {
+        // SAFETY: `unregisterAndReturnError` has no preconditions.
         let _ = unsafe { service().unregisterAndReturnError() };
-        register()
     }
 
     pub fn open_login_items() {
@@ -109,7 +106,7 @@ pub fn ensure(log: &dyn Fn(&str)) -> DaemonState {
 
 /// After an app update the running lydrad is the old version. Restart it through launchd and wait
 /// for the new version (its shutdown can take 15 s). A lydrad that stays down, or never comes back
-/// on the bundled version, gets its login item registered again (see `mac::reregister`). So does a
+/// on the bundled version, gets its login item registered again (see `remove_job`). So does a
 /// replaced bundle: the old lydrad can still answer while the login item already points at nothing.
 #[cfg(target_os = "macos")]
 pub async fn restart_if_stale(log: impl Fn(&str)) {
@@ -141,16 +138,26 @@ pub async fn restart_if_stale(log: impl Fn(&str)) {
     let ident = bundled_ident();
     let reregister = || async {
         log("lydrad: registering the login item again");
-        if let Err(code) = mac::reregister() {
-            return log(&format!("lydrad: register failed (NSError code {code})"));
-        }
-        if let (Some(m), Some(id)) = (&marker, &ident) {
-            let _ = std::fs::write(m, id);
-        }
-        if wait_bundled(30).await {
-            log(&format!("lydrad: running {} after registering again", hub::VERSION));
-        } else {
-            log("lydrad: still down after registering again");
+        // shortcut: Lydra is ad-hoc signed, so launchd pins the job to lydrad's cdhash ("needs
+        // LWCR update", every spawn exits with EX_CONFIG) and each update breaks the pin until the
+        // app runs this. Registering again renews the pin only once launchd and Background Task
+        // Management have both dropped the old job, and neither says when that is done, so this
+        // waits on the state it can read plus a settle pause, and retries once with a longer one.
+        // Developer ID signing retires this: the pin then names the team, which survives updates.
+        for settle in [6u64, 12] {
+            if let Err(e) = remove_job(settle).await {
+                log(&format!("lydrad: {e}"));
+            }
+            if let Err(code) = mac::register() {
+                return log(&format!("lydrad: register failed (NSError code {code})"));
+            }
+            if let (Some(m), Some(id)) = (&marker, &ident) {
+                let _ = std::fs::write(m, id);
+            }
+            if wait_bundled(if settle == 6 { 15 } else { 30 }).await {
+                return log(&format!("lydrad: running {} after registering again", hub::VERSION));
+            }
+            log(&format!("lydrad: still down after registering again (settle {settle} s)"));
         }
     };
     let registered = marker.as_ref().and_then(|m| std::fs::read_to_string(m).ok());
@@ -199,20 +206,64 @@ fn bundled_ident() -> Option<String> {
     Some(format!("{} {} {}", m.ino(), m.size(), m.ctime()))
 }
 
-/// `launchctl kickstart -k gui/<uid>/<label>`. `LYDRA_LAUNCHCTL` replaces the binary (tests, odd setups).
+/// Removes the job: boots it out, waits until launchd no longer has it and its process has
+/// exited, unregisters it, waits until SMAppService reports it gone, then pauses `settle` seconds.
 #[cfg(target_os = "macos")]
-async fn kickstart() -> Result<(), String> {
-    let bin = std::env::var("LYDRA_LAUNCHCTL").unwrap_or_else(|_| "/bin/launchctl".into());
-    // SAFETY: getuid cannot fail.
-    let uid = unsafe { libc::getuid() };
-    let out = tokio::process::Command::new(bin)
-        .args(["kickstart", "-k", &format!("gui/{uid}/{LABEL}")])
-        .output()
+async fn remove_job(settle: u64) -> Result<(), String> {
+    use std::time::Duration;
+    let tick = Duration::from_millis(250);
+    // launchd starts lydrad with a relative argv[0], so the pid comes from launchd, not pgrep.
+    let pid = launchctl_out(&["print", &target()])
         .await
-        .map_err(|e| format!("{:?}", e.kind()))?;
+        .ok()
+        .and_then(|o| o.lines().find_map(|l| l.trim().strip_prefix("pid = ").and_then(|p| p.trim().parse::<i32>().ok())));
+    let _ = launchctl(&["bootout", &target()]).await;
+    let mut gone = false;
+    for _ in 0..80 {
+        // SAFETY: signal 0 only checks that the pid exists.
+        let alive = pid.is_some_and(|p| unsafe { libc::kill(p, 0) } == 0);
+        if !alive && launchctl(&["print", &target()]).await.is_err() {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(tick).await;
+    }
+    mac::unregister();
+    for _ in 0..40 {
+        if matches!(mac::status(), DaemonState::NotRegistered | DaemonState::NotFound) {
+            break;
+        }
+        tokio::time::sleep(tick).await;
+    }
+    tokio::time::sleep(Duration::from_secs(settle)).await;
+    if gone { Ok(()) } else { Err("the old login item job was still loaded after 20 s".into()) }
+}
+
+#[cfg(target_os = "macos")]
+async fn launchctl_out(args: &[&str]) -> Result<String, String> {
+    let bin = std::env::var("LYDRA_LAUNCHCTL").unwrap_or_else(|_| "/bin/launchctl".into());
+    let out = tokio::process::Command::new(bin).args(args).output().await.map_err(|e| format!("{:?}", e.kind()))?;
     if out.status.success() {
-        Ok(())
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
         Err(format!("launchctl exit {:?}", out.status.code()))
     }
 }
+
+#[cfg(target_os = "macos")]
+fn target() -> String {
+    // SAFETY: getuid cannot fail.
+    format!("gui/{}/{LABEL}", unsafe { libc::getuid() })
+}
+
+#[cfg(target_os = "macos")]
+async fn launchctl(args: &[&str]) -> Result<(), String> {
+    launchctl_out(args).await.map(|_| ())
+}
+
+/// `launchctl kickstart -k gui/<uid>/<label>`. `LYDRA_LAUNCHCTL` replaces the binary (tests, odd setups).
+#[cfg(target_os = "macos")]
+async fn kickstart() -> Result<(), String> {
+    launchctl(&["kickstart", "-k", &target()]).await
+}
+
