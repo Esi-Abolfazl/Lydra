@@ -407,5 +407,6 @@ section > .a-list { margin-top: 0; }
 .strip-bar .failed { background: var(--hot); }
 .strip-bar .other { background: var(--dim); }
 .strip-bar .plan { background: var(--dim); opacity: 0.5; }
+.strip-bar .unknown { background: var(--dim); opacity: 0.8; }
 .strip-bar .snow { top: -2px; width: 2px; height: 16px; margin-left: -1px; background: var(--focus); }
 .strip-ax { display: flex; justify-content: space-between; font-size: var(--fs-tag); color: var(--dim); }

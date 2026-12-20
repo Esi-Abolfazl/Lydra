@@ -116,36 +116,44 @@ export function lastResultShort(j: HubJob, now = new Date()): { text: string; st
   return { text: `failed ${t} (${why})`, state: "failed" };
 }
 
-export type StripMark = { at: number; kind: "plan" | "ok" | "failed" | "other"; manual: boolean };
+export type StripMark = { at: number; kind: "plan" | "unknown" | "ok" | "failed" | "other"; manual: boolean };
 
 const runKind = (exit: string): StripMark["kind"] => (exit === "0" ? "ok" : exit === "stopped" || exit === "interrupted" ? "other" : "failed");
 
-/** Today's strip, as fractions of the day (0 to 1): runs that happened (from `run.recent`) and the planned runs still to come. */
+/** Today's strip, as fractions of the day (0 to 1): runs that happened (from `run.recent`), earlier planned runs with no record (`unknown`), and the planned runs still to come. */
 export function dayStrip(j: HubJob, now = new Date()): { marks: StripMark[]; now: number; dense: boolean } {
   const start = new Date(now);
   start.setHours(0, 0, 0, 0);
   const day = 86_400_000;
   const t0 = start.getTime();
   const frac = (t: number) => (t - t0) / day;
-  const marks: StripMark[] = (j.run.recent ?? [])
-    .map((r) => ({ t: new Date(r.at).getTime(), r }))
-    .filter(({ t }) => t >= t0 && t <= now.getTime())
-    .map(({ t, r }) => ({ at: frac(t), kind: runKind(r.exit), manual: r.manual }));
+  const ran = (j.run.recent ?? []).map((r) => ({ t: new Date(r.at).getTime(), r })).filter(({ t }) => t >= t0 && t <= now.getTime());
+  const marks: StripMark[] = ran.map(({ t, r }) => ({ at: frac(t), kind: runKind(r.exit), manual: r.manual }));
   let dense = false;
   if (j.job.state === "enabled") {
     const s = j.job.schedule;
-    const future: number[] = [];
+    const slots: number[] = [];
     if (s.every) {
       const m = /^(\d+)([mhd])$/.exec(s.every);
       const step = m ? Number(m[1]) * { m: 60_000, h: 3_600_000, d: day }[m[2] as "m" | "h" | "d"] : 0;
       if (step && day / step > 96) dense = true;
-      else if (step && j.run.nextRunAt) for (let t = new Date(j.run.nextRunAt).getTime(); t < t0 + day; t += step) future.push(t);
+      else if (step && j.run.nextRunAt) {
+        const next = new Date(j.run.nextRunAt).getTime();
+        for (let t = next - step; t >= t0; t -= step) slots.unshift(t);
+        for (let t = next; t < t0 + day; t += step) slots.push(t);
+      }
     } else {
       const wd = s.weekdays ?? [];
       if (!wd.length || wd.includes(now.getDay() || 7))
-        for (const x of s.at ?? []) future.push(t0 + (Number(x.slice(0, 2)) * 60 + Number(x.slice(3))) * 60_000);
+        for (const x of s.at ?? []) slots.push(t0 + (Number(x.slice(0, 2)) * 60 + Number(x.slice(3))) * 60_000);
+      slots.sort((a, b) => a - b);
     }
-    for (const t of future) if (t > now.getTime()) marks.push({ at: frac(t), kind: "plan", manual: false });
+    slots.forEach((t, i) => {
+      if (t > now.getTime()) return void marks.push({ at: frac(t), kind: "plan", manual: false });
+      // A planned time with no recorded run before the next planned time: lydrad ran it before it kept runs, or missed it.
+      const until = slots[i + 1] ?? t0 + day;
+      if (!ran.some((r) => r.t >= t && r.t < until)) marks.push({ at: frac(t), kind: "unknown", manual: false });
+    });
   }
   return { marks, now: frac(now.getTime()), dense };
 }

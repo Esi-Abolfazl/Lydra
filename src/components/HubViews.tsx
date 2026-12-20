@@ -408,14 +408,15 @@ function LogBlock({ log, fmt }: { log: string[] | string | null; fmt: LogTimeFor
   return <pre className="log mono">{log.map((l) => logLineText(l, fmt)).join("\n")}</pre>;
 }
 
-/** Today as a bar: runs that happened, colored by result (dots are manual runs), the planned runs still to come, and now. */
+/** Today as a bar: runs that happened, colored by result (dots are manual runs), earlier planned runs with no record in gray, the planned runs still to come, and now. */
 function DayStrip({ j }: { j: HubJob }) {
   const { marks, now, dense } = dayStrip(j);
   const pct = (f: number) => `${(f * 100).toFixed(2)}%`;
-  const ran = marks.filter((x) => x.kind !== "plan").length;
+  const ran = marks.filter((x) => x.kind !== "plan" && x.kind !== "unknown").length;
+  const unknown = marks.filter((x) => x.kind === "unknown").length;
   return (
     <div className="strip">
-      <div className={`strip-bar${dense ? " dense" : ""}`} role="img" aria-label={`Today: ${ran} run${ran === 1 ? "" : "s"} so far`}>
+      <div className={`strip-bar${dense ? " dense" : ""}`} role="img" aria-label={`Today: ${ran} run${ran === 1 ? "" : "s"} so far${unknown ? `, ${unknown} earlier with no record` : ""}`}>
         {marks.map((x, i) => <span key={i} className={`${x.manual ? "sm" : "st"} ${x.kind}`} style={{ left: pct(x.at) }} />)}
         <span className="snow" style={{ left: pct(now) }} />
       </div>
