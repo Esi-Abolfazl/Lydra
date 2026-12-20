@@ -1,5 +1,5 @@
 // Pure helpers for the hub views: names, times and the one-line job summary. No calls here.
-import type { HubJob, HubNote, Machine } from "./types";
+import type { HubJob, HubNote, LogTimeFormat, Machine } from "./types";
 
 /** The settings key of a host, as hub_view.rs stores `lastRead`. */
 export const hostKey = (host: string | null) => host ?? ".";
@@ -16,6 +16,18 @@ export function timeText(iso: string | null, now = new Date()): string {
   if (Number.isNaN(d.getTime())) return "";
   const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   return sameDay(d, now) ? hm : `${d.getDate()} ${MONTHS[d.getMonth()]} ${hm}`;
+}
+
+/** A log line's leading UTC stamp (hub/src/log.rs `utc_stamp`) in this Mac's time zone, as the Log times setting picks. */
+export function logLineText(line: string, fmt: LogTimeFormat): string {
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z /.exec(line);
+  if (!m) return line;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]));
+  const hms = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  const at = fmt === "time" ? hms
+    : fmt === "iso" ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hms}`
+    : `${d.getDate()} ${MONTHS[d.getMonth()]} ${hms}`;
+  return at + line.slice(m[0].length - 1);
 }
 
 /** Day header: "Today", "Yesterday", "3 Dec". */

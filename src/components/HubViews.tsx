@@ -2,9 +2,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { CLAIMS_NOTE, ChangeBlock, EditForm, OriginRows, Sub, actError, addedParts, hasClaims, timeoutText } from "./JobChange";
 import * as api from "../api";
-import { badgeText, dayText, failedChannels, hostKey, hostLabel, jobGroup, lastRunText, machineLine, scheduleText, timeText, type JobGroup } from "../hub";
+import { badgeText, dayText, failedChannels, hostKey, hostLabel, jobGroup, lastRunText, logLineText, machineLine, scheduleText, timeText, type JobGroup } from "../hub";
 import { unreadOf, type HubData } from "../useHub";
-import type { AdoptedJob, HubJob, HubNote, LiveSession, Machine } from "../types";
+import type { AdoptedJob, HubJob, HubNote, LiveSession, LogTimeFormat, Machine } from "../types";
 import { WarnIcon } from "./icons";
 
 /** `undefined` is every machine; `null` is this Mac. */
@@ -240,7 +240,7 @@ const GROUPS: [JobGroup, string][] = [
   ["off", "Off"],
 ];
 
-export function Jobs({ d, filter, multi, onRefresh, onOpenMachines }: { d: HubData; filter: HostFilter; multi: boolean; onRefresh: () => void; onOpenMachines: () => void }) {
+export function Jobs({ d, filter, multi, fmt, onRefresh, onOpenMachines }: { d: HubData; filter: HostFilter; multi: boolean; fmt: LogTimeFormat; onRefresh: () => void; onOpenMachines: () => void }) {
   const hosts = hostsOf(d, filter);
   const rows = hosts.flatMap((m) => {
     const j = d.jobs[hostKey(m.name)];
@@ -268,7 +268,7 @@ export function Jobs({ d, filter, multi, onRefresh, onOpenMachines }: { d: HubDa
           <section key={g} aria-label={title}>
             <p className="group-h">{title}</p>
             <ul className="a-list">
-              {list.map(({ m, job }) => <JobRow key={`${hostKey(m.name)}/${job.job.name}`} m={m} j={job} multi={multi && filter === undefined} onRefresh={onRefresh} />)}
+              {list.map(({ m, job }) => <JobRow key={`${hostKey(m.name)}/${job.job.name}`} m={m} j={job} multi={multi && filter === undefined} fmt={fmt} onRefresh={onRefresh} />)}
             </ul>
           </section>
         );
@@ -277,7 +277,7 @@ export function Jobs({ d, filter, multi, onRefresh, onOpenMachines }: { d: HubDa
         <section aria-label="Adopted from launchd">
           <p className="group-h">Adopted from launchd · read only</p>
           <ul className="a-list">
-            {adopted.map((a) => <AdoptedRow key={a.label} a={a} onRefresh={onRefresh} />)}
+            {adopted.map((a) => <AdoptedRow key={a.label} a={a} fmt={fmt} onRefresh={onRefresh} />)}
           </ul>
         </section>
       )}
@@ -305,14 +305,14 @@ function useLog(open: boolean, load: () => Promise<{ lines: string[] }>, key: st
   return log;
 }
 
-function LogBlock({ log }: { log: string[] | string | null }) {
+function LogBlock({ log, fmt }: { log: string[] | string | null; fmt: LogTimeFormat }) {
   if (log === null) return <p className="empty">Loading the log…</p>;
   if (typeof log === "string") return <p className="error">{log}</p>;
   if (log.length === 0) return <p className="empty">No output yet.</p>;
-  return <pre className="log mono">{log.join("\n")}</pre>;
+  return <pre className="log mono">{log.map((l) => logLineText(l, fmt)).join("\n")}</pre>;
 }
 
-function JobRow({ m, j, multi, onRefresh }: { m: Machine; j: HubJob; multi: boolean; onRefresh: () => void }) {
+function JobRow({ m, j, multi, fmt, onRefresh }: { m: Machine; j: HubJob; multi: boolean; fmt: LogTimeFormat; onRefresh: () => void }) {
   const [open, setOpen] = useState(j.job.state === "pending");
   const [busy, setBusy] = useState<api.JobAct | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -399,7 +399,7 @@ function JobRow({ m, j, multi, onRefresh }: { m: Machine; j: HubJob; multi: bool
           </dl>
           {hasClaims(j.job.addedBy) && <p className="dim note">{CLAIMS_NOTE}</p>}
           {g === "pending" && <p className="dim note">It runs as you, with your files. Approve only a command you recognise.</p>}
-          {g !== "pending" && <LogBlock log={log} />}
+          {g !== "pending" && <LogBlock log={log} fmt={fmt} />}
           {block && <p className="dim note">{block}</p>}
           <div className="detail-actions">
             {confirm ? <span /> : g === "pending" ? (
@@ -430,7 +430,7 @@ function JobRow({ m, j, multi, onRefresh }: { m: Machine; j: HubJob; multi: bool
   );
 }
 
-function AdoptedRow({ a, onRefresh }: { a: AdoptedJob; onRefresh: () => void }) {
+function AdoptedRow({ a, fmt, onRefresh }: { a: AdoptedJob; fmt: LogTimeFormat; onRefresh: () => void }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -480,7 +480,7 @@ function AdoptedRow({ a, onRefresh }: { a: AdoptedJob; onRefresh: () => void }) 
             <dt>State</dt>
             <dd>{a.error ? <span className="hot-text">{a.error}</span> : !a.loaded ? "Not loaded in launchd" : [a.state, a.runs != null && `${a.runs} runs`, a.lastExit != null && `last exit ${a.lastExit}`].filter(Boolean).join(" · ")}</dd>
           </dl>
-          <LogBlock log={log} />
+          <LogBlock log={log} fmt={fmt} />
           <p className="dim note">Read only. Lydra does not edit, load or remove this launchd job. A job that launchd keeps alive starts again after Stop.</p>
         </div>
       )}

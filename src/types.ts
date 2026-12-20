@@ -90,7 +90,11 @@ export interface Settings {
   openAtLogin: boolean;
   autoUpdate: boolean;
   syncIntervalSecs: number;
+  logTimeFormat: LogTimeFormat;
 }
+
+/** settings.rs `LOG_TIME_FORMATS`. */
+export type LogTimeFormat = "day" | "iso" | "time";
 
 export type SettingsPatch = Partial<Omit<Settings, "schemaVersion">>;
 

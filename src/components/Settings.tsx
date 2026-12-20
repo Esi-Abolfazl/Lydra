@@ -1,7 +1,7 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { useEffect, useState } from "react";
 import type { UpdatePhase } from "../update";
-import type { Settings as S, SettingsPatch } from "../types";
+import type { LogTimeFormat, Settings as S, SettingsPatch } from "../types";
 
 /** The update state App owns; Settings only renders it. */
 export interface Updater {
@@ -26,6 +26,12 @@ interface Props {
   onRestartAll: () => Promise<void>;
   updater: Updater;
 }
+
+const LOG_TIMES: ReadonlyArray<readonly [LogTimeFormat, string]> = [
+  ["day", "20 Dec 10:15:04"],
+  ["iso", "2026-12-20 10:15:04"],
+  ["time", "10:15:04"],
+];
 
 const INTERVALS: ReadonlyArray<readonly [number, string]> = [
   [30, "30 seconds"],
@@ -119,6 +125,17 @@ export default function Settings({ settings, os, syncEnabled, loginAvailable, on
         >
           {options.map(([n, label]) => (
             <option key={n} value={String(n)}>{label}</option>
+          ))}
+        </select>
+      </div>
+      <div className="row">
+        <div className="text">
+          <label htmlFor="log-times">Log times</label>
+          <span className="hint">In this Mac's time zone.</span>
+        </div>
+        <select id="log-times" value={s.logTimeFormat} onChange={(e) => save({ logTimeFormat: e.target.value as LogTimeFormat })}>
+          {LOG_TIMES.map(([v, label]) => (
+            <option key={v} value={v}>{label}</option>
           ))}
         </select>
       </div>

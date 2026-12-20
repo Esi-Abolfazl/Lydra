@@ -53,6 +53,7 @@ sudo apt install ./Lydra_*_Linux_x64.deb
   - Open at login: Lydra starts hidden in the tray.
   - Install updates automatically.
   - Sync every: how often sessions sync.
+  - Log times: how job log stamps show, in this Mac's time zone ("20 Dec 10:15:04", "2026-12-20 10:15:04" or "10:15:04").
 
 ## Background hub (macOS)
 

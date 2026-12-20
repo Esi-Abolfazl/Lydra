@@ -23,7 +23,11 @@ pub struct Settings {
     pub last_read: std::collections::BTreeMap<String, String>,
     /// launchd labels the owner picked to show under Jobs (read only, `adopt.rs`).
     pub adopted_labels: Vec<String>,
+    /// How job log stamps show: `day` ("20 Dec 10:15:04"), `iso` ("2026-12-20 10:15:04") or `time` ("10:15:04").
+    pub log_time_format: String,
 }
+
+pub const LOG_TIME_FORMATS: [&str; 3] = ["day", "iso", "time"];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -35,6 +39,7 @@ impl Default for Settings {
             sync_interval_secs: 120,
             last_read: Default::default(),
             adopted_labels: vec![],
+            log_time_format: "day".into(),
         }
     }
 }
@@ -47,6 +52,7 @@ pub struct SettingsPatch {
     pub open_at_login: Option<bool>,
     pub auto_update: Option<bool>,
     pub sync_interval_secs: Option<u64>,
+    pub log_time_format: Option<String>,
 }
 
 impl Settings {
@@ -63,11 +69,17 @@ impl Settings {
         if let Some(v) = p.sync_interval_secs {
             self.sync_interval_secs = v;
         }
+        if let Some(v) = p.log_time_format {
+            self.log_time_format = v;
+        }
         self.normalize();
     }
 
     pub fn normalize(&mut self) {
         self.sync_interval_secs = self.sync_interval_secs.clamp(MIN_SYNC_SECS, MAX_SYNC_SECS);
+        if !LOG_TIME_FORMATS.contains(&self.log_time_format.as_str()) {
+            self.log_time_format = "day".into();
+        }
     }
 }
 
@@ -227,6 +239,7 @@ mod tests {
             open_at_login: Some(false),
             auto_update: Some(false),
             sync_interval_secs: Some(300),
+            log_time_format: Some("iso".into()),
         });
         save(&p, &s).unwrap();
         let (back, existed, warn) = load(&p);
@@ -269,6 +282,11 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(s.sync_interval_secs, MAX_SYNC_SECS);
+        s.apply(SettingsPatch {
+            log_time_format: Some("bogus".into()),
+            ..Default::default()
+        });
+        assert_eq!(s.log_time_format, "day");
     }
 
     #[test]

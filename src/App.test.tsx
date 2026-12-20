@@ -32,7 +32,7 @@ import { HOME, NOW, payload, WORK } from "./test/fixtures";
 import type { SettingsView, StatusPayload } from "./types";
 
 const SETTINGS: SettingsView = {
-  settings: { schemaVersion: 1, showInDock: true, openAtLogin: true, autoUpdate: true, syncIntervalSecs: 120 },
+  settings: { schemaVersion: 1, showInDock: true, openAtLogin: true, autoUpdate: true, syncIntervalSecs: 120, logTimeFormat: "day" },
   os: "macos",
   loginAvailable: true,
   warning: null,

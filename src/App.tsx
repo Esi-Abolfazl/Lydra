@@ -332,7 +332,7 @@ export default function App() {
         ) : showTab === "jobs" ? (
           <>
             <HubCallout d={hub} onChanged={() => void refreshHub()} />
-            <Jobs d={hub} filter={filter} multi={multi} onRefresh={() => void refreshHub()} onOpenMachines={() => { setPage("machines"); setView("settings"); }} />
+            <Jobs d={hub} filter={filter} multi={multi} fmt={settings?.settings.logTimeFormat ?? "day"} onRefresh={() => void refreshHub()} onOpenMachines={() => { setPage("machines"); setView("settings"); }} />
           </>
         ) : showTab === "sessions" ? (
           <Sessions d={hub} onRefresh={() => void refreshHub()} />
