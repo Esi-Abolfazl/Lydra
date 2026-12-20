@@ -80,27 +80,27 @@ pub async fn deliver(
     }
 }
 
-/// Desktop banner, also used by the CLI when lydrad is down.
-/// The text goes in as argv, never into the script, so it cannot inject AppleScript.
+/// Must match `identifier` in `src-tauri/tauri.conf.json`: macOS shows the banner as that app.
+#[cfg(target_os = "macos")]
+const BUNDLE_ID: &str = "io.github.esi-abolfazl.lydra";
+
+/// Desktop banner as the Lydra app, also used by the CLI when lydrad is down.
+/// The text goes straight to the notification API, so nothing is parsed as script.
 #[cfg(target_os = "macos")]
 pub async fn banner(title: &str, message: &str) -> Result<(), String> {
-    let run = tokio::process::Command::new("osascript")
-        .args([
-            "-e",
-            "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run",
-            title,
-            message,
-        ])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .status();
+    static SET: std::sync::Once = std::sync::Once::new();
+    let (title, message) = (title.to_string(), message.to_string());
+    let run = tokio::task::spawn_blocking(move || {
+        // An "already set" error only means another call got there first.
+        SET.call_once(|| {
+            let _ = mac_notification_sys::set_application(BUNDLE_ID);
+        });
+        mac_notification_sys::Notification::new().title(&title).message(&message).send().map(|_| ())
+    });
     match tokio::time::timeout(TIMEOUT, run).await {
         Err(_) => Err("timeout".into()),
-        Ok(Err(_)) => Err("spawn".into()),
-        Ok(Ok(s)) if s.success() => Ok(()),
-        Ok(Ok(s)) => Err(format!("exit:{}", s.code().unwrap_or(-1))),
+        Ok(Ok(Ok(()))) => Ok(()),
+        Ok(_) => Err("send".into()),
     }
 }
 

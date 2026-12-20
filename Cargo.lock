@@ -1688,6 +1688,7 @@ dependencies = [
  "hyper-util",
  "jiff 0.2.46",
  "libc",
+ "mac-notification-sys",
  "rcgen",
  "reqwest",
  "rmcp",
