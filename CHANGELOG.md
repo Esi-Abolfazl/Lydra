@@ -4,11 +4,20 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
-## [0.2.2]
+## [0.3.0]
 
 ## What's new
 
+- Agents can now change a job. On a job you already approved, the change waits under "Change waiting" with what would change, and the approved version keeps running until you approve or dismiss it. Approving checks that the job is still the one you reviewed.
+- "Edit" changes a job from the Jobs tab. Your edit applies at once.
+- Each agent app gets its own token: Claude app, Claude CLI, Codex, Cursor, OpenCode or a name you pick. Settings, "Command line and agents" lists them. Revoke one to cut off only that app.
+- Jobs, changes and notifications show "Added by" the app, with the model, folder and session the agent reported.
+- New commands: `lydra job edit`, `--app` and `--by`. The MCP server gets `job_edit`.
 - On its first start the background hub posts "Background hub is on" to Notifications, so you can see the install worked.
+
+## Upgrade notes
+
+- Existing tokens keep working. Scripts and remote machines set up with `agent.token` now show as "Agent (legacy)". Revoke it only after you set them up again with an app.
 
 ## [0.2.1]
 
