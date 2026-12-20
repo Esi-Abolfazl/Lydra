@@ -4,6 +4,12 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.4.4]
+
+## What's new
+
+- New app icon: two dragons on a saffron tile.
+
 ## [0.4.3]
 
 ## What's new
