@@ -1,6 +1,6 @@
 # 0002. lydrad is the only hub store writer, agent tokens cannot approve jobs, and Lydra never needs user-folder access
 
-Status: accepted · Date: 2026-12-19 · Amended: 2026-12-20 (pending changes, agent app tokens, Added by, notification details and delete)
+Status: accepted · Date: 2026-12-19 · Amended: 2026-12-20 (pending changes, agent app tokens, Added by, notification details and delete, notification level and failed run)
 
 ## Invariants
 
@@ -18,7 +18,7 @@ Status: accepted · Date: 2026-12-19 · Amended: 2026-12-20 (pending changes, ag
 - **Only an owner token approves or dismisses a change, and issues or revokes agent app tokens.** Enforced by the owner router in `router` (`hub/src/api.rs`).
 - **Added by takes the app from the token only.** Session, entrypoint, folder, model and MCP client are claims, each length- and form-checked and dropped on a miss. Wrong code: a header or body field that sets `app`. Enforced in `origin` (`hub/src/api.rs`). Added by stays the first app; `changedBy` records the app of the last approved change or the owner edit.
 - **The CLI and MCP forward only `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_ENTRYPOINT`, the cwd, MCP `clientInfo` and the `--by` claim.** Wrong code: forwarding an email, account, org or any other variable. Enforced in `Context::from_env` (`hub/src/client.rs`).
-- **Only an owner token deletes notifications.** `POST /v1/history/delete` (`{"ids": [..]}`, 1 to 2000 history IDs, else 400 `invalid-ids`; returns `{"removed": n}`) sits on the owner router and rewrites `history.jsonl` under the append lock. A history line may carry `details` (at most 20000 characters). Wrong code: an agent-token delete route, or a client rewriting `history.jsonl`. Enforced in `router` and `Hub::delete_notes`.
+- **Only an owner token deletes notifications.** `POST /v1/history/delete` (`{"ids": [..]}`, 1 to 2000 history IDs, else 400 `invalid-ids`; returns `{"removed": n}`) sits on the owner router and rewrites `history.jsonl` under the append lock. A history line may carry `details` (at most 20000 characters), `level` (`error`, `success`, `warning` or `info`, else 400 `invalid-notification`; absent means info) and, on a failed job notice from lydrad, `run` (job, command, exit, run time and the last 40 output lines, each marked when it came from stderr). Wrong code: an agent-token delete route, or a client rewriting `history.jsonl`. Enforced in `router` and `Hub::delete_notes`.
 - **Desktop banners are sent as the Lydra app** (`mac-notification-sys`, bundle id equal to `tauri.conf.json` `identifier`). macOS asks for notification permission for Lydra.
 - **Webhook bodies omit Added by** (local paths and session ids stay on the hub). Enforced in `hub/src/channels.rs`.
 - **`ensure` never rotates a token.** On an existing store it repairs only a missing or mismatched owner token; agent tokens are left alone, and revoking the legacy token never touches the owner token. Enforced in `auth::ensure`.

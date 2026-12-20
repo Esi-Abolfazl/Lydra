@@ -2,6 +2,7 @@
 //! into `run.log`. On macOS the child is spawned with TCC responsibility disclaimed
 //! (probe P0.5), so a folder prompt names the job's program, not Lydra.
 use crate::core::{now_secs, Hub};
+use crate::history::{JobRun, OutLine};
 use crate::jobs::{Job, RunRecord, RunState};
 use crate::log::RotatingLog;
 use std::collections::HashMap;
@@ -18,6 +19,8 @@ use tokio::sync::mpsc;
 const LOG_MAX: u64 = 512 * 1024;
 const KILL_AFTER: Duration = Duration::from_secs(10);
 const LINE_MAX: usize = 8192;
+/// Written after the timestamp of a line the job printed on stderr.
+const STDERR_MARK: &str = "[stderr] ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
@@ -133,15 +136,17 @@ async fn run(hub: &Arc<Hub>, job: &Job, mut rx: mpsc::UnboundedReceiver<Reason>,
         Outcome::Spawn(k) => (format!("spawn:{k}"), Some(format!("spawn error: {k}"))),
     };
     log(&format!("run end: {exit}"));
+    let exit_s = exit.clone();
     let interrupted = matches!(outcome, Outcome::Interrupted);
     hub.update_state(name, |s| {
         record_run(s, &started, &exit, manual);
-        s.last_exit = Some(exit);
+        s.last_exit = Some(exit.clone());
         s.interrupted = interrupted;
     });
     if let Some(msg) = fail {
+        let run = job_run(job, &log_path, &exit_s, began.elapsed());
         let _ = hub
-            .notify(&format!("job.{name}"), &format!("{name} failed"), &msg, None, Some(failure_details(job, &log_path, began.elapsed())), None)
+            .notify(&format!("job.{name}"), &format!("{name} failed"), &msg, None, None, Some("error".into()), Some(run), None)
             .await;
     }
 }
@@ -149,28 +154,36 @@ async fn run(hub: &Arc<Hub>, job: &Job, mut rx: mpsc::UnboundedReceiver<Reason>,
 /// How many output lines of the failed run a failure notice carries.
 const TAIL_LINES: usize = 40;
 
-/// The failure notice's details: the command, how long it ran and the end of this run's output.
-fn failure_details(job: &Job, log_path: &Path, took: std::time::Duration) -> String {
+/// The failed run for the notice: the command, the exit, how long it ran and the end of
+/// this run's output. stderr lines carry the `[stderr] ` mark that `pump` wrote.
+fn job_run(job: &Job, log_path: &Path, exit: &str, took: std::time::Duration) -> JobRun {
     let text = std::fs::read_to_string(log_path).unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.iter().rposition(|l| l.ends_with(" [lydrad] run start")).map_or(0, |i| i + 1);
     // Drop the UTC stamp each line starts with and lydrad's own lines.
-    let out: Vec<&str> = lines[start..]
+    let out: Vec<OutLine> = lines[start..]
         .iter()
         .map(|l| l.split_once(' ').map_or(*l, |(_, rest)| rest))
         .filter(|l| !l.starts_with("[lydrad] "))
+        .map(|l| match l.strip_prefix(STDERR_MARK) {
+            Some(t) => OutLine { text: t.into(), err: true },
+            None => OutLine { text: (*l).into(), err: false },
+        })
         .collect();
-    let tail = &out[out.len().saturating_sub(TAIL_LINES)..];
-    let mut d = format!("Command: {}\nRan for {} s\n", job.cmd.join(" "), took.as_secs());
-    if tail.is_empty() {
-        d.push_str("\nThe run printed nothing.");
-    } else {
-        let cut = if out.len() > tail.len() { format!(" (last {} of {} lines)", tail.len(), out.len()) } else { String::new() };
-        d.push_str(&format!("\nOutput{cut}:\n{}", tail.join("\n")));
+    let mut output = out[out.len().saturating_sub(TAIL_LINES)..].to_vec();
+    // The API caps text at 20000 characters; keep the end, where the error usually is
+    // (whole lines: a line is at most 8192 characters).
+    let mut total = 0;
+    let mut keep = output.len();
+    for (i, l) in output.iter().enumerate().rev() {
+        total += l.text.chars().count();
+        if total > 20000 {
+            break;
+        }
+        keep = i;
     }
-    // The API caps details at 20000 characters; keep the end, where the error usually is.
-    let n = d.chars().count();
-    if n > 20000 { d.chars().skip(n - 20000).collect() } else { d }
+    output.drain(..keep);
+    JobRun { job: job.name.clone(), command: job.cmd.join(" "), exit: exit.into(), ran_secs: took.as_secs(), output }
 }
 
 async fn exec(job: &Job, dir: &Path, rx: &mut mpsc::UnboundedReceiver<Reason>) -> Outcome {
@@ -188,7 +201,10 @@ async fn exec(job: &Job, dir: &Path, rx: &mut mpsc::UnboundedReceiver<Reason>) -
         Err(e) => return Outcome::Spawn(format!("{:?}", e.kind())),
     };
     let pgid = sp.pid;
-    let mut pump = tokio::spawn(pump(sp.out, dir.join("run.log")));
+    let log_file = dir.join("run.log");
+    let mut pump = tokio::spawn(async move {
+        pump(sp.out, sp.err, log_file).await;
+    });
     let mut wait = sp.wait;
     let far = Duration::from_secs(86400 * 365);
     let timeout = tokio::time::sleep(Duration::from_secs(job.timeout_secs));
@@ -234,38 +250,58 @@ fn killpg(pgid: i32, sig: i32) {
 }
 
 /// Child output to `run.log`, one line at a time; a line over 8 KB is split.
-async fn pump(mut out: pipe::Receiver, path: PathBuf) {
+/// Child stdout and stderr to `run.log`, one line at a time (a line over 8 KB is split); stderr
+/// lines carry `STDERR_MARK`. One loop writes both, so lines land in the order they are read.
+/// Limit (accepted): two pipes have no shared order; when both hold data at once, stdout is drained first,
+/// so a stderr line printed between stdout lines of one burst can land after them. A pty would
+/// keep the exact order but loses the stderr mark.
+async fn pump(mut out: pipe::Receiver, mut err: pipe::Receiver, path: PathBuf) {
     let log = RotatingLog { path, max_bytes: LOG_MAX };
-    let flush = |l: &[u8]| {
-        let _ = log.line(now_secs(), &String::from_utf8_lossy(l));
+    let flush = |mark: &str, l: &[u8]| {
+        let _ = log.line(now_secs(), &format!("{mark}{}", String::from_utf8_lossy(l)));
     };
-    let (mut buf, mut line) = ([0u8; 8192], Vec::new());
-    loop {
-        let n = match out.read(&mut buf).await {
-            Ok(0) | Err(_) => break,
-            Ok(n) => n,
-        };
-        for &b in &buf[..n] {
+    let feed = |mark: &str, line: &mut Vec<u8>, bytes: &[u8]| {
+        for &b in bytes {
             if b == b'\n' {
-                flush(&line);
+                flush(mark, line);
                 line.clear();
             } else {
                 line.push(b);
                 if line.len() >= LINE_MAX {
-                    flush(&line);
+                    flush(mark, line);
                     line.clear();
                 }
             }
         }
+    };
+    let (mut ob, mut eb) = ([0u8; 8192], [0u8; 8192]);
+    let (mut ol, mut el) = (Vec::new(), Vec::new());
+    let (mut o_open, mut e_open) = (true, true);
+    while o_open || e_open {
+        tokio::select! {
+            biased;
+            r = out.read(&mut ob), if o_open => match r {
+                Ok(n) if n > 0 => feed("", &mut ol, &ob[..n]),
+                _ => o_open = false,
+            },
+            r = err.read(&mut eb), if e_open => match r {
+                Ok(n) if n > 0 => feed(STDERR_MARK, &mut el, &eb[..n]),
+                _ => e_open = false,
+            },
+        }
     }
-    if !line.is_empty() {
-        flush(&line);
+    if !ol.is_empty() {
+        flush("", &ol);
+    }
+    if !el.is_empty() {
+        flush(STDERR_MARK, &el);
     }
 }
 
 struct Spawned {
     pid: i32,
     out: pipe::Receiver,
+    err: pipe::Receiver,
     wait: tokio::task::JoinHandle<Exit>,
 }
 
@@ -297,13 +333,14 @@ fn spawn(job: &Job, cwd: &Path) -> io::Result<Spawned> {
     use std::os::unix::process::ExitStatusExt;
     use std::process::Stdio;
     let (out, w) = make_pipe()?;
+    let (err, we) = make_pipe()?;
     let mut cmd = tokio::process::Command::new(&job.cmd[0]);
     cmd.args(&job.cmd[1..])
         .current_dir(cwd)
         .envs(&job.env)
         .stdin(Stdio::null())
-        .stdout(Stdio::from(w.try_clone()?))
-        .stderr(Stdio::from(w))
+        .stdout(Stdio::from(w))
+        .stderr(Stdio::from(we))
         .process_group(0);
     let mut child = cmd.spawn()?;
     drop(cmd); // closes lydrad's copies of the write end, so the pipe sees EOF
@@ -318,7 +355,7 @@ fn spawn(job: &Job, cwd: &Path) -> io::Result<Spawned> {
             Err(_) => Exit::Code(-1),
         }
     });
-    Ok(Spawned { pid, out, wait })
+    Ok(Spawned { pid, out, err, wait })
 }
 
 #[cfg(target_os = "macos")]
@@ -351,6 +388,7 @@ fn spawn(job: &Job, cwd: &Path) -> io::Result<Spawned> {
     use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
     let (out, w) = make_pipe()?;
+    let (err, we) = make_pipe()?;
     let c = |b: &[u8]| CString::new(b).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput));
     let argv: Vec<CString> = job.cmd.iter().map(|a| c(a.as_bytes())).collect::<Result<_, _>>()?;
     let mut ptrs: Vec<*mut libc::c_char> = argv.iter().map(|a| a.as_ptr() as *mut _).collect();
@@ -392,14 +430,14 @@ fn spawn(job: &Job, cwd: &Path) -> io::Result<Spawned> {
         }
         libc::posix_spawn_file_actions_addopen(&mut fa, 0, c"/dev/null".as_ptr(), libc::O_RDONLY, 0);
         libc::posix_spawn_file_actions_adddup2(&mut fa, w.as_raw_fd(), 1);
-        libc::posix_spawn_file_actions_adddup2(&mut fa, w.as_raw_fd(), 2);
+        libc::posix_spawn_file_actions_adddup2(&mut fa, we.as_raw_fd(), 2);
         libc::posix_spawn_file_actions_addchdir_np(&mut fa, dir.as_ptr());
         let rc = libc::posix_spawn(&mut pid, prog.as_ptr(), &fa, &attr, ptrs.as_ptr(), eptrs.as_ptr());
         libc::posix_spawn_file_actions_destroy(&mut fa);
         libc::posix_spawnattr_destroy(&mut attr);
         rc
     };
-    drop(w); // lydrad's copy of the write end; the child holds its own
+    drop((w, we)); // lydrad's copy of the write end; the child holds its own
     if rc != 0 {
         return Err(io::Error::from_raw_os_error(rc));
     }
@@ -421,7 +459,7 @@ fn spawn(job: &Job, cwd: &Path) -> io::Result<Spawned> {
             };
         }
     });
-    Ok(Spawned { pid, out, wait })
+    Ok(Spawned { pid, out, err, wait })
 }
 
 #[cfg(test)]
@@ -438,5 +476,23 @@ mod tests {
         }
         assert_eq!(s.recent.len(), 500);
         assert!(s.recent.iter().all(|r| r.at == now));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stderr_lines_come_back_marked_as_errors() {
+        let d = tempfile::tempdir().unwrap();
+        let job: Job = serde_json::from_value(serde_json::json!({
+            "v": 1, "name": "t", "schedule": {"every": "1h"},
+            "cmd": ["/bin/sh", "-c", "echo out; echo bad >&2; exit 3"],
+            "state": "enabled", "createdBy": "t"
+        }))
+        .unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        assert!(matches!(exec(&job, d.path(), &mut rx).await, Outcome::Exit(3)));
+        drop(tx);
+        let run = job_run(&job, &d.path().join("run.log"), "3", Duration::ZERO);
+        let got: Vec<(&str, bool)> = run.output.iter().map(|l| (l.text.as_str(), l.err)).collect();
+        assert!(got.contains(&("out", false)) && got.contains(&("bad", true)));
     }
 }

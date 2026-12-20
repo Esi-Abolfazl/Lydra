@@ -4,6 +4,14 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.4.3]
+
+## What's new
+
+- Notifications show a status icon and a colored edge: red for errors, green for success, amber for warnings.
+- A failed job's notification shows the exit code, run time, command and output in boxes, with error lines in red.
+- `lydra notify --level error|success|warning|info` sets that status.
+
 ## [0.4.2]
 
 ## What's new

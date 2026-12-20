@@ -2,10 +2,10 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { CLAIMS_NOTE, ChangeBlock, EditForm, OriginRows, Sub, actError, addedParts, hasClaims, timeoutText } from "./JobChange";
 import * as api from "../api";
-import { badgeText, dayStrip, dayText, failedChannels, hostKey, hostLabel, jobGroup, lastResultShort, lastRunText, logLineText, machineLine, nextRunText, scheduleShort, scheduleText, timeText, type JobGroup } from "../hub";
+import { badgeText, dayStrip, dayText, exitText, failedChannels, hostKey, hostLabel, isStderrLine, jobGroup, lastResultShort, lastRunText, logLineText, machineLine, nextRunText, scheduleShort, scheduleText, timeText, type JobGroup } from "../hub";
 import { unreadOf, type HubData } from "../useHub";
-import type { AdoptedJob, HubJob, HubNote, LiveSession, LogTimeFormat, Machine } from "../types";
-import { CheckIcon, TrashIcon, WarnIcon } from "./icons";
+import type { AdoptedJob, HubJob, HubNote, LiveSession, LogTimeFormat, Machine, NoteLevel } from "../types";
+import { BellIcon, CheckIcon, CircleCheckIcon, CircleXIcon, TrashIcon, TriangleAlertIcon, WarnIcon } from "./icons";
 
 /** `undefined` is every machine; `null` is this Mac. */
 export type HostFilter = string | null | undefined;
@@ -234,6 +234,25 @@ const clock = (iso: string) => timeText(iso, new Date(iso));
 
 const deliveryText = (v: string) => (v === "ok" ? "Delivered" : v.startsWith("error:") ? `Failed (${v.slice(6)})` : v.replace(/^desktop:/, "Desktop: "));
 
+const LEVEL_ICON: Record<NoteLevel, () => ReactNode> = { error: CircleXIcon, success: CircleCheckIcon, warning: TriangleAlertIcon, info: BellIcon };
+
+function RunBoxes({ run }: { run: NonNullable<HubNote["run"]> }) {
+  return (
+    <div className="run-boxes">
+      <span className="run-label">Command</span>
+      <div className="run-box mono">{run.command}</div>
+      <span className="run-label">Output</span>
+      {run.output.length === 0 ? (
+        <p className="dim run-empty">The run printed nothing.</p>
+      ) : (
+        <div className="run-box mono">
+          {run.output.map((l, i) => <span key={i} className={l.err ? "hot-text" : undefined}>{l.text}</span>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function NoteRow({ n, m, unread, multi, local, onRefresh, onDropped }: {
   n: HubNote;
   m: Machine;
@@ -270,18 +289,39 @@ function NoteRow({ n, m, unread, multi, local, onRefresh, onDropped }: {
     setOpen(!open);
   };
   const channels = Object.entries(n.delivered);
+  // A level from a newer hub falls back to info instead of breaking the list.
+  const level: NoteLevel = n.level && n.level in LEVEL_ICON ? n.level : "info";
+  const LevelIcon = LEVEL_ICON[level];
+  const acts = (
+    <>
+      {unread && (
+        <button type="button" className="icon-btn" aria-label="Mark as read" title="Mark as read" disabled={busy} onClick={() => void markRead()}><CheckIcon /></button>
+      )}
+      <button type="button" className="icon-btn" aria-label="Delete" title="Delete" disabled={busy} onClick={() => void remove()}><TrashIcon /></button>
+    </>
+  );
   return (
-    <li className="a-item note" data-open={open || undefined}>
-      <div className="h-row lead">
-        <span className={`dot ${unread ? "unread" : ""}`} aria-label={unread ? "Unread" : undefined} role={unread ? "img" : undefined} />
+    <li className="a-item note" data-open={open || undefined} data-level={level} data-read={unread ? undefined : ""}>
+      <div className="h-row">
         <button type="button" className="row-toggle" aria-expanded={open} onClick={toggle}>
           <span className="h-main">
             <span className={`h-title${unread ? "" : " read"}`}>
-              <b>{n.title}</b>
+              <span className="note-ico"><LevelIcon /></span>
+              <b>{n.run?.job || n.title}</b>
+              {level === "error" && <span className="note-tag">Failed</span>}
+              {unread && <span className="dot unread" aria-label="Unread" role="img" />}
               <span className="t">{clock(n.ts)}</span>
             </span>
-            {n.message && <span className={`h-msg${open ? " all" : ""}`}>{n.message}</span>}
-            {!open && (
+            {n.run ? (
+              <Sub parts={[
+                <span className="hot-text">{exitText(n.run.exit, true)}</span>,
+                `ran ${n.run.ranSecs} s`,
+                <span className="mono">{n.source}</span>,
+                multi && hostLabel(m.name),
+                !open && failed.length > 0 && <span className="warn">Not delivered to {failed.join(", ")}</span>,
+              ]} />
+            ) : n.message && <span className={`h-msg${open ? " all" : ""}`}>{n.message}</span>}
+            {!open && !n.run && (
               <Sub parts={[
                 <span className="mono">{n.source}</span>,
                 multi && hostLabel(m.name),
@@ -295,6 +335,7 @@ function NoteRow({ n, m, unread, multi, local, onRefresh, onDropped }: {
       </div>
       {open && (
         <div className="detail note-detail">
+          {n.run && <RunBoxes run={n.run} />}
           {n.details && <div className="note-details">{n.details}</div>}
           <dl className="kv">
             <dt>Source</dt>
@@ -307,6 +348,7 @@ function NoteRow({ n, m, unread, multi, local, onRefresh, onDropped }: {
               <Fragment key={ch}><dt>{ch.charAt(0).toUpperCase() + ch.slice(1)}</dt><dd className={v.includes("error") ? "warn-text" : ""}>{deliveryText(v)}</dd></Fragment>
             ))}
             {n.open_path && <><dt>Path</dt><dd className="mono">{n.open_path}</dd></>}
+            <dd className="kv-acts">{acts}</dd>
           </dl>
           {hasClaims(n.addedBy) && <p className="dim note">{CLAIMS_NOTE}</p>}
           {n.open_path && local && (
@@ -317,12 +359,7 @@ function NoteRow({ n, m, unread, multi, local, onRefresh, onDropped }: {
         </div>
       )}
       {err && <p className="error row-err">{err}</p>}
-      <div className="note-acts">
-        {unread && (
-          <button type="button" className="icon-btn" aria-label="Mark as read" title="Mark as read" disabled={busy} onClick={() => void markRead()}><CheckIcon /></button>
-        )}
-        <button type="button" className="icon-btn" aria-label="Delete" title="Delete" disabled={busy} onClick={() => void remove()}><TrashIcon /></button>
-      </div>
+      {!open && <div className="note-acts">{acts}</div>}
     </li>
   );
 }
@@ -405,7 +442,7 @@ function LogBlock({ log, fmt }: { log: string[] | string | null; fmt: LogTimeFor
   if (log === null) return <p className="empty">Loading the log…</p>;
   if (typeof log === "string") return <p className="error">{log}</p>;
   if (log.length === 0) return <p className="empty">No output yet.</p>;
-  return <pre className="log mono">{log.map((l) => logLineText(l, fmt)).join("\n")}</pre>;
+  return <pre className="log mono">{log.map((l, i) => <span key={i} className={isStderrLine(l) ? "err" : undefined}>{logLineText(l, fmt) + "\n"}</span>)}</pre>;
 }
 
 /** Today as a bar: runs that happened, colored by result (dots are manual runs), earlier planned runs with no record in gray, the planned runs still to come, and now. */

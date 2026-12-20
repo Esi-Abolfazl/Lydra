@@ -143,6 +143,18 @@ export interface MachinesView {
   daemon: DaemonState;
 }
 
+export type NoteLevel = "error" | "success" | "warning" | "info";
+
+export interface JobRun {
+  /** The job's name; empty in notices from before 0.4.3. */
+  job: string;
+  command: string;
+  /** The job's exit value: `3`, `timeout`, `signal:9`, `spawn:NotFound`. */
+  exit: string;
+  ranSecs: number;
+  output: { text: string; err: boolean }[];
+}
+
 export interface HubNote {
   id: string;
   ts: string;
@@ -152,6 +164,10 @@ export interface HubNote {
   message: string;
   /** Longer text the sender adds for the opened notification. */
   details?: string;
+  /** Unset is info. */
+  level?: NoteLevel;
+  /** The failed job run, for a failure notice from lydrad. */
+  run?: JobRun;
   open_path: string | null;
   /** Channel to `ok` or `error:<kind>`; `fallback` to `desktop:ok` or `desktop:error:<kind>`. */
   delivered: Record<string, string>;

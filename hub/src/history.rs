@@ -23,12 +23,39 @@ pub struct Entry {
     /// Longer text the owner sees when they open the notification.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<String>,
+    /// `error`, `success`, `warning` or `info`; absent means info.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
+    /// The failed job run this notice reports, for the app to lay out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<JobRun>,
     /// Channel name to `ok` or `error:<kind>`; `fallback` to `desktop:ok` or `desktop:error:<kind>`.
     pub delivered: BTreeMap<String, String>,
     /// Who sent it; `None` for lydrad's own notices and entries from before 0.3.0.
     #[serde(default, rename = "addedBy", skip_serializing_if = "Option::is_none")]
     pub added_by: Option<crate::auth::Origin>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobRun {
+    /// The job's name, shown as the notice's title in the app.
+    #[serde(default)]
+    pub job: String,
+    pub command: String,
+    /// The `RunState` exit value: `3`, `timeout`, `signal:9`, `spawn:NotFound`.
+    pub exit: String,
+    pub ran_secs: u64,
+    pub output: Vec<OutLine>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OutLine {
+    pub text: String,
+    pub err: bool,
+}
+
+pub const LEVELS: [&str; 4] = ["error", "success", "warning", "info"];
 
 /// Parses `YYYYMMDDTHHMMSSZ-xxxx` into its second and 4-hex suffix.
 pub(crate) fn parse_id(id: &str) -> Option<(DateTime<Utc>, u16)> {
@@ -81,6 +108,8 @@ pub fn new_entry(
         message: message.to_string(),
         open_path,
         details,
+        level: None,
+        run: None,
         delivered: BTreeMap::new(),
         added_by: None,
     }

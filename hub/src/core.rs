@@ -91,6 +91,8 @@ impl Hub {
         message: &str,
         open_path: Option<String>,
         details: Option<String>,
+        level: Option<String>,
+        run: Option<history::JobRun>,
         added_by: Option<crate::auth::Origin>,
     ) -> std::io::Result<Entry> {
         let (cfg, sec) = (
@@ -101,6 +103,8 @@ impl Hub {
         let (mut e, _pending) = {
             let mut ids = self.ids.lock().unwrap();
             let mut e = history::new_entry(ids.last.as_deref(), chrono::Utc::now(), &self.host, source, title, message, open_path, details);
+            e.level = level;
+            e.run = run;
             e.added_by = added_by;
             ids.last = Some(e.id.clone());
             ids.in_flight.insert(e.id.clone());

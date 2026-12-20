@@ -106,7 +106,7 @@ Commands:
 lydra [--host H | --app APP] [--by MODEL] notify | job add|edit|list|run|stop|log|remove | status | host add|list|remove | token show | mcp
 ```
 
-- `notify [--source S] [--open PATH] [--details TEXT] TITLE [MESSAGE]` sends a notification. `--details` is the longer text (up to 20000 characters) the owner sees when they open it. The MCP `notify` tool takes the same `details` field.
+- `notify [--source S] [--open PATH] [--details TEXT] [--level L] TITLE [MESSAGE]` sends a notification. `--details` is the longer text (up to 20000 characters) the owner sees when they open it. `--level` is `error`, `success`, `warning` or `info` (default); it sets the icon and the colored edge. The MCP `notify` tool takes the same `details` and `level` fields.
 - In the Lydra window the owner can open a notification, mark one read, delete one, and clear all read ones. Deleting calls `POST /v1/history/delete` (owner token only).
 - Desktop banners show as Lydra. Allow notifications for Lydra in System Settings, Notifications.
 - `job add --name N (--every 30m | --at HH:MM) ... -- CMD` adds a job. The owner approves it before it runs.

@@ -18,8 +18,13 @@ export function timeText(iso: string | null, now = new Date()): string {
   return sameDay(d, now) ? hm : `${d.getDate()} ${MONTHS[d.getMonth()]} ${hm}`;
 }
 
+/** A line the job printed on stderr: lydrad writes `STDERR_MARK` after the stamp (hub/src/runner.rs). */
+const STDERR_MARKED = /^(\d{8}T\d{6}Z) \[stderr\] /;
+export const isStderrLine = (line: string) => STDERR_MARKED.test(line);
+
 /** A log line's leading UTC stamp (hub/src/log.rs `utc_stamp`) in this Mac's time zone, as the Log times setting picks. */
 export function logLineText(line: string, fmt: LogTimeFormat): string {
+  line = line.replace(STDERR_MARKED, "$1 ");
   const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z /.exec(line);
   if (!m) return line;
   const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]));
@@ -112,8 +117,15 @@ export function lastResultShort(j: HubJob, now = new Date()): { text: string; st
   if (lastExit === "0") return { text: `ok ${t}`, state: "ok" };
   if (lastExit === "stopped") return { text: `stopped ${t}`, state: "other" };
   if (lastExit === "interrupted") return { text: `interrupted ${t}`, state: "other" };
-  const why = lastExit === "timeout" ? "timeout" : lastExit.startsWith("spawn:") ? "could not start" : lastExit.startsWith("signal:") ? `signal ${lastExit.slice(7)}` : `exit ${lastExit}`;
-  return { text: `failed ${t} (${why})`, state: "failed" };
+  return { text: `failed ${t} (${exitText(lastExit)})`, state: "failed" };
+}
+
+/** A failed run's exit value in words: `exit 3`, `timeout`, `signal 9`, `could not start`. A notice adds the spawn error kind. */
+export function exitText(exit: string, withKind = false): string {
+  if (exit === "timeout") return "timeout";
+  if (exit.startsWith("spawn:")) return withKind ? `could not start (${exit.slice(6)})` : "could not start";
+  if (exit.startsWith("signal:")) return `signal ${exit.slice(7)}`;
+  return `exit ${exit}`;
 }
 
 export type StripMark = { at: number; kind: "plan" | "unknown" | "ok" | "failed" | "other"; manual: boolean };

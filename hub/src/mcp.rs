@@ -29,6 +29,8 @@ struct NotifyP {
     open_path: Option<String>,
     /// The longer text the owner sees when they open the notification in Lydra. At most 20000 characters.
     details: Option<String>,
+    /// error, success, warning or info. Default info.
+    level: Option<String>,
     /// Saved host name. Default: this machine.
     host: Option<String>,
     /// The model you run as, like `Opus 5.5`. The owner sees it as a claim.
@@ -139,7 +141,7 @@ impl Lydra {
     #[tool(description = "Send a notification through Lydra. It goes to the channels the owner set up.")]
     async fn notify(&self, Parameters(p): Parameters<NotifyP>, rc: RequestContext<RoleServer>) -> CallToolResult {
         let c = match self.client(&p.host, p.by.clone(), &rc) { Ok(c) => c, Err(r) => return r };
-        reply(c.notify(p.source.as_deref().unwrap_or("mcp"), &p.title, &p.message, p.open_path.as_deref(), p.details.as_deref()).await)
+        reply(c.notify(p.source.as_deref().unwrap_or("mcp"), &p.title, &p.message, p.open_path.as_deref(), p.details.as_deref(), p.level.as_deref()).await)
     }
 
     #[tool(description = "Add a background job. Prefer this to launchd, cron or a login item for any scheduled or repeating task. It stays pending until the owner approves it in the Lydra window.")]
@@ -218,7 +220,7 @@ impl rmcp::ServerHandler for Lydra {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("lydra", crate::VERSION))
             .with_instructions(
-                "Lydra hub: send notifications and add or change background jobs. Every notification passes `details`: what happened, the cause if you know it, and the next step for the owner; keep `message` to one line. A job script you write calls `lydra notify --details` on a failure it understands, with the reason in plain words; lydrad itself adds the command and the end of the output to every failed run. Jobs you add, and changes to approved jobs, wait until the owner approves them. Pass `by` with the model you run as. Make every scheduled or repeating task a Lydra job whenever you can, so the owner approves and follows it in one place; Lydra shows launchd and cron tasks read only. Use launchd, cron or a login item only when a job cannot do the task (it needs root or must run before login), and tell the owner why. When you change a launchd or cron task, offer to move it here, and ask before you unload the old one.",
+                "Lydra hub: send notifications and add or change background jobs. Every notification passes `details`: what happened, the cause if you know it, and the next step for the owner; keep `message` to one line, and pass `level` (error when something failed, success when a task finished). A job script you write calls `lydra notify --details` on a failure it understands, with the reason in plain words; lydrad itself adds the command and the end of the output to every failed run. Jobs you add, and changes to approved jobs, wait until the owner approves them. Pass `by` with the model you run as. Make every scheduled or repeating task a Lydra job whenever you can, so the owner approves and follows it in one place; Lydra shows launchd and cron tasks read only. Use launchd, cron or a login item only when a job cannot do the task (it needs root or must run before login), and tell the owner why. When you change a launchd or cron task, offer to move it here, and ask before you unload the old one.",
             )
     }
 }

@@ -161,6 +161,8 @@ struct NotifyReq {
     open_path: Option<String>,
     #[serde(default)]
     details: Option<String>,
+    #[serde(default)]
+    level: Option<String>,
 }
 
 pub fn valid_source(s: &str) -> bool {
@@ -177,11 +179,12 @@ async fn notify(State(hub): State<Arc<Hub>>, Extension(o): Extension<Origin>, bo
         || !max(&r.message, 4000)
         || r.open_path.as_deref().is_some_and(|p| !max(p, 1024))
         || r.details.as_deref().is_some_and(|d| !max(d, 20000))
+        || r.level.as_deref().is_some_and(|l| !history::LEVELS.contains(&l))
     {
         return Err(bad("invalid-notification"));
     }
     let e = hub
-        .notify(&r.source, &r.title, &r.message, r.open_path, r.details, Some(o))
+        .notify(&r.source, &r.title, &r.message, r.open_path, r.details, r.level, None, Some(o))
         .await
         .map_err(|_| internal())?;
     Ok(Json(serde_json::to_value(e).map_err(|_| internal())?))
@@ -304,7 +307,7 @@ async fn add_job(
         let msg = format!("{} added {}. Open Jobs in Lydra to review it.", if owner { "A client" } else { "An agent" }, job.name);
         let h = hub.clone();
         tokio::spawn(async move {
-            let _ = h.notify("lydrad", "New job waiting for approval", &msg, None, None, None).await;
+            let _ = h.notify("lydrad", "New job waiting for approval", &msg, None, None, None, None, None).await;
         });
     }
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
@@ -495,7 +498,7 @@ async fn edit_job(
         let msg = format!("{} asks to change {}. Open Jobs in Lydra to review it.", origin.app_name, job.name);
         let h = hub.clone();
         tokio::spawn(async move {
-            let _ = h.notify("lydrad", "Change waiting for approval", &msg, None, None, None).await;
+            let _ = h.notify("lydrad", "Change waiting for approval", &msg, None, None, None, None, None).await;
         });
     }
     let result = match (applied, job.state) {
