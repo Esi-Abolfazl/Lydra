@@ -66,6 +66,38 @@ pub fn validate_name(name: &str, existing: &[Account]) -> Result<String, String>
     Ok(name.to_string())
 }
 
+/// The group to store: None for empty, else the trimmed name in the spelling an existing group already uses.
+pub fn validate_group(s: &str, existing: &[Account]) -> Result<Option<String>, String> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    if s.chars().count() > MAX_NAME_CHARS {
+        return Err(format!("Use {MAX_NAME_CHARS} characters or fewer."));
+    }
+    if s.chars().any(char::is_control) {
+        return Err("Use letters, numbers and spaces.".into());
+    }
+    let key = accounts::group_key(s);
+    let known = existing
+        .iter()
+        .filter_map(|a| a.group.as_deref())
+        .find(|g| accounts::group_key(g) == key);
+    Ok(Some(known.unwrap_or(s).to_string()))
+}
+
+/// Sets or clears an account's sync group and saves.
+pub fn set_group(accounts_path: &Path, id: &str, group: Option<&str>) -> Result<Account, String> {
+    let mut list = accounts::load(accounts_path).map_err(|e| e.to_string())?;
+    let at = list
+        .iter()
+        .position(|a| a.id == id)
+        .ok_or_else(|| format!("Unknown account {id:?}."))?;
+    list[at].group = validate_group(group.unwrap_or(""), &list)?;
+    accounts::save(accounts_path, &list).map_err(|e| e.to_string())?;
+    Ok(list[at].clone())
+}
+
 /// Appends a new account and creates its data folder when missing. An existing folder is left as it is.
 pub fn add_account(
     accounts_path: &Path,
@@ -79,6 +111,7 @@ pub fn add_account(
         data_dir: data_dir_for(default_root, &id),
         id,
         name,
+        group: None,
     };
     list.push(account.clone());
     accounts::validate(&list).map_err(|e| e.to_string())?;
@@ -134,6 +167,7 @@ mod tests {
             id: id.into(),
             name: name.into(),
             data_dir: dir.to_path_buf(),
+            group: None,
         }
     }
 
@@ -209,6 +243,14 @@ mod tests {
         assert!(validate_name(&"é".repeat(32), &list).is_ok());
         assert!(validate_name("WORK", &list).is_err());
         assert!(validate_name(" work ", &list).is_err());
+        // Groups: empty clears, trimmed, bounded, no control characters, existing spelling wins.
+        let mut g = list.clone();
+        g[0].group = Some("Work".into());
+        assert_eq!(validate_group("  ", &g), Ok(None));
+        assert_eq!(validate_group(" home ", &g), Ok(Some("home".into())));
+        assert_eq!(validate_group(" WORK", &g), Ok(Some("Work".into())));
+        assert!(validate_group(&"x".repeat(33), &g).is_err());
+        assert!(validate_group("a\nb", &g).is_err());
     }
 
     #[test]

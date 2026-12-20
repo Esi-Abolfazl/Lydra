@@ -12,6 +12,10 @@ _Avoid_: last seen, cursor
 One Claude desktop sign-in that Lydra manages. It has an id, a name and a data dir. Its uuid comes from `lastKnownAccountUuid` in `<dataDir>/config.json`.
 _Avoid_: profile, user
 
+**Sync group**:
+A name on an account (`group` in `accounts.json`). Accounts with the same group, ignoring case, sync only with each other. An account with no group never syncs. A group of one account does nothing.
+_Avoid_: team, folder, set
+
 **Root**:
 The folder tree of one account inside its data dir: `claude-code-sessions/<acct>/<org>/`. Sync reads and writes records in roots.
 _Avoid_: workspace, folder (bare)

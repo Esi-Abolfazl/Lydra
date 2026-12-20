@@ -11,6 +11,31 @@ pub struct Account {
     pub name: String,
     #[serde(rename = "dataDir")]
     pub data_dir: PathBuf,
+    /// Accounts with the same group (ignoring case) sync with each other. None never syncs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+}
+
+pub const ACCOUNTS_VERSION: u32 = 2;
+pub const MIGRATED_GROUP: &str = "Main";
+
+/// The one rule for matching group names.
+pub fn group_key(s: &str) -> String {
+    s.trim().to_lowercase()
+}
+
+/// Groups with 2 or more accounts, sorted by key. The name is the first member's spelling.
+pub fn sync_groups(accts: &[Account]) -> Vec<(String, Vec<&Account>)> {
+    let mut by: std::collections::BTreeMap<String, (String, Vec<&Account>)> = Default::default();
+    for a in accts {
+        if let Some(g) = a.group.as_deref().filter(|g| !group_key(g).is_empty()) {
+            by.entry(group_key(g))
+                .or_insert_with(|| (g.to_string(), vec![]))
+                .1
+                .push(a);
+        }
+    }
+    by.into_values().filter(|(_, m)| m.len() > 1).collect()
 }
 
 #[derive(Debug, PartialEq)]
@@ -70,6 +95,12 @@ pub fn load(path: &Path) -> Result<Vec<Account>, AccountsError> {
             &d
         });
     }
+    if f.version < ACCOUNTS_VERSION {
+        // Files before v2 synced every account, so they all start in one group.
+        for a in f.accounts.iter_mut().filter(|a| a.group.is_none()) {
+            a.group = Some(MIGRATED_GROUP.into());
+        }
+    }
     validate(&f.accounts)?;
     Ok(f.accounts)
 }
@@ -82,7 +113,7 @@ pub fn save(path: &Path, accts: &[Account]) -> Result<(), AccountsError> {
     }
     let tmp = path.with_extension("json.tmp");
     let body = serde_json::to_vec_pretty(&File {
-        version: 1,
+        version: ACCOUNTS_VERSION,
         accounts: accts.to_vec(),
     })
     .map_err(|e| AccountsError::Invalid(e.to_string()))?;
@@ -129,6 +160,7 @@ pub fn parse_agent_setup(text: &str, home: &Path) -> Result<Vec<Account>, Accoun
                 id,
                 name,
                 data_dir: expand(&d, home),
+                group: None,
             }),
             _ => {
                 return Err(AccountsError::Invalid(
@@ -147,7 +179,12 @@ pub fn import_agent_setup(src: &Path, config: &Path, home: &Path) -> Result<bool
         return Ok(false);
     }
     let text = std::fs::read_to_string(src).map_err(|e| AccountsError::Invalid(e.to_string()))?;
-    save(config, &parse_agent_setup(&text, home)?)?;
+    let mut accts = parse_agent_setup(&text, home)?;
+    // The old script synced every account.
+    for a in &mut accts {
+        a.group = Some(MIGRATED_GROUP.into());
+    }
+    save(config, &accts)?;
     Ok(true)
 }
 
@@ -232,6 +269,7 @@ mod tests {
             id: id.into(),
             name: id.into(),
             data_dir: dir.to_path_buf(),
+            group: None,
         }
     }
 
@@ -305,6 +343,17 @@ mod tests {
         save(&f, &list).unwrap();
         assert_eq!(load(&f).unwrap(), list);
         assert_eq!(load(&t.path().join("none.json")).unwrap(), vec![]);
+        // v1 loads in "Main"; v2 without a group stays None; a group survives save and load.
+        std::fs::write(&f, r#"{"version":1,"accounts":[{"id":"a","name":"a","dataDir":"/x"}]}"#)
+            .unwrap();
+        assert_eq!(load(&f).unwrap()[0].group.as_deref(), Some("Main"));
+        std::fs::write(&f, r#"{"version":2,"accounts":[{"id":"a","name":"a","dataDir":"/x"}]}"#)
+            .unwrap();
+        assert_eq!(load(&f).unwrap()[0].group, None);
+        let mut g = list.clone();
+        g[0].group = Some("Work".into());
+        save(&f, &g).unwrap();
+        assert_eq!(load(&f).unwrap(), g);
     }
 
     #[test]

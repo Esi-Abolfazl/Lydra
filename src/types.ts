@@ -40,6 +40,8 @@ export interface Task {
 export interface AccountStatus {
   id: string;
   name: string;
+  /** Sync group; null: not synced. */
+  group: string | null;
   label: string;
   color: string;
   solid: string;
@@ -71,6 +73,10 @@ export interface LastSync {
 
 export interface StatusPayload {
   accounts: AccountStatus[];
+  /** Every sync group name in use, sorted. */
+  groups: string[];
+  /** At least one group has 2 or more accounts. */
+  syncActive: boolean;
   /** Scheduled-task problems, one line each. */
   taskWarnings: string[];
   sync: LastSync | null;

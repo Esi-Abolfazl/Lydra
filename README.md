@@ -5,12 +5,12 @@ Lydra is a tray app for macOS, Windows and Linux. It runs several Claude desktop
 ## What it does
 
 - Opens each account in its own Claude desktop window, side by side.
-- Syncs sessions between your accounts on a timer. A session you start in one account shows up in the others.
+- Syncs sessions between the accounts of one sync group on a timer. A session you start in one account shows up in the others of its group. Sync is off for new accounts: put 2 or more accounts in one sync group from the account card. Upgrades keep every account in the group "Main".
 - Shows the 5-hour and weekly use of each account.
 - Lets you give each account a color and a label.
 - Lists each account's scheduled tasks (read only) and warns when one would run twice or never.
 - Collects notifications from your scripts and agents, and runs background jobs, on this Mac and on your other machines (macOS, see "Background hub").
-- Lives in the tray. The menu bar shows the number of unread notifications. The menu lists your accounts, a "Sync now" item, "Restart all Claude windows" (macOS) and "Quit".
+- Lives in the tray. The menu bar shows the number of unread notifications. The menu lists your accounts, a "Sync now" item (when a sync group has 2 or more accounts), "Restart all Claude windows" (macOS) and "Quit".
 
 Sync is macOS only for now. Windows and Linux builds run with sync off until Claude's folders and launch behavior are confirmed there.
 
@@ -52,7 +52,7 @@ sudo apt install ./Lydra_*_Linux_x64.deb
   - Show in Dock (macOS): off keeps Lydra in the menu bar only.
   - Open at login: Lydra starts hidden in the tray.
   - Install updates automatically.
-  - Sync every: how often sessions sync.
+  - Sync every: how often sessions sync. It applies once 2 accounts share a sync group.
   - Log times: how job log stamps show, in this Mac's time zone ("20 Dec 10:15:04", "2026-12-20 10:15:04" or "10:15:04").
 
 ## Background hub (macOS)

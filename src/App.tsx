@@ -205,6 +205,16 @@ export default function App() {
     }
   };
 
+  const onSetGroup = async (id: string, group: string | null): Promise<string | null> => {
+    try {
+      await api.setAccountGroup(id, group);
+      void refresh();
+      return null;
+    } catch (e) {
+      return String(e);
+    }
+  };
+
   const onSettings = async (patch: SettingsPatch) => {
     const saved = await api.updateSettings(patch);
     setSettings((v) => (v ? { ...v, settings: saved } : v));
@@ -318,6 +328,7 @@ export default function App() {
               os={settings.os}
               loginAvailable={settings.loginAvailable}
               syncEnabled={payload?.syncEnabled ?? true}
+              syncActive={payload?.syncActive ?? false}
               onChange={onSettings}
               onRestartAll={api.restartAllClaude}
               updater={{ phase: updatePhase, version: updateVersion, progress: updateProgress, check: runUpdateCheck, installNow: () => void onRestart() }}
@@ -361,6 +372,8 @@ export default function App() {
                     onOpen={onOpen}
                     onSaveFrame={onSaveFrame}
                     onRemove={onRemoveAccount}
+                    groups={payload.groups}
+                    onSetGroup={onSetGroup}
                   />
                 ))}
               </ul>
@@ -380,10 +393,12 @@ export default function App() {
       {view === "accounts" && payload && (
         <footer className="footer">
           <span className={`line ${payload.sync && !payload.sync.ok ? "bad" : ""}`}>{payload.syncLine}</span>
-          <button type="button" className="quiet nowrap" disabled={payload.syncing} onClick={() => void onSyncNow()}>
-            <SyncIcon />
-            Sync now
-          </button>
+          {payload.syncActive && (
+            <button type="button" className="quiet nowrap" disabled={payload.syncing} onClick={() => void onSyncNow()}>
+              <SyncIcon />
+              Sync now
+            </button>
+          )}
         </footer>
       )}
     </div>

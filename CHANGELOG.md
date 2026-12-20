@@ -15,10 +15,12 @@ Format: one `## [version]` heading per release. The lines under it, until the ne
 - Job rows show the last result as a colored dot, the next run on the right and a shorter schedule.
 - An opened job shows its last run with the next run beside it, and a strip of today's runs: green for ok, red for failed, dots for runs you started by hand.
 - Job logs show times in your Mac's time zone. Settings, "Log times" picks the format.
+- Sessions sync inside sync groups. Pick a group in an account's details. Accounts in one group share sessions with each other, and an account with no group never syncs, so you can add accounts just to see their limits.
 - Agents set up from Lydra now add scheduled tasks as Lydra jobs. They use launchd or cron only when a job cannot do the task, and say why.
 
 ## Upgrade notes
 
+- If you used Lydra before, every account is in the sync group "Main", so sync works as before. Change it in an account's details.
 - The day strip starts empty and fills in as jobs run after the update.
 - Deleting notifications on another machine needs Lydra 0.4.0 there too.
 

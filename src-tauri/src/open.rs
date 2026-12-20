@@ -356,6 +356,7 @@ mod tests {
             id: "work".into(),
             name: "Work".into(),
             data_dir: root.to_path_buf(),
+            group: None,
         }
     }
 
@@ -467,6 +468,7 @@ mod tests {
                 id: id.to_string(),
                 name: id.to_string(),
                 data_dir: r.clone(),
+                group: None,
             })
             .collect();
         let ops = Fake::new(None);
@@ -621,6 +623,7 @@ mod tests {
             id: id.into(),
             name: id.to_uppercase(),
             data_dir: root.to_path_buf(),
+            group: None,
         }
     }
 

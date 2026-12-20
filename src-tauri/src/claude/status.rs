@@ -27,6 +27,7 @@ pub enum Source {
 pub struct AccountStatus {
     pub id: String,
     pub name: String,
+    pub group: Option<String>,
     pub label: String,
     pub color: String,
     /// The label strip's shade.
@@ -130,6 +131,7 @@ fn one(
     let mut s = AccountStatus {
         id: a.id.clone(),
         name: a.name.clone(),
+        group: a.group.clone(),
         label: frame.label,
         color: frame.color,
         solid: frame.solid,
@@ -213,6 +215,7 @@ mod tests {
                     id: id.to_string(),
                     name: format!("{id} name"),
                     data_dir: d,
+                    group: None,
                 }
             })
             .collect();

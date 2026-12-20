@@ -18,6 +18,7 @@ function setup(
       settings={SAVED}
       os={over.os ?? "macos"}
       syncEnabled={over.syncEnabled ?? true}
+      syncActive
       loginAvailable={over.loginAvailable ?? true}
       onChange={onChange as never}
       onRestartAll={over.onRestartAll ?? (async () => {})}
@@ -71,7 +72,7 @@ describe("Settings", () => {
   });
 
   it("offers an interval the file holds even when it is not in the list", () => {
-    render(<Settings settings={{ ...SAVED, syncIntervalSecs: 45 }} os="macos" syncEnabled loginAvailable onChange={vi.fn()} onRestartAll={vi.fn()} updater={IDLE} />);
+    render(<Settings settings={{ ...SAVED, syncIntervalSecs: 45 }} os="macos" syncEnabled syncActive loginAvailable onChange={vi.fn()} onRestartAll={vi.fn()} updater={IDLE} />);
     expect(screen.getByRole("combobox", { name: "Sync every" })).toHaveValue("45");
   });
 

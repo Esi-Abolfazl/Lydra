@@ -21,6 +21,10 @@ export const addAccount = (name: string) => invoke<void>("add_account", { name }
 /** Removes the account from Lydra only. The Claude data folder stays on disk. */
 export const removeAccount = (id: string) => invoke<void>("remove_account", { id });
 
+/** Puts the account in a sync group; null takes it out of any. Resolves to the saved account. */
+export const setAccountGroup = (id: string, group: string | null) =>
+  invoke<unknown>("set_account_group", { id, group });
+
 /** The tray's Settings item asks the window to show a page. */
 export const onNavigate = (cb: (page: string) => void): Promise<UnlistenFn> =>
   listen<string>("navigate", (e) => cb(e.payload));

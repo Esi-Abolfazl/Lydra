@@ -156,6 +156,7 @@ mod tests {
 
     fn acct(state: &str, rows: Vec<LimitRow>) -> AccountStatus {
         AccountStatus {
+            group: None,
             id: "a".into(),
             name: "A".into(),
             label: "A".into(),

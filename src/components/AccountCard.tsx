@@ -21,6 +21,95 @@ interface Props {
   onSaveFrame: (id: string, color: string, label: string) => Promise<string | null>;
   /** Removes the account from Lydra. Resolves to an error line, or null. */
   onRemove: (id: string) => Promise<string | null>;
+  /** Every group name in use, sorted. */
+  groups: string[];
+  /** Puts the account in a sync group (null: none). Resolves to an error line, or null. */
+  onSetGroup: (id: string, group: string | null) => Promise<string | null>;
+}
+
+const NEW_GROUP = "\u0000new";
+
+/** Which sync group the account is in. Moving into a group that has other accounts asks first: their sessions get copied. */
+function GroupBlock({ a, groups, onSetGroup }: { a: AccountStatus; groups: string[]; onSetGroup: Props["onSetGroup"] }) {
+  const id = useId();
+  const [naming, setNaming] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [pending, setPending] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const key = (g: string) => g.trim().toLowerCase();
+  const known = (g: string) => groups.find((x) => key(x) === key(g));
+
+  const apply = async (g: string | null) => {
+    setBusy(true);
+    const err = await onSetGroup(a.id, g);
+    setBusy(false);
+    setError(err);
+    if (!err) {
+      setPending(null);
+      setNaming(false);
+      setDraft("");
+    }
+  };
+
+  // Only an existing group has accounts whose sessions would be copied.
+  const into = (g: string) => {
+    const name = g.trim();
+    if (name === "" || (a.group != null && key(a.group) === key(name))) return;
+    setError(null);
+    if (known(name)) setPending(known(name)!);
+    else void apply(name);
+  };
+
+  const pick = (v: string) => {
+    setError(null);
+    setPending(null);
+    if (v === NEW_GROUP) setNaming(true);
+    else if (v === "") void apply(null);
+    else into(v);
+  };
+
+  return (
+    <div className="group-edit">
+      <div className="group-row">
+        <label htmlFor={id}>Sync group</label>
+        <select id={id} value={naming ? NEW_GROUP : a.group ? (known(a.group) ?? "") : ""} disabled={busy} onChange={(e) => pick(e.target.value)}>
+          <option value="">Not synced</option>
+          {groups.map((g) => (
+            <option key={g} value={g}>{g}</option>
+          ))}
+          <option value={NEW_GROUP}>New group…</option>
+        </select>
+      </div>
+      {naming && (
+        <div className="editor">
+          <input
+            type="text"
+            aria-label="New group name"
+            placeholder="Group name"
+            maxLength={32}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && into(draft)}
+          />
+          <div className="actions">
+            <button type="button" className="quiet" onClick={() => { setNaming(false); setDraft(""); }}>Cancel</button>
+            <button type="button" className="btn" disabled={busy || draft.trim() === ""} onClick={() => into(draft)}>Save</button>
+          </div>
+        </div>
+      )}
+      {pending != null && (
+        <div className="editor">
+          <p className="note">{`Its sessions will be copied to the other accounts in ${pending}.`}</p>
+          <div className="actions">
+            <button type="button" className="quiet" onClick={() => { setPending(null); setNaming(false); setDraft(""); }}>Cancel</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => void apply(pending)}>Move</button>
+          </div>
+        </div>
+      )}
+      {error && <p className="note">{error}</p>}
+    </div>
+  );
 }
 
 /** The remove step, behind a confirm. Only the Lydra entry goes; the Claude data folder stays on disk. */
@@ -105,7 +194,7 @@ function status(a: AccountStatus): { cls: string; text: string } | null {
 }
 
 /** One account: a compact row (name, status, 5-hour and 7-day mini meters, Open) that expands in place to its details. */
-export default function AccountCard({ a, nowMs, opening, openError, otherRunning, onOpen, onSaveFrame, onRemove }: Props) {
+export default function AccountCard({ a, nowMs, opening, openError, otherRunning, onOpen, onSaveFrame, onRemove, groups, onSetGroup }: Props) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const detailId = useId();
@@ -128,6 +217,7 @@ export default function AccountCard({ a, nowMs, opening, openError, otherRunning
             <span className="a-id">
               <span className="a-name">
                 <span className="ellipsis">{a.label === "" ? a.name : a.label}</span>
+                {a.group && <span className="tag off">{a.group}</span>}
                 {a.useNext && <span className="use-next">Use next</span>}
               </span>
               <span className="a-sub">
@@ -181,6 +271,7 @@ export default function AccountCard({ a, nowMs, opening, openError, otherRunning
               {a.state === "ok" && a.source === "history" && <p className="dim">From Claude's usage history · no reset times</p>}
               {a.tasks.length > 0 && <TaskList tasks={a.tasks} nowMs={nowMs} />}
               {a.at != null && !old && <p className="dim">{updatedText(a.at, nowMs)}</p>}
+              <GroupBlock a={a} groups={groups} onSetGroup={onSetGroup} />
               {editing ? (
                 <FrameEditor a={a} onSave={(c, l) => onSaveFrame(a.id, c, l)} onDone={() => setEditing(false)} />
               ) : (

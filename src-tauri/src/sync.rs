@@ -118,23 +118,28 @@ fn pass_locked(
         .iter()
         .map(|r| root_key(std::path::Path::new(r)))
         .collect();
-    let (mut pairs, mut paused) = (vec![], None);
-    for a in &cfg.accounts {
-        match resolve(&a.data_dir, &seen) {
-            Resolution::Folder(f) => pairs.push(Pair {
-                id: a.id.clone(),
-                root: a.data_dir.clone(),
-                folder: f,
-            }),
-            Resolution::Skipped(m) => log(&m),
-            Resolution::Paused(m) => {
-                guard_notify(&sp, &utc_date(cfg.now), &a.data_dir, notifier, log)?;
-                paused = Some(m);
+    // Only accounts in a sync group are read, written or able to pause the pass.
+    let (mut groups, mut paused) = (vec![], None);
+    for (name, members) in accounts::sync_groups(&cfg.accounts) {
+        let mut pairs = vec![];
+        for a in members {
+            match resolve(&a.data_dir, &seen) {
+                Resolution::Folder(f) => pairs.push(Pair {
+                    id: a.id.clone(),
+                    root: a.data_dir.clone(),
+                    folder: f,
+                }),
+                Resolution::Skipped(m) => log(&m),
+                Resolution::Paused(m) => {
+                    guard_notify(&sp, &utc_date(cfg.now), &a.data_dir, notifier, log)?;
+                    paused = Some(m);
+                }
             }
         }
+        groups.push((name, pairs));
     }
     let mut now_seen = seen.clone();
-    now_seen.extend(pairs.iter().map(|p| root_key(&p.root)));
+    now_seen.extend(groups.iter().flat_map(|(_, p)| p).map(|p| root_key(&p.root)));
     if now_seen != seen && !cfg.dry {
         st = State::load(&sp);
         st.resolved_roots = now_seen.into_iter().collect();
@@ -143,10 +148,15 @@ fn pass_locked(
     if let Some(m) = paused {
         return Ok(end(SyncStatus::Paused(m)));
     }
-    if pairs.len() < 2 {
+    groups.retain(|(_, p)| p.len() >= 2);
+    if groups.is_empty() {
         return Ok(end(SyncStatus::Idle));
     }
-    let roots: Vec<PathBuf> = pairs.iter().map(|p| p.root.clone()).collect();
+    let roots: Vec<PathBuf> = groups
+        .iter()
+        .flat_map(|(_, p)| p)
+        .map(|p| p.root.clone())
+        .collect();
     let mut ctx = Ctx::new(&cfg.paths, cfg.now, log);
     ctx.dry = cfg.dry;
     ctx.running = running_roots(procs, &roots, &cfg.default_root);
@@ -163,9 +173,16 @@ fn pass_locked(
         st.record_written(&written, cfg.now, ctx.keep_secs);
         st.save(&sp)
     };
-    let counts = sync_pairs_with(&pairs, &ctx, &save_written)?;
-    if counts.any() || cfg.dry {
-        log(&counts.line());
+    // A group error ends the whole pass (fail closed).
+    let mut counts = Counts::default();
+    for (name, pairs) in &groups {
+        let c = sync_pairs_with(pairs, &ctx, &save_written).inspect_err(|e| {
+            log(&format!("group {name:?}: sync failed: {e}"));
+        })?;
+        if c.any() || cfg.dry {
+            log(&format!("group {name:?}: {}", c.line()));
+        }
+        counts.add(&c);
     }
     Ok(SyncSummary {
         status: SyncStatus::Done,
@@ -226,6 +243,7 @@ mod tests {
             id: id.into(),
             name: id.into(),
             data_dir: r.clone(),
+            group: Some("Main".into()),
         };
         let cfg = SyncConfig {
             accounts: vec![acct("personal", &ra), acct("company", &rb)],
@@ -315,6 +333,7 @@ mod tests {
             id: "third".into(),
             name: "t".into(),
             data_dir: newr,
+            group: None,
         });
         rec(&e.a, "1", json!({}));
         let r = pass(&e, &idle());
@@ -327,6 +346,38 @@ mod tests {
             .collect();
         want.sort();
         assert_eq!(st.resolved_roots, want);
+    }
+
+    #[test]
+    fn an_account_outside_the_group_is_never_read_written_or_able_to_pause() {
+        let mut e = env();
+        let (rc, c) = mk_root(e.t.path(), "C", "acctC");
+        // C has its own record, and a changed layout while it is listed as resolved.
+        fs::write(rc.join("config.json"), r#"{"lastKnownAccountUuid":"changed"}"#).unwrap();
+        let st = State {
+            resolved_roots: vec![rc.to_string_lossy().into_owned()],
+            ..Default::default()
+        };
+        st.save(&e.cfg.paths.state_file()).unwrap();
+        e.cfg.accounts.push(Account {
+            id: "solo".into(),
+            name: "solo".into(),
+            data_dir: rc,
+            group: None,
+        });
+        for a in &mut e.cfg.accounts[..2] {
+            a.group = Some("Work".into());
+        }
+        let own = rec(&c, "c1", json!({"title": "mine"}));
+        rec(&e.a, "1", json!({}));
+        let n = Cell::new(0);
+        let r = run_pass(&e.cfg, &idle(), &|_| n.set(n.get() + 1), &quiet);
+        assert_eq!(r.status, SyncStatus::Done);
+        assert!(e.b.join("local_1.json").exists());
+        assert!(!c.join("local_1.json").exists());
+        assert_eq!(read(&own)["title"], "mine");
+        assert!(!e.a.join("local_c1.json").exists() && !e.b.join("local_c1.json").exists());
+        assert_eq!(n.get(), 0, "no notice");
     }
 
     // py: update into running root deferred, old backups pruned

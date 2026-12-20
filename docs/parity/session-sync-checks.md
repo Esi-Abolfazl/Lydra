@@ -160,6 +160,7 @@ No Python counterpart. Claude resumes a chat marked with an interruption key at 
 
 | Behaviour | Rust test |
 |---|---|
+| An account outside the group is never read, written or able to pause the pass (Rust only, no Python check) | sync::tests::an_account_outside_the_group_is_never_read_written_or_able_to_pause |
 | A new record is copied without the mark | claude::records::tests::a_new_record_is_copied_without_the_interruption_mark |
 | A mark set in one root stays there, and the next pass writes nothing | claude::records::tests::a_mark_set_in_one_root_never_reaches_the_other_and_the_pass_settles |
 | A root's own mark survives a merge of another key | claude::records::tests::a_roots_own_mark_survives_a_merge_of_another_key |

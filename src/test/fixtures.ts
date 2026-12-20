@@ -6,6 +6,7 @@ export const NOW = 1_792_152_000_000;
 export const WORK: AccountStatus = {
   id: "work",
   name: "Work",
+  group: null,
   label: "WORK",
   color: "#9333ea",
   solid: "#7629bb",
@@ -31,6 +32,7 @@ export const WORK: AccountStatus = {
 export const HOME: AccountStatus = {
   id: "home",
   name: "Home",
+  group: null,
   label: "",
   color: "#2563eb",
   solid: "#1e4fbc",
@@ -52,6 +54,8 @@ export const HOME: AccountStatus = {
 export function payload(accounts: AccountStatus[], extra: Partial<StatusPayload> = {}): StatusPayload {
   return {
     accounts,
+    groups: [],
+    syncActive: true,
     taskWarnings: [],
     sync: null,
     syncing: false,

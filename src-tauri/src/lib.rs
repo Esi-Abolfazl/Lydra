@@ -132,6 +132,7 @@ pub fn run() {
             commands::save_frame,
             commands::add_account,
             commands::remove_account,
+            commands::set_account_group,
             commands::log_message,
             commands::quit_app,
             commands::install_cli,

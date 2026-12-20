@@ -83,6 +83,16 @@ pub struct Counts {
 }
 
 impl Counts {
+    pub fn add(&mut self, o: &Counts) {
+        self.copied += o.copied;
+        self.updated += o.updated;
+        self.deletes += o.deletes;
+        self.invalid += o.invalid;
+        self.repaired += o.repaired;
+        self.linked += o.linked;
+        self.deduped += o.deduped;
+        self.deferred += o.deferred;
+    }
     pub fn any(&self) -> bool {
         *self != Counts::default()
     }

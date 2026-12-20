@@ -65,6 +65,12 @@ impl AppState {
         accounts::load(&self.accounts_path).map_err(|e| e.to_string())
     }
 
+    /// At least one sync group has 2 or more accounts.
+    pub fn sync_active(&self) -> bool {
+        self.accounts()
+            .is_ok_and(|a| !accounts::sync_groups(&a).is_empty())
+    }
+
     pub fn log(&self, msg: &str) {
         eprintln!("lydra: {msg}");
         let log = RotatingLog {
@@ -113,6 +119,11 @@ impl AppState {
                 vec![]
             }
         };
+        // Without a group of 2 or more accounts every pass is a no-op: launch without syncing.
+        if accounts::sync_groups(&accounts).is_empty() {
+            after();
+            return None;
+        }
         let cfg = SyncConfig {
             accounts,
             paths: self.paths.clone(),

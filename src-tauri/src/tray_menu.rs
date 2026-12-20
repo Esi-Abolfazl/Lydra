@@ -66,7 +66,10 @@ pub fn time_label(ms: i64) -> String {
         .map_or_else(String::new, |t| t.format("%H:%M").to_string())
 }
 
-pub fn sync_line(last: &Option<LastSync>, syncing: bool, time: &dyn Fn(i64) -> String) -> String {
+pub fn sync_line(last: &Option<LastSync>, syncing: bool, sync_active: bool, time: &dyn Fn(i64) -> String) -> String {
+    if !sync_active {
+        return "Sync is off".into();
+    }
     if syncing {
         return "Syncing…".into();
     }
@@ -80,6 +83,7 @@ pub fn model(
     accounts: &[AccountStatus],
     last: &Option<LastSync>,
     syncing: bool,
+    sync_active: bool,
     time: &dyn Fn(i64) -> String,
 ) -> Vec<Entry> {
     let item = |id: &str, label: String, enabled: bool, dot: Option<Dot>| Entry::Item {
@@ -102,11 +106,13 @@ pub fn model(
         m.push(Entry::Separator);
     }
     m.push(item(ID_OPEN, "Open Lydra".into(), true, None));
-    m.push(item(ID_SYNC_NOW, "Sync now".into(), !syncing, None));
+    if sync_active {
+        m.push(item(ID_SYNC_NOW, "Sync now".into(), !syncing, None));
+    }
     m.push(Entry::Separator);
     m.push(item(
         ID_SYNC_LINE,
-        sync_line(last, syncing, time),
+        sync_line(last, syncing, sync_active, time),
         false,
         None,
     ));
@@ -148,6 +154,7 @@ mod tests {
 
     fn acct(id: &str, resolved: bool, rows: Vec<LimitRow>) -> AccountStatus {
         AccountStatus {
+            group: None,
             id: id.into(),
             name: id.to_uppercase(),
             label: id.into(),
@@ -235,7 +242,7 @@ mod tests {
     #[test]
     fn the_menu_order_is_accounts_open_sync_line_restart_settings_quit() {
         let accts = [acct("a", true, vec![]), acct("b", true, vec![])];
-        let m = model(&accts, &last(false), false, &t);
+        let m = model(&accts, &last(false), false, true, &t);
         assert_eq!(
             ids(&m),
             [
@@ -255,7 +262,7 @@ mod tests {
 
     #[test]
     fn restart_is_a_macos_only_row() {
-        let m = model(&[acct("a", true, vec![])], &last(false), false, &t);
+        let m = model(&[acct("a", true, vec![])], &last(false), false, true, &t);
         let has = m
             .iter()
             .any(|e| matches!(e, Entry::Item { id, .. } if id == ID_RESTART_ALL));
@@ -264,7 +271,7 @@ mod tests {
 
     #[test]
     fn no_accounts_means_no_account_rows_or_leading_separator() {
-        let m = model(&[], &None, false, &t);
+        let m = model(&[], &None, false, true, &t);
         let restart = m
             .iter()
             .find(|e| matches!(e, Entry::Item { id, .. } if id == ID_RESTART_ALL));
@@ -289,7 +296,7 @@ mod tests {
 
     #[test]
     fn the_sync_line_item_is_disabled_and_sync_now_waits_while_syncing() {
-        let m = model(&[], &None, true, &t);
+        let m = model(&[], &None, true, true, &t);
         let item = |want: &str| {
             m.iter()
                 .find_map(|e| match e {
@@ -303,7 +310,7 @@ mod tests {
         assert_eq!(item("sync_line"), (false, "Syncing…".into()));
         assert!(!item("sync_now").0);
         assert!(item("open").0 && item("settings").0 && item("quit").0);
-        let idle = model(&[], &None, false, &t);
+        let idle = model(&[], &None, false, true, &t);
         assert!(idle
             .iter()
             .any(|e| matches!(e, Entry::Item { id, enabled: true, .. } if id == "sync_now")));
@@ -311,15 +318,18 @@ mod tests {
 
     #[test]
     fn sync_line_uses_the_shared_summary() {
-        assert_eq!(sync_line(&None, false, &t), "Not synced yet");
+        assert_eq!(sync_line(&None, false, true, &t), "Not synced yet");
         assert_eq!(
-            sync_line(&last(false), false, &t),
+            sync_line(&last(false), false, true, &t),
             "Synced at t7 · no changes"
         );
         assert_eq!(
-            sync_line(&last(true), false, &t),
+            sync_line(&last(true), false, true, &t),
             "Sync failed at t7 · disk full"
         );
-        assert_eq!(sync_line(&last(false), true, &t), "Syncing…");
+        assert_eq!(sync_line(&last(false), true, true, &t), "Syncing…");
+        assert_eq!(sync_line(&last(false), false, false, &t), "Sync is off");
+        let off = model(&[], &None, false, false, &t);
+        assert!(!off.iter().any(|e| matches!(e, Entry::Item { id, .. } if id == "sync_now")));
     }
 }

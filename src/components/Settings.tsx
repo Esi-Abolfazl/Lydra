@@ -19,6 +19,8 @@ interface Props {
   os: string;
   /** Sync is on for this OS. */
   syncEnabled: boolean;
+  /** At least one sync group has 2 or more accounts. */
+  syncActive: boolean;
   /** False in a development build: Open at login cannot work there. */
   loginAvailable: boolean;
   onChange: (patch: SettingsPatch) => Promise<S>;
@@ -43,7 +45,7 @@ const INTERVALS: ReadonlyArray<readonly [number, string]> = [
   [3600, "1 hour"],
 ];
 
-export default function Settings({ settings, os, syncEnabled, loginAvailable, onChange, onRestartAll, updater }: Props) {
+export default function Settings({ settings, os, syncEnabled, syncActive, loginAvailable, onChange, onRestartAll, updater }: Props) {
   const [s, setS] = useState(settings);
   const [error, setError] = useState<string | null>(null);
   const [restarting, setRestarting] = useState(false);
@@ -116,10 +118,15 @@ export default function Settings({ settings, os, syncEnabled, loginAvailable, on
       <div className="row">
         <div className="text">
           <label htmlFor="interval">Sync every</label>
-          {!syncEnabled && <span className="hint">Sync is off on this system.</span>}
+          {!syncEnabled ? (
+            <span className="hint">Sync is off on this system.</span>
+          ) : (
+            !syncActive && <span className="hint">Put 2 accounts in a sync group to sync.</span>
+          )}
         </div>
         <select
           id="interval"
+          disabled={!syncEnabled || !syncActive}
           value={String(s.syncIntervalSecs)}
           onChange={(e) => save({ syncIntervalSecs: Number(e.target.value) })}
         >

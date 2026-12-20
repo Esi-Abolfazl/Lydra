@@ -79,7 +79,7 @@ fn build_menu(app: &AppHandle, entries: &[Entry]) -> tauri::Result<Menu<tauri::W
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let menu = build_menu(
         app,
-        &tray_menu::model(&[], &None, false, &tray_menu::time_label),
+        &tray_menu::model(&[], &None, false, false, &tray_menu::time_label),
     )?;
     TrayIconBuilder::with_id("main")
         .icon(icon_image(tray_icon::choose(false, &[])))
@@ -164,7 +164,7 @@ pub fn refresh_with(app: &AppHandle, accounts: &[crate::claude::status::AccountS
     let last = state.runner.last();
     let syncing = state.runner.is_running();
     let choice = tray_icon::choose(last.as_ref().is_some_and(|l| !l.ok), accounts);
-    let entries = tray_menu::model(accounts, &last, syncing, &tray_menu::time_label);
+    let entries = tray_menu::model(accounts, &last, syncing, state.sync_active(), &tray_menu::time_label);
     {
         let mut shown = state.last_tray.lock().unwrap();
         if shown.as_ref() == Some(&(choice, entries.clone())) {

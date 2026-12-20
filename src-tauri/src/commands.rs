@@ -16,6 +16,10 @@ use tauri_plugin_notification::NotificationExt as _;
 #[serde(rename_all = "camelCase")]
 pub struct StatusPayload {
     pub accounts: Vec<AccountStatus>,
+    /// Distinct group names across all accounts, sorted.
+    pub groups: Vec<String>,
+    /// At least one group has 2 or more accounts.
+    pub sync_active: bool,
     /// Scheduled-task problems, one line each (`status::task_warnings`).
     pub task_warnings: Vec<String>,
     pub sync: Option<crate::scheduler::LastSync>,
@@ -50,8 +54,18 @@ pub fn get_status(app: AppHandle, state: State<AppState>) -> StatusPayload {
     // The window and the tray show one reading: refresh the tray from the same poll.
     crate::tray::refresh_with(&app, &accounts);
     let (sync, syncing) = (state.runner.last(), state.runner.is_running());
+    let sync_active = state.sync_active();
+    let mut groups: Vec<String> = vec![];
+    for g in accounts.iter().filter_map(|a| a.group.as_deref()) {
+        if !groups.iter().any(|x| crate::claude::accounts::group_key(x) == crate::claude::accounts::group_key(g)) {
+            groups.push(g.to_string());
+        }
+    }
+    groups.sort_by_key(|g| crate::claude::accounts::group_key(g));
     StatusPayload {
-        sync_line: crate::tray_menu::sync_line(&sync, syncing, &crate::tray_menu::time_label),
+        groups,
+        sync_active,
+        sync_line: crate::tray_menu::sync_line(&sync, syncing, sync_active, &crate::tray_menu::time_label),
         accounts_path: state.accounts_path.display().to_string(),
         task_warnings: crate::claude::status::task_warnings(&accounts),
         accounts,
@@ -221,6 +235,26 @@ pub fn add_account(app: AppHandle, state: State<AppState>, name: String) -> Resu
     crate::claude::manage::add_account(&state.accounts_path, &state.default_root, &name)?;
     crate::tray::refresh(&app);
     Ok(())
+}
+
+/// Puts an account in a sync group, or in none. A new member's sessions are copied to its group on the next pass.
+#[tauri::command(async)]
+pub fn set_account_group(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    group: Option<String>,
+) -> Result<crate::claude::accounts::Account, String> {
+    let account = {
+        let _one_writer = state
+            .accounts_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::claude::manage::set_group(&state.accounts_path, &id, group.as_deref())?
+    };
+    state.request_sync();
+    crate::tray::refresh(&app);
+    Ok(account)
 }
 
 /// Removes an account from Lydra only: its data folder and Claude's files stay on disk.

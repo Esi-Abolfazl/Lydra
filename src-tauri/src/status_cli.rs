@@ -182,6 +182,7 @@ mod tests {
 
     fn acct(label: &str, plan: Option<&str>, rows: Vec<LimitRow>, use_next: bool) -> AccountStatus {
         AccountStatus {
+            group: None,
             id: label.into(),
             name: format!("{label} name"),
             label: label.into(),
@@ -330,6 +331,7 @@ mod tests {
                 id: id.into(),
                 name: id.to_uppercase(),
                 data_dir: root,
+                group: None,
             });
         }
         let d = Dirs {

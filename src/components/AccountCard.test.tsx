@@ -18,6 +18,8 @@ const base = {
   onSaveFrame: async () => null,
   onRemove: async () => null,
   otherRunning: false,
+  groups: [] as string[],
+  onSetGroup: async () => null,
 };
 
 const TASK = { id: "t1", name: "Daily report", enabled: true, kind: "code" as const, lastRunAt: "2026-10-14T11:00:00.000Z", fireAt: null, cron: "0 9 * * *", stale: false };
