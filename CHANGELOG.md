@@ -4,6 +4,23 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.4.0]
+
+## What's new
+
+- Open a notification to see all of it: the full message, the details the sender added, who sent it, where it was delivered and its path.
+- Mark one notification read or delete it with the buttons that show when you hover its row. "Delete read" clears every read one.
+- Scripts and agents can add longer details to a notification: `lydra notify --details`, or `details` in the MCP tool and the API.
+- Desktop banners now come from Lydra, with its name and icon, instead of Script Editor. Allow notifications for Lydra in System Settings if macOS asks.
+- Job rows show the last result as a colored dot, the next run on the right and a shorter schedule.
+- An opened job shows its last run with the next run beside it, and a strip of today's runs: green for ok, red for failed, dots for runs you started by hand.
+- Job logs show times in your Mac's time zone. Settings, "Log times" picks the format.
+
+## Upgrade notes
+
+- The day strip starts empty and fills in as jobs run after the update.
+- Deleting notifications on another machine needs Lydra 0.4.0 there too.
+
 ## [0.3.0]
 
 ## What's new
