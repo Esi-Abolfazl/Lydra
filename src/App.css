@@ -340,3 +340,21 @@ section > .a-list { margin-top: 0; }
 @media (prefers-reduced-motion: reduce) { .note-acts { transition: none; } }
 .note-acts .icon-btn:last-child { color: var(--dim); }
 @media (hover: hover) { .note-acts .icon-btn:last-child:hover { color: var(--hot-text); background: color-mix(in srgb, var(--hot) 12%, transparent); } }
+
+/* Job rows: last-result dot before the name; the subtitle starts under the dot. */
+.h-title > .dot { align-self: center; }
+.a-sub .ok, .ok-text { color: light-dark(#1f9d55, #4ade80); }
+.kv dd.last-next { display: flex; justify-content: space-between; gap: var(--s2); flex-wrap: wrap; }
+/* Day strip: full width under Last run. Ticks are scheduled runs, dots manual runs; green ok, red failed, gray still to come. */
+.strip { display: grid; gap: 2px; }
+.strip-bar { position: relative; height: 12px; border-radius: 3px; background: color-mix(in srgb, var(--text) 8%, transparent); }
+.strip-bar.dense { background: color-mix(in srgb, var(--dim) 35%, transparent); }
+.strip-bar > span { position: absolute; }
+.strip-bar .st { top: 2px; width: 2px; height: 8px; margin-left: -1px; border-radius: 1px; }
+.strip-bar .sm { top: 3.5px; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; }
+.strip-bar .ok { background: light-dark(#1f9d55, #4ade80); }
+.strip-bar .failed { background: var(--hot); }
+.strip-bar .other { background: var(--dim); }
+.strip-bar .plan { background: var(--dim); opacity: 0.5; }
+.strip-bar .snow { top: -2px; width: 2px; height: 16px; margin-left: -1px; background: var(--focus); }
+.strip-ax { display: flex; justify-content: space-between; font-size: var(--fs-tag); color: var(--dim); }

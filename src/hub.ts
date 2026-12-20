@@ -65,6 +65,91 @@ export function scheduleText(s: HubJob["job"]["schedule"]): string {
   return `${wd.map((d) => WEEKDAYS[d - 1]).join(", ")} at ${at}`;
 }
 
+/** The schedule in few words: hourly runs at one minute become ranges ("Hourly 00 to 05, 08 to 13"). */
+export function scheduleShort(s: HubJob["job"]["schedule"]): string {
+  if (s.every) return `Every ${s.every.replace(/^(\d+)([mhd])$/, "$1 $2")}`;
+  const at = s.at ?? [];
+  const wd = s.weekdays ?? [];
+  const days = wd.length === 0 || wd.length === 7 ? "Daily" : wd.length === 5 && [1, 2, 3, 4, 5].every((d) => wd.includes(d)) ? "Weekdays" : wd.map((d) => WEEKDAYS[d - 1]).join(", ");
+  const mins = new Set(at.map((t) => t.slice(3)));
+  const hours = at.map((t) => Number(t.slice(0, 2))).sort((a, b) => a - b);
+  if (at.length >= 3 && mins.size === 1) {
+    const runs: [number, number][] = [];
+    for (const h of hours) {
+      const r = runs[runs.length - 1];
+      if (r && h === r[1] + 1) r[1] = h;
+      else runs.push([h, h]);
+    }
+    if (runs.some(([a, b]) => b - a >= 2)) {
+      const mm = [...mins][0];
+      const hh = (h: number) => String(h).padStart(2, "0");
+      const parts = runs.map(([a, b]) => (a === b ? `${hh(a)}:${mm}` : `${hh(a)} to ${hh(b)}`));
+      return `${days === "Daily" ? "" : `${days}, `}Hourly${mm === "00" ? "" : ` at :${mm}`} ${parts.join(", ")}`;
+    }
+  }
+  return `${days} ${at.join(", ")}`;
+}
+
+/** When the next run is: "in 20 min", "in 3 h 20 min" within 12 h, else "tomorrow 10:07" or "27 Dec 07:55". */
+export function nextRunText(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  const mins = Math.round((d.getTime() - now.getTime()) / 60_000);
+  if (mins < 1) return "due now";
+  if (mins < 60) return `in ${mins} min`;
+  if (mins < 720) return `in ${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ""}`;
+  const t = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (sameDay(d, now)) return `today ${t}`;
+  const tm = new Date(now);
+  tm.setDate(now.getDate() + 1);
+  return sameDay(d, tm) ? `tomorrow ${t}` : `${d.getDate()} ${MONTHS[d.getMonth()]} ${t}`;
+}
+
+/** The last run's result in two words for the row: "ok 10:15", "failed 13:04". */
+export function lastResultShort(j: HubJob, now = new Date()): { text: string; state: "ok" | "failed" | "other" } | null {
+  const { lastRunAt, lastExit } = j.run;
+  if (!lastRunAt || lastExit == null) return null;
+  const t = timeText(lastRunAt, now);
+  if (lastExit === "0") return { text: `ok ${t}`, state: "ok" };
+  if (lastExit === "stopped") return { text: `stopped ${t}`, state: "other" };
+  if (lastExit === "interrupted") return { text: `interrupted ${t}`, state: "other" };
+  const why = lastExit === "timeout" ? "timeout" : lastExit.startsWith("spawn:") ? "could not start" : lastExit.startsWith("signal:") ? `signal ${lastExit.slice(7)}` : `exit ${lastExit}`;
+  return { text: `failed ${t} (${why})`, state: "failed" };
+}
+
+export type StripMark = { at: number; kind: "plan" | "ok" | "failed" | "other"; manual: boolean };
+
+const runKind = (exit: string): StripMark["kind"] => (exit === "0" ? "ok" : exit === "stopped" || exit === "interrupted" ? "other" : "failed");
+
+/** Today's strip, as fractions of the day (0 to 1): runs that happened (from `run.recent`) and the planned runs still to come. */
+export function dayStrip(j: HubJob, now = new Date()): { marks: StripMark[]; now: number; dense: boolean } {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  const day = 86_400_000;
+  const t0 = start.getTime();
+  const frac = (t: number) => (t - t0) / day;
+  const marks: StripMark[] = (j.run.recent ?? [])
+    .map((r) => ({ t: new Date(r.at).getTime(), r }))
+    .filter(({ t }) => t >= t0 && t <= now.getTime())
+    .map(({ t, r }) => ({ at: frac(t), kind: runKind(r.exit), manual: r.manual }));
+  let dense = false;
+  if (j.job.state === "enabled") {
+    const s = j.job.schedule;
+    const future: number[] = [];
+    if (s.every) {
+      const m = /^(\d+)([mhd])$/.exec(s.every);
+      const step = m ? Number(m[1]) * { m: 60_000, h: 3_600_000, d: day }[m[2] as "m" | "h" | "d"] : 0;
+      if (step && day / step > 96) dense = true;
+      else if (step && j.run.nextRunAt) for (let t = new Date(j.run.nextRunAt).getTime(); t < t0 + day; t += step) future.push(t);
+    } else {
+      const wd = s.weekdays ?? [];
+      if (!wd.length || wd.includes(now.getDay() || 7))
+        for (const x of s.at ?? []) future.push(t0 + (Number(x.slice(0, 2)) * 60 + Number(x.slice(3))) * 60_000);
+    }
+    for (const t of future) if (t > now.getTime()) marks.push({ at: frac(t), kind: "plan", manual: false });
+  }
+  return { marks, now: frac(now.getTime()), dense };
+}
+
 /** The last run as one phrase, and whether it failed. `lastExit` values come from hub::jobs::RunState. */
 export function lastRunText(j: HubJob, now = new Date()): { text: string; failed: boolean } | null {
   const { lastRunAt, lastExit } = j.run;

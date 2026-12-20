@@ -175,13 +175,20 @@ export interface JobSpec {
   changedBy?: Origin;
 }
 
+/** One run from the last 24 hours (hub/src/jobs.rs `RunRecord`). `exit` takes `lastExit` values. */
+export interface RunRecord {
+  at: string;
+  exit: string;
+  manual: boolean;
+}
+
 export interface HubJob {
   job: JobSpec;
   /** SHA-256 of `job.json`: approve sends it back. */
   specHash: string | null;
   /** A pending change: an agent's edit waiting for approval. */
   change: { job: JobSpec; addedBy: Origin | null; created: string; hash: string } | null;
-  run: { lastRunAt: string | null; lastExit: string | null; nextRunAt: string | null; interrupted: boolean };
+  run: { lastRunAt: string | null; lastExit: string | null; nextRunAt: string | null; interrupted: boolean; recent?: RunRecord[] };
   running: boolean;
 }
 

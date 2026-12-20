@@ -60,7 +60,7 @@ sudo apt install ./Lydra_*_Linux_x64.deb
 The window has four tabs: Accounts, Notifications, Jobs and Sessions. `lydrad`, a background service, does the work, so notifications and jobs keep going when the window is closed.
 
 - **Notifications**: what your scripts and agents sent, newest first. Click "Show in Finder" on a notification that names a file to reveal it. "Mark all read" clears the count in the menu bar. With more than one machine, a menu at the top picks one machine or all.
-- **Jobs**: commands that run on a schedule. A job an agent adds waits under "Needs approval" until you click "Approve and enable". Open a job to see its command, schedule, who added it and the last 20 lines of its log. "Edit" changes a job at once.
+- **Jobs**: commands that run on a schedule. A job an agent adds waits under "Needs approval" until you click "Approve and enable". Each job keeps its runs from the last 24 hours (`run.recent` in the jobs API: start time, exit and whether you ran it by hand). Open a job to see its command, schedule, who added it and the last 20 lines of its log. "Edit" changes a job at once.
   - When an agent changes a job you already approved, the job shows "Change waiting" with what would change. The approved version keeps running until you click "Approve change" or "Dismiss".
   - "Added by" names the agent app from its token. The model, folder and session next to it are what the agent reported; Lydra cannot check them.
   - Jobs also show "Last changed by" after an approved change or your edit. Revoking an app keeps its jobs.

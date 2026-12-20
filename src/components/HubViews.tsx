@@ -2,7 +2,7 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { CLAIMS_NOTE, ChangeBlock, EditForm, OriginRows, Sub, actError, addedParts, hasClaims, timeoutText } from "./JobChange";
 import * as api from "../api";
-import { badgeText, dayText, failedChannels, hostKey, hostLabel, jobGroup, lastRunText, logLineText, machineLine, scheduleText, timeText, type JobGroup } from "../hub";
+import { badgeText, dayStrip, dayText, failedChannels, hostKey, hostLabel, jobGroup, lastResultShort, lastRunText, logLineText, machineLine, nextRunText, scheduleShort, scheduleText, timeText, type JobGroup } from "../hub";
 import { unreadOf, type HubData } from "../useHub";
 import type { AdoptedJob, HubJob, HubNote, LiveSession, LogTimeFormat, Machine } from "../types";
 import { CheckIcon, TrashIcon, WarnIcon } from "./icons";
@@ -408,6 +408,22 @@ function LogBlock({ log, fmt }: { log: string[] | string | null; fmt: LogTimeFor
   return <pre className="log mono">{log.map((l) => logLineText(l, fmt)).join("\n")}</pre>;
 }
 
+/** Today as a bar: runs that happened, colored by result (dots are manual runs), the planned runs still to come, and now. */
+function DayStrip({ j }: { j: HubJob }) {
+  const { marks, now, dense } = dayStrip(j);
+  const pct = (f: number) => `${(f * 100).toFixed(2)}%`;
+  const ran = marks.filter((x) => x.kind !== "plan").length;
+  return (
+    <div className="strip">
+      <div className={`strip-bar${dense ? " dense" : ""}`} role="img" aria-label={`Today: ${ran} run${ran === 1 ? "" : "s"} so far`}>
+        {marks.map((x, i) => <span key={i} className={`${x.manual ? "sm" : "st"} ${x.kind}`} style={{ left: pct(x.at) }} />)}
+        <span className="snow" style={{ left: pct(now) }} />
+      </div>
+      <div className="strip-ax" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+    </div>
+  );
+}
+
 function JobRow({ m, j, multi, fmt, onRefresh }: { m: Machine; j: HubJob; multi: boolean; fmt: LogTimeFormat; onRefresh: () => void }) {
   const [open, setOpen] = useState(j.job.state === "pending");
   const [busy, setBusy] = useState<api.JobAct | null>(null);
@@ -435,6 +451,9 @@ function JobRow({ m, j, multi, fmt, onRefresh }: { m: Machine; j: HubJob; multi:
     }
   };
   const last = lastRunText(j);
+  const result = lastResultShort(j);
+  const dot = g === "pending" || g === "running" ? null : !result ? "none" : result.state === "failed" ? "hot" : result.state === "ok" ? "on" : "off";
+  const dotLabel = { none: "Not run yet", hot: "Last run failed", on: "Last run ok", off: "Last run stopped" };
   const tag =
     g === "pending" ? <span className="tag warn">Needs approval</span>
     : g === "running" ? <span className="tag run">Running</span>
@@ -445,8 +464,7 @@ function JobRow({ m, j, multi, fmt, onRefresh }: { m: Machine; j: HubJob; multi:
     ch ? [`${ch.addedBy?.appName ?? "An agent"} asks to change it`, j.job.state === "disabled" ? "stays off after approval" : "approved version keeps running"]
     : g === "pending" ? [...addedParts(j.job.addedBy, j.job.createdBy), "runs only after approval"]
     : g === "running" ? [j.run.lastRunAt && `Started ${timeText(j.run.lastRunAt)}`]
-    : g === "off" ? ["Off", last && <span className={last.failed ? "hot" : ""}>{last.text}</span>]
-    : [scheduleText(j.job.schedule), last && <span className={last.failed ? "hot" : ""}>{last.text}</span>, j.run.nextRunAt && `next ${timeText(j.run.nextRunAt)}`];
+    : [scheduleShort(j.job.schedule), result ? <span className={result.state === "failed" ? "hot" : result.state === "ok" ? "ok" : ""}>{result.text}</span> : "not run yet"];
   const main =
     g === "running" ? <button type="button" className="btn" disabled={!!busy} onClick={() => void act("stop")}>{busy === "stop" ? "Stopping…" : "Stop"}</button>
     : g === "scheduled" ? <button type="button" className="btn" disabled={!!busy || m.state === "mismatch"} onClick={() => void act("run")}>{busy === "run" ? "Starting…" : "Run now"}</button>
@@ -458,10 +476,12 @@ function JobRow({ m, j, multi, fmt, onRefresh }: { m: Machine; j: HubJob; multi:
         <button type="button" className="row-toggle" aria-expanded={open} onClick={() => { setOpen(!open); setConfirm(false); setDone(null); }}>
           <span className="h-main">
             <span className="h-title">
+              {dot && <span className={`dot ${dot === "none" ? "off" : dot}`} role="img" aria-label={dotLabel[dot]} />}
               <b>{name}</b>
               {tag}
               {ch && <span className="tag warn">Change waiting</span>}
               {multi && <span className="tag host">{hostLabel(m.name)}</span>}
+              {g === "scheduled" && j.run.nextRunAt && <span className="t">{nextRunText(j.run.nextRunAt)}</span>}
             </span>
             {!open && <Sub parts={line} />}
           </span>
@@ -491,8 +511,17 @@ function JobRow({ m, j, multi, fmt, onRefresh }: { m: Machine; j: HubJob; multi:
             <dd>{timeoutText(j.job.timeoutSecs)}</dd>
             <OriginRows o={j.job.addedBy} createdBy={j.job.createdBy} changedBy={j.job.changedBy} />
             {multi && <><dt>Machine</dt><dd>{hostLabel(m.name)}</dd></>}
-            {g !== "pending" && last && <><dt>Last run</dt><dd className={last.failed ? "hot-text" : ""}>{last.text.replace(/^last ran /, "")}</dd></>}
+            {g !== "pending" && (last || j.run.nextRunAt) && (
+              <>
+                <dt>Last run</dt>
+                <dd className="last-next">
+                  <span className={last?.failed ? "hot-text" : last ? "ok-text" : ""}>{last ? last.text.replace(/^last ran /, "") : "Not run yet"}</span>
+                  {g === "scheduled" && j.run.nextRunAt && <span>next {timeText(j.run.nextRunAt)}</span>}
+                </dd>
+              </>
+            )}
           </dl>
+          {g !== "pending" && <DayStrip j={j} />}
           {hasClaims(j.job.addedBy) && <p className="dim note">{CLAIMS_NOTE}</p>}
           {g === "pending" && <p className="dim note">It runs as you, with your files. Approve only a command you recognise.</p>}
           {g !== "pending" && <LogBlock log={log} fmt={fmt} />}
