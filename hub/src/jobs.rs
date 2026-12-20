@@ -48,6 +48,9 @@ pub struct Job {
     /// `None` on jobs from before 0.3.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_by: Option<Origin>,
+    /// The app of the last approved change, or the owner after an owner edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_by: Option<Origin>,
 }
 
 /// `change.json`: a pending change, an agent's edit on an approved job (ADR 0002). The

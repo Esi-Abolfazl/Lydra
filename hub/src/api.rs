@@ -253,6 +253,7 @@ async fn add_job(
         state: if owner { b.state.unwrap_or(JobState::Pending) } else { JobState::Pending },
         created_by: if owner { "owner" } else { "agent" }.into(),
         added_by: Some(origin),
+        changed_by: None,
     };
     job.validate().map_err(|m| ApiErr(StatusCode::BAD_REQUEST, m))?;
     std::fs::create_dir_all(hub.store.jobs_dir()).map_err(|_| internal())?;
@@ -455,6 +456,8 @@ async fn edit_job(
             let mut next = next;
             if !scope.is_owner() {
                 next.added_by = Some(origin.clone());
+            } else {
+                next.changed_by = Some(origin.clone());
             }
             next.save(&hub.store).map_err(|_| internal())?;
             if scope.is_owner() {
@@ -501,7 +504,7 @@ async fn approve_change(State(hub): State<Arc<Hub>>, Path(n): Path<String>, body
         if hash != r.change_hash || spec != c.base_hash {
             return Err(conflict("changed"));
         }
-        let job = Job { name: cur.name.clone(), state: cur.state, created_by: cur.created_by.clone(), added_by: cur.added_by.clone(), ..c.job };
+        let job = Job { name: cur.name.clone(), state: cur.state, created_by: cur.created_by.clone(), added_by: cur.added_by.clone(), changed_by: c.added_by.clone(), ..c.job };
         job.save(&hub.store).map_err(|_| internal())?;
         Change::remove(&hub.store, &n).map_err(|_| internal())?;
         rearm_if_moved(&hub, &cur, &job);

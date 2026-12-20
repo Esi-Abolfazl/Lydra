@@ -41,7 +41,7 @@ export const actError = (verb: string, e: unknown) => {
 };
 
 /** The detail rows for Added by and the claims the caller reported. */
-export function OriginRows({ o, createdBy }: { o: Origin | null | undefined; createdBy: string }) {
+export function OriginRows({ o, createdBy, changedBy }: { o: Origin | null | undefined; createdBy: string; changedBy?: Origin }) {
   const claims: [string, string | undefined, boolean][] = [
     ["Reported model", o?.model, false],
     ["Reported folder", o?.cwd, true],
@@ -52,6 +52,7 @@ export function OriginRows({ o, createdBy }: { o: Origin | null | undefined; cre
     <>
       <dt>Added by</dt>
       <dd>{cap(whoName(o, createdBy))}</dd>
+      {changedBy && <><dt>Last changed by</dt><dd>{cap(whoName(changedBy, "agent"))}</dd></>}
       {claims.map(([k, v, mono]) => v && (
         <Fragment key={k}><dt>{k}</dt><dd className={mono ? "mono" : ""}>{v}</dd></Fragment>
       ))}

@@ -164,6 +164,7 @@ export interface JobSpec {
   createdBy: string;
   /** Missing on jobs from before 0.3.0. */
   addedBy?: Origin;
+  changedBy?: Origin;
 }
 
 export interface HubJob {

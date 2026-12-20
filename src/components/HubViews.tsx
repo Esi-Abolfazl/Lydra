@@ -393,7 +393,7 @@ function JobRow({ m, j, multi, onRefresh }: { m: Machine; j: HubJob; multi: bool
             {Object.keys(j.job.env).length > 0 && <><dt>Environment</dt><dd className="mono">{Object.keys(j.job.env).join(", ")}</dd></>}
             <dt>Timeout</dt>
             <dd>{timeoutText(j.job.timeoutSecs)}</dd>
-            <OriginRows o={j.job.addedBy} createdBy={j.job.createdBy} />
+            <OriginRows o={j.job.addedBy} createdBy={j.job.createdBy} changedBy={j.job.changedBy} />
             {multi && <><dt>Machine</dt><dd>{hostLabel(m.name)}</dd></>}
             {g !== "pending" && last && <><dt>Last run</dt><dd className={last.failed ? "hot-text" : ""}>{last.text.replace(/^last ran /, "")}</dd></>}
           </dl>

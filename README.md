@@ -62,6 +62,7 @@ The window has four tabs: Accounts, Notifications, Jobs and Sessions. `lydrad`, 
 - **Jobs**: commands that run on a schedule. A job an agent adds waits under "Needs approval" until you click "Approve and enable". Open a job to see its command, schedule, who added it and the last 20 lines of its log. "Edit" changes a job at once.
   - When an agent changes a job you already approved, the job shows "Change waiting" with what would change. The approved version keeps running until you click "Approve change" or "Dismiss".
   - "Added by" names the agent app from its token. The model, folder and session next to it are what the agent reported; Lydra cannot check them.
+  - Jobs also show "Last changed by" after an approved change or your edit. Revoking an app keeps its jobs.
 - **Sessions**: the Claude Code sessions running on this Mac. Stop asks first, then sends the session a stop signal.
 - **Settings** (gear) holds the hub pages:
   - Machines: this Mac and the machines you added, with their state. "Add a machine" checks the machine's certificate fingerprint for you.

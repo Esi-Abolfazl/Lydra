@@ -12,6 +12,7 @@ Format: one `## [version]` heading per release. The lines under it, until the ne
 - "Edit" changes a job from the Jobs tab. Your edit applies at once.
 - Each agent app gets its own token: Claude app, Claude CLI, Codex, Cursor, OpenCode or a name you pick. Settings, "Command line and agents" lists them. Revoke one to cut off only that app.
 - Jobs, changes and notifications show "Added by" the app, with the model, folder and session the agent reported.
+- Jobs show "Last changed by". Revoking an app keeps the jobs it added, and another agent can change them with your approval.
 - New commands: `lydra job edit`, `--app` and `--by`. The MCP server gets `job_edit`.
 - On its first start the background hub posts "Background hub is on" to Notifications, so you can see the install worked.
 - Fixed: after an update the background hub could stay stopped, because macOS lost track of the replaced app. Lydra now registers the hub again when it does not start.
