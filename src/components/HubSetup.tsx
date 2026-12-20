@@ -497,6 +497,11 @@ export function AgentApps({ agents }: { agents: AgentAppsState }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  // Whether other machines can reach this hub; null while unknown, which keeps the warning.
+  const [remote, setRemote] = useState<boolean | null>(null);
+  useEffect(() => {
+    api.hubConfig(null).then((c) => setRemote(c.remote.enabled), () => setRemote(null));
+  }, []);
   const add = async (name: string, slug: string | null) => {
     setBusy(slug ?? "other");
     setResult(null);
@@ -557,7 +562,9 @@ export function AgentApps({ agents }: { agents: AgentAppsState }) {
                     <div className="confirm">
                       <p>
                         {a.legacy
-                          ? <>Revoke the legacy token? Remote hosts set up with <span className="code">lydra token show</span> stop working. So do scripts that run <span className="code">lydra</span> without <span className="code">--app</span>. Set them up again with an app first.</>
+                          ? remote === false
+                            ? <>Revoke the legacy token? Scripts and terminal agents that run <span className="code nowrap">lydra</span> without <span className="code nowrap">--app</span> stop reaching this hub. Give them an app token first.</>
+                            : <>Revoke the legacy token? Other machines you connected with it stop reaching this hub. So do scripts and terminal agents that run <span className="code nowrap">lydra</span> without <span className="code nowrap">--app</span>. Give them an app token first.</>
                           : `Revoke ${a.name}? ${a.name} stops reaching this hub at once. Jobs it added keep running.`}
                       </p>
                       <div className="acts">

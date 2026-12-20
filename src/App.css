@@ -276,6 +276,7 @@ section > .a-list { margin-top: 0; }
 .result.ok { color: light-dark(#17803d, #4ade80); }
 .result.bad { color: var(--hot-text); }
 .code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; background: color-mix(in srgb, var(--btn-hover) 80%, transparent); border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere; }
+.code.nowrap { white-space: nowrap; }
 .cli { display: grid; gap: var(--s2); justify-items: center; }
 .content > .cli { justify-items: start; }
 .cli .log { justify-self: stretch; text-align: left; }
