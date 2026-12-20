@@ -109,7 +109,8 @@ pub fn ensure(log: &dyn Fn(&str)) -> DaemonState {
 
 /// After an app update the running lydrad is the old version. Restart it through launchd and wait
 /// for the new version (its shutdown can take 15 s). A lydrad that stays down, or never comes back
-/// on the bundled version, gets its login item registered again (see `mac::reregister`).
+/// on the bundled version, gets its login item registered again (see `mac::reregister`). So does a
+/// replaced bundle: the old lydrad can still answer while the login item already points at nothing.
 #[cfg(target_os = "macos")]
 pub async fn restart_if_stale(log: impl Fn(&str)) {
     use std::time::Duration;
@@ -119,6 +120,8 @@ pub async fn restart_if_stale(log: impl Fn(&str)) {
         Some((p.next()??, p.next()??, p.next()??)).filter(|_| p.next().is_none())
     }
     let Ok(root) = hub::store::root(std::env::consts::OS, &|k| std::env::var(k).ok()) else { return };
+    // Records which bundled lydrad the login item was last registered for.
+    let marker = root.parent().map(|p| p.join("lydrad-registered"));
     let Ok(store) = hub::store::Store::new(root) else { return };
     let version = || async {
         let c = hub::client::Client::local(&store, &hub::client::Who::Owner).map_err(|e| e.to_string())?;
@@ -135,10 +138,14 @@ pub async fn restart_if_stale(log: impl Fn(&str)) {
         }
         false
     };
+    let ident = bundled_ident();
     let reregister = || async {
         log("lydrad: registering the login item again");
         if let Err(code) = mac::reregister() {
             return log(&format!("lydrad: register failed (NSError code {code})"));
+        }
+        if let (Some(m), Some(id)) = (&marker, &ident) {
+            let _ = std::fs::write(m, id);
         }
         if wait_bundled(30).await {
             log(&format!("lydrad: running {} after registering again", hub::VERSION));
@@ -146,6 +153,11 @@ pub async fn restart_if_stale(log: impl Fn(&str)) {
             log("lydrad: still down after registering again");
         }
     };
+    let registered = marker.as_ref().and_then(|m| std::fs::read_to_string(m).ok());
+    if ident.is_some() && registered != ident {
+        log("lydrad: the app bundle changed since the last registration");
+        return reregister().await;
+    }
     let mut running = version().await;
     // A lydrad that launchd is starting answers within a few seconds.
     for _ in 0..10 {
@@ -177,6 +189,14 @@ pub async fn restart_if_stale(log: impl Fn(&str)) {
     }
     log("lydrad: still not on the bundled version after 30 s");
     reregister().await;
+}
+
+/// Identity of the bundled lydrad file: inode, size and change time. A replaced bundle has a new one.
+#[cfg(target_os = "macos")]
+fn bundled_ident() -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(std::env::current_exe().ok()?.with_file_name("lydrad")).ok()?;
+    Some(format!("{} {} {}", m.ino(), m.size(), m.ctime()))
 }
 
 /// `launchctl kickstart -k gui/<uid>/<label>`. `LYDRA_LAUNCHCTL` replaces the binary (tests, odd setups).

@@ -15,7 +15,7 @@ Format: one `## [version]` heading per release. The lines under it, until the ne
 - Jobs show "Last changed by". Revoking an app keeps the jobs it added, and another agent can change them with your approval.
 - New commands: `lydra job edit`, `--app` and `--by`. The MCP server gets `job_edit`.
 - On its first start the background hub posts "Background hub is on" to Notifications, so you can see the install worked.
-- Fixed: after an update the background hub could stay stopped, because macOS lost track of the replaced app. Lydra now registers the hub again when it does not start.
+- Fixed: after an update the background hub could stay stopped, because macOS lost track of the replaced app. Lydra now registers the hub again after each update or reinstall, and when it does not start.
 
 ## Upgrade notes
 
