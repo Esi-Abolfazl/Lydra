@@ -170,6 +170,7 @@ mod tests {
             state: state.into(),
             source: Source::UsageBand,
             removable: true,
+            can_trash_folder: false,
             limits: rows,
             split: None,
             use_next: false,

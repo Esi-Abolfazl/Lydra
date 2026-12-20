@@ -121,7 +121,7 @@ export default function Settings({ settings, os, syncEnabled, syncActive, loginA
           {!syncEnabled ? (
             <span className="hint">Sync is off on this system.</span>
           ) : (
-            !syncActive && <span className="hint">Put 2 accounts in a sync group to sync.</span>
+            !syncActive && <span className="hint">Put 2 accounts in a group on the Accounts tab to sync.</span>
           )}
         </div>
         <select

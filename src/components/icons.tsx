@@ -46,3 +46,10 @@ export const TrashIcon = () => (
     <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6" />
   </svg>
 );
+
+// Lucide "chevron-down" (ISC license), on its 24 grid like CheckIcon.
+export const ChevronDownIcon = () => (
+  <svg {...svg} viewBox="0 0 24 24" strokeWidth={2.25}>
+    <path d="m6 9 6 6 6-6" />
+  </svg>
+);

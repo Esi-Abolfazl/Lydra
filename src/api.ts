@@ -18,8 +18,8 @@ export const saveFrame = (id: string, color: string, label: string) =>
 export const restartAllClaude = () => invoke<void>("restart_all_claude");
 /** Creates the account and its data folder. Rejects with the line the form shows. */
 export const addAccount = (name: string) => invoke<void>("add_account", { name });
-/** Removes the account from Lydra only. The Claude data folder stays on disk. */
-export const removeAccount = (id: string) => invoke<void>("remove_account", { id });
+/** Removes the account from Lydra. With trashFolder its folder (one Lydra made) moves to the Trash; never deleted for good. */
+export const removeAccount = (id: string, trashFolder: boolean) => invoke<void>("remove_account", { id, trashFolder });
 
 /** Puts the account in a sync group; null takes it out of any. Resolves to the saved account. */
 export const setAccountGroup = (id: string, group: string | null) =>

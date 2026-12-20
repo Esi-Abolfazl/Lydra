@@ -86,15 +86,19 @@ button, input, select { font: inherit; color: inherit; }
 .rowhead > .btn { justify-self: end; min-width: 84px; justify-content: center; }
 .row-toggle {
   all: unset; box-sizing: border-box; cursor: pointer; min-width: 0; border-radius: var(--tile-radius);
-  display: grid; grid-template-columns: 20px minmax(0, 1fr) 110px; align-items: center; column-gap: 10px;
+  display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: center; column-gap: 10px;
   padding: 10px 0 10px var(--s3);
 }
+/* The meters column exists only when there are meters; otherwise the status text gets the width. */
+.row-toggle.has-mini { grid-template-columns: 20px minmax(0, 1fr) 110px; }
 .chip {
   width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; flex: none;
   color: var(--badge-text); font-size: var(--fs-tag); font-weight: 700;
 }
 .a-id { display: grid; gap: 1px; min-width: 0; }
 .a-name { display: flex; gap: 6px; align-items: center; min-width: 0; font-weight: 600; }
+/* Two lines at most, then an ellipsis: a long name still shows enough to tell accounts apart. */
+.a-title { min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .use-next {
   font-size: var(--fs-tag); font-weight: 650; color: var(--focus); flex: none;
   border: 1px solid color-mix(in srgb, var(--focus) 45%, transparent); border-radius: 4px; padding: 0 5px; line-height: 15px;
@@ -126,12 +130,50 @@ button, input, select { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) { .a-detail, .a-mini { transition: none; } }
 /* Remove sits at the far edge, apart from the safe Edit. */
 .detail-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: var(--s2); }
-.group-edit { display: flex; flex-direction: column; gap: var(--s2); padding-bottom: var(--s2); }
-.group-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
-.group-edit .note { font-size: var(--fs-small); margin: 0; }
-.remove { display: flex; flex-direction: column; gap: var(--s2); align-items: flex-end; margin-left: auto; }
+.remove { display: flex; flex-direction: column; gap: var(--s2); align-items: flex-end; margin-left: auto; max-width: 100%; }
 .remove .actions { display: flex; gap: var(--s2); }
-.remove .note { margin: 0; color: var(--text); }
+.remove p { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.remove .check-row { padding: 0; }
+.remove.asking { flex-basis: 100%; margin-left: 0; align-items: stretch; }
+.remove.asking p { text-align: left; }
+.remove.asking .actions { justify-content: flex-end; }
+.detail-actions:has(.remove.asking) > .edit-btn { display: none; }
+.group-meta { text-transform: none; letter-spacing: 0; font-weight: 400; }
+
+/* Move to: the line in the open row, its confirm, and the floating menu (fixed: the open row clips overflow). */
+.move { display: grid; gap: var(--s2); }
+.move-line { display: flex; justify-content: space-between; align-items: center; gap: var(--s2); }
+.move-line > .dim { min-width: 0; overflow-wrap: anywhere; }
+.move-confirm { display: grid; gap: var(--s2); }
+.move-confirm p { overflow-wrap: anywhere; }
+.move-menu {
+  position: fixed; z-index: 50; width: 200px; padding: 4px; font-size: var(--fs-body); color: var(--text);
+  background: light-dark(#ffffff, #323230); border: 1px solid var(--btn-edge); border-radius: 8px;
+  box-shadow: light-dark(0 8px 24px rgba(0, 0, 0, 0.14), 0 8px 24px rgba(0, 0, 0, 0.45));
+  max-height: calc(100vh - 16px); overflow-y: auto;
+}
+.mm-item {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 6px; align-items: center; width: 100%;
+  min-height: 26px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: var(--text);
+  text-align: left; cursor: pointer; font-size: var(--fs-body);
+}
+.mm-item[aria-disabled="true"] { cursor: default; font-weight: 600; }
+@media (hover: hover) { .mm-item:hover:not([aria-disabled="true"]) { background: var(--btn-hover); } }
+.mm-item:active:not([aria-disabled="true"]), .mm-item:focus-visible { background: var(--btn-hover); }
+.mm-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.mm-label { overflow-wrap: anywhere; }
+.mm-mark { display: grid; place-items: center; }
+.mm-count { font-size: var(--fs-tag); color: var(--dim); font-weight: 400; }
+.mm-sep { height: 1px; background: var(--tile-edge); margin: 4px 2px; }
+.mm-new { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 4px 2px; }
+.mm-input {
+  flex: 1 1 90px; min-width: 0; height: 26px; padding: 0 8px; background: var(--btn-bg);
+  border: 1px solid var(--btn-edge); border-radius: var(--btn-radius); font-size: var(--fs-body);
+}
+.mm-new .btn { flex: none; max-width: 100%; }
+.mm-hint { margin: 0; padding: 2px 8px 4px; font-size: var(--fs-tag); color: var(--dim); overflow-wrap: anywhere; }
+.mm-hint.hot-text { color: var(--hot-text); }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 .empty-state { padding: 48px var(--s3); text-align: center; display: grid; gap: var(--s2); justify-items: center; }
 .empty-state p { margin: 0; }
@@ -143,14 +185,16 @@ button, input, select { font: inherit; color: inherit; }
 
 /* Frame editor */
 .editor { display: flex; flex-direction: column; gap: var(--s3); padding-top: var(--s1); }
+.editor label { display: block; }
 .editor input[type="text"] {
-  width: 200px; height: 24px; padding: 0 8px; background: var(--btn-bg);
+  width: 100%; min-width: 0; height: 26px; padding: 0 8px; background: var(--btn-bg);
   border: 1px solid var(--btn-edge); border-radius: var(--btn-radius);
 }
 .swatches { display: flex; gap: 6px; }
 .swatch { width: 18px; height: 18px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; }
 .swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--win-bg), 0 0 0 4px var(--text); }
 .editor .note { font-size: var(--fs-small); color: var(--warn-text); margin: 0; }
+.editor .error { margin: 0; }
 .editor .actions { display: flex; justify-content: flex-end; gap: var(--s2); }
 
 /* Limits */
@@ -193,6 +237,10 @@ button, input, select { font: inherit; color: inherit; }
 .row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--focus); }
 
 .tasks { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s1); margin-left: -10px; }
+.tasks .quiet { gap: 4px; }
+.tasks .chev { transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1); }
+.tasks [aria-expanded="true"] .chev { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .tasks .chev { transition: none; } }
 .tasks ul { list-style: none; margin: 0; padding: 0 0 0 10px; display: flex; flex-direction: column; gap: var(--s2); width: 100%; }
 .tasks li { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); font-size: var(--fs-small); color: var(--dim); }
 .tasks .task-name { color: inherit; font-weight: 600; }
@@ -223,7 +271,7 @@ button, input, select { font: inherit; color: inherit; }
 .dot.unread { background: var(--focus); }
 
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); font-size: var(--fs-small); color: var(--dim); }
-.group-h { font-size: var(--fs-tag); font-weight: 650; color: var(--dim); text-transform: uppercase; letter-spacing: 0.04em; margin: var(--s1) 0 var(--s1) var(--s1); }
+.group-h { overflow-wrap: anywhere; font-size: var(--fs-tag); font-weight: 650; color: var(--dim); text-transform: uppercase; letter-spacing: 0.04em; margin: var(--s1) 0 var(--s1) var(--s1); }
 section > .a-list { margin-top: 0; }
 
 /* A hub row: text column plus an 84 px action column, like AccountCard. */

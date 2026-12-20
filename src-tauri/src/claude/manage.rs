@@ -1,6 +1,8 @@
 //! Add and remove accounts. The only writer of `accounts.json` stays `accounts::save` (atomic); this module decides
-//! what to write. It never deletes a Claude data folder or touches the contents of an existing one.
+//! what to write. It never touches the contents of an existing data folder. It moves a folder Lydra created to the
+//! Trash only when the owner chooses that on removal.
 use super::accounts::{self, Account};
+use super::process::{running_roots, ProcessSource};
 use super::runctl::{acquire, State};
 use super::{real_path, root_key, SyncPaths};
 use std::path::{Path, PathBuf};
@@ -44,6 +46,12 @@ pub fn data_dir_for(default_root: &Path, id: &str) -> PathBuf {
         .parent()
         .unwrap_or(default_root)
         .join(format!("Claude-{id}"))
+}
+
+/// A data folder Lydra created: exactly where `add_account` puts it. One rule for the status flag and the removal.
+pub fn is_lydra_folder(a: &Account, default_root: &Path) -> bool {
+    real_path(&a.data_dir) == real_path(&data_dir_for(default_root, &a.id))
+        && real_path(&a.data_dir) != real_path(default_root)
 }
 
 /// The trimmed name, or the line to show: 1 to 32 characters, unique ignoring case.
@@ -123,13 +131,16 @@ pub fn add_account(
     Ok(account)
 }
 
-/// Removes the `accounts.json` entry and Lydra's state for it. The data folder and Claude's files stay.
-/// The default account cannot be removed.
+/// Removes the `accounts.json` entry and Lydra's state for it. The data folder and Claude's files stay,
+/// unless `trash_folder` is set: then a folder Lydra created, with no Claude running on it, moves to the Trash
+/// (never deleted for good). The default account cannot be removed.
 pub fn remove_account(
     accounts_path: &Path,
     default_root: &Path,
     id: &str,
     paths: &SyncPaths,
+    trash_folder: bool,
+    procs: &dyn ProcessSource,
 ) -> Result<(), String> {
     let mut list = accounts::load(accounts_path).map_err(|e| e.to_string())?;
     let at = list
@@ -138,6 +149,19 @@ pub fn remove_account(
         .ok_or_else(|| format!("Unknown account {id:?}."))?;
     if real_path(&list[at].data_dir) == real_path(default_root) {
         return Err("The default account cannot be removed.".into());
+    }
+    if trash_folder {
+        let dir = &list[at].data_dir;
+        if !is_lydra_folder(&list[at], default_root) {
+            return Err("Lydra did not create this folder, so it will not move it to the Trash.".into());
+        }
+        // Any detection error counts as running.
+        if !running_roots(procs, std::slice::from_ref(dir), default_root).is_empty() {
+            return Err("Close this account's Claude window first, then remove it.".into());
+        }
+        if !dir.is_dir() {
+            return Err("The folder is missing, so there is nothing to move to the Trash.".into());
+        }
     }
     // The sync lock keeps a running pass from writing state for a root while it is dropped.
     let _lock = acquire(
@@ -153,7 +177,24 @@ pub fn remove_account(
     st.resolved_roots.retain(|r| *r != key);
     st.written.remove(&key);
     st.save(&paths.state_file()).map_err(|e| e.to_string())?;
+    if trash_folder {
+        move_to_trash(&removed.data_dir)
+            .map_err(|e| format!("Removed from Lydra. The folder could not be moved to the Trash: {e}"))?;
+    }
     Ok(())
+}
+
+/// macOS uses NSFileManager (no Finder automation prompt); other systems use the crate's default.
+fn move_to_trash(dir: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        let mut ctx = trash::TrashContext::default();
+        ctx.set_delete_method(DeleteMethod::NsFileManager);
+        return ctx.delete(dir).map_err(|e| e.to_string());
+    }
+    #[cfg(not(target_os = "macos"))]
+    trash::delete(dir).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -161,6 +202,13 @@ mod tests {
     use super::*;
     use crate::claude::testutil::{paths_in, tmp};
     use std::fs;
+
+    struct NoProcs;
+    impl ProcessSource for NoProcs {
+        fn list(&self) -> Result<Vec<super::super::process::ProcInfo>, String> {
+            Ok(vec![])
+        }
+    }
 
     fn acct(id: &str, name: &str, dir: &Path) -> Account {
         Account {
@@ -333,7 +381,7 @@ mod tests {
         st.record_written(&[(key.clone(), "s1".into())], 10.0, 1e9);
         st.save(&paths.state_file()).unwrap();
 
-        remove_account(&f.file(), &f.default_root(), "work", &paths).unwrap();
+        remove_account(&f.file(), &f.default_root(), "work", &paths, false, &NoProcs).unwrap();
 
         let ids: Vec<_> = accounts::load(&f.file())
             .unwrap()
@@ -360,6 +408,8 @@ mod tests {
             &f.default_root(),
             "default",
             &paths_in(f.t.path()),
+            false,
+            &NoProcs,
         )
         .unwrap_err();
         assert!(e.contains("default"), "{e}");
@@ -371,7 +421,7 @@ mod tests {
         let f = Fx::new();
         f.seed_default();
         assert!(
-            remove_account(&f.file(), &f.default_root(), "nope", &paths_in(f.t.path())).is_err()
+            remove_account(&f.file(), &f.default_root(), "nope", &paths_in(f.t.path()), false, &NoProcs).is_err()
         );
     }
 
@@ -386,8 +436,29 @@ mod tests {
             .unwrap()
             .unwrap();
         let before = fs::read(f.file()).unwrap();
-        let e = remove_account(&f.file(), &f.default_root(), "work", &paths).unwrap_err();
+        let e = remove_account(&f.file(), &f.default_root(), "work", &paths, false, &NoProcs).unwrap_err();
         assert!(e.contains("sync is running"), "{e}");
         assert_eq!(fs::read(f.file()).unwrap(), before);
+    }
+
+    #[test]
+    fn trash_is_refused_for_the_default_folder_and_folders_lydra_did_not_make() {
+        let f = Fx::new();
+        f.seed_default();
+        let custom = f.t.path().join("elsewhere/MyClaude");
+        fs::create_dir_all(&custom).unwrap();
+        fs::write(custom.join("config.json"), "mine").unwrap();
+        let mut list = accounts::load(&f.file()).unwrap();
+        list.push(acct("work", "Work", &custom));
+        accounts::save(&f.file(), &list).unwrap();
+        let before = fs::read(f.file()).unwrap();
+        let paths = paths_in(f.t.path());
+        for id in ["default", "work"] {
+            let e = remove_account(&f.file(), &f.default_root(), id, &paths, true, &NoProcs).unwrap_err();
+            assert!(!e.is_empty());
+        }
+        assert_eq!(fs::read(f.file()).unwrap(), before);
+        assert!(f.default_root().is_dir());
+        assert_eq!(fs::read_to_string(custom.join("config.json")).unwrap(), "mine");
     }
 }

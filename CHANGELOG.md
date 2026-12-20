@@ -4,6 +4,26 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.4.1]
+
+## What's new
+
+- The Accounts tab shows one section per sync group, then "Not synced". Each header says how many accounts share sessions.
+- Open an account and use "Move to" to put it in a group, take it out of every group, or start a new group. Moving into a group that has other accounts asks first.
+- "Remove from Lydra" can also move the account's folder to the Trash, for an account Lydra created. Its Claude window must be closed. The default account, and accounts you pointed at your own folder, never offer it.
+
+## Fixes
+
+- Clicking the menu bar icon now brings Lydra to the front instead of hiding it. Close the window to hide it.
+- Questions and errors no longer use the warning color. Errors are red.
+- The label editor's field grows to the row width, and its buttons sit under it.
+- A long account name wraps to two lines instead of ending in "...". The meters column appears only when an account has meters.
+- "Scheduled tasks" shows an arrow, so it looks like something you can open.
+- The footer says "No accounts sync" when no group has 2 accounts, and a failed Sync now shows its error there.
+- Focus returns to "Remove from Lydra" when you keep the account, and to Keep when the confirm opens.
+- The account chip uses the first letter of the name shown on the row, emoji included.
+- The account letter and the new-sessions count use dark text on a light account color, so you can read them.
+
 ## [0.4.0]
 
 ## What's new

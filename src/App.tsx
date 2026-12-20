@@ -7,10 +7,12 @@ import { BackIcon, GearIcon, PlusIcon, SyncIcon } from "./components/icons";
 import Settings from "./components/Settings";
 import { Jobs, HubCallout, Notifications, Sessions, type HostFilter } from "./components/HubViews";
 import { AddMachine, Channels, CliButtonsAlone, CommandLine, HubMenu, Launchd, Machines, PAGE_TITLES, type SetupPage } from "./components/HubSetup";
+import { groupKey, shownName } from "./format";
 import { badgeText, hostKey, hostLabel, jobGroup } from "./hub";
 import { unreadOf, useHub } from "./useHub";
 import { checkForUpdate, downloadUpdate, installBeforeQuit, installUpdate, nextUpdatePhase, restartToUpdate, type UpdatePhase } from "./update";
-import type { SettingsPatch, SettingsView, StatusPayload } from "./types";
+import type { AccountStatus, SettingsPatch, SettingsView, StatusPayload } from "./types";
+import type { GroupInfo } from "./components/MoveTo";
 
 const REFRESH_MS = 30_000;
 const UPDATE_EVERY_MS = 6 * 3_600_000;
@@ -31,20 +33,26 @@ export default function App() {
   const [adding, setAdding] = useState(false);
   const [opening, setOpening] = useState<ReadonlySet<string>>(new Set());
   const [openErrors, setOpenErrors] = useState<Record<string, string>>({});
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [moved, setMoved] = useState<{ id: string; text: string } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const latest = useRef(0);
   const later = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   // A result applies only if no newer refresh started after it, so a slow old read never overwrites fresh data.
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<StatusPayload | null> => {
     const mine = ++latest.current;
     try {
       const p = await api.getStatus();
-      if (mine !== latest.current) return;
+      if (mine !== latest.current) return null;
       setPayload(p);
       setError(null);
+      return p;
     } catch (e) {
-      if (mine !== latest.current) return;
+      if (mine !== latest.current) return null;
       setError(`Could not read status: ${e}`);
+      return null;
     }
   }, []);
 
@@ -195,25 +203,40 @@ export default function App() {
     }
   };
 
-  const onRemoveAccount = async (id: string): Promise<string | null> => {
+  const onRemoveAccount = async (id: string, trashFolder: boolean): Promise<string | null> => {
+    setNotice(null);
     try {
-      await api.removeAccount(id);
+      await api.removeAccount(id, trashFolder);
       void refresh();
       return null;
     } catch (e) {
+      // The entry can be gone while the Trash step failed: its card is gone too, so the text goes to the list.
+      const p = await refresh();
+      if (p && !p.accounts.some((x) => x.id === id)) setNotice(String(e));
       return String(e);
     }
   };
 
+  // The card remounts in its new section, so focus, scroll and the announcement run after the new list renders.
   const onSetGroup = async (id: string, group: string | null): Promise<string | null> => {
     try {
       await api.setAccountGroup(id, group);
-      void refresh();
-      return null;
     } catch (e) {
       return String(e);
     }
+    const p = await refresh();
+    const acct = p?.accounts.find((x) => x.id === id);
+    const name = acct ? shownName(acct) : "Account";
+    setMoved({ id, text: group ? `${name} moved to ${group}.` : `${name} no longer syncs.` });
+    return null;
   };
+
+  useEffect(() => {
+    if (!moved) return;
+    const el = document.querySelector<HTMLElement>(`[data-move-for="${CSS.escape(moved.id)}"]`);
+    el?.focus({ preventScroll: true });
+    el?.scrollIntoView?.({ block: "nearest" });
+  }, [moved]);
 
   const onSettings = async (patch: SettingsPatch) => {
     const saved = await api.updateSettings(patch);
@@ -252,15 +275,76 @@ export default function App() {
   };
 
   const onSyncNow = async () => {
-    await api.syncNow();
+    setSyncError(null);
+    try {
+      await api.syncNow();
+    } catch (e) {
+      setSyncError(`Sync failed: ${e}`);
+      return;
+    }
     void refresh();
     clearTimeout(later.current);
     later.current = setTimeout(() => void refresh(), 1500);
   };
 
 
+  const accountList = (p: StatusPayload, rows: AccountStatus[], groups: GroupInfo[]) => (
+    <ul className="a-list">
+      {rows.map((a) => (
+        <AccountCard
+          key={a.id}
+          a={a}
+          open={openId === a.id}
+          onToggle={(id) => setOpenId((cur) => (cur === id ? null : id))}
+          nowMs={p.nowMs}
+          opening={opening.has(a.id)}
+          openError={openErrors[a.id]}
+          otherRunning={p.accounts.some((o) => o.id !== a.id && o.running)}
+          onOpen={onOpen}
+          onSaveFrame={onSaveFrame}
+          onRemove={onRemoveAccount}
+          groups={groups}
+          canMove={p.accounts.length > 1 || a.group != null}
+          onSetGroup={onSetGroup}
+        />
+      ))}
+    </ul>
+  );
+
+  // One section per sync group in payload order, then the accounts that sync with none.
+  const accountSections = (p: StatusPayload) => {
+    const infos: GroupInfo[] = p.groups.map((g) => ({ name: g, members: p.accounts.filter((a) => a.group != null && groupKey(a.group) === groupKey(g)).map((a) => ({ id: a.id, name: shownName(a) })) }));
+    const sections: { id: string; title: string; meta?: string; warn?: boolean; rows: AccountStatus[] }[] = infos.map((g, i) => ({
+      id: `grp-${i}`,
+      title: g.name,
+      meta: g.members.length > 1 ? `· ${g.members.length} accounts share sessions` : "· add 1 more account to sync",
+      warn: g.members.length < 2,
+      rows: p.accounts.filter((a) => a.group != null && groupKey(a.group) === groupKey(g.name)),
+    }));
+    const loose = p.accounts.filter((a) => a.group == null);
+    if (loose.length > 0) sections.push({ id: "grp-none", title: "Not synced", rows: loose });
+    if (p.accounts.length === 1 || infos.length === 0) {
+      return (
+        <>
+          {p.accounts.length > 1 && <p className="dim">Accounts don't share sessions. To sync two, open an account and choose Move to.</p>}
+          {accountList(p, p.accounts, infos)}
+        </>
+      );
+    }
+    return sections.map((sec) => (
+      <section key={sec.id} aria-labelledby={sec.id}>
+        <h2 className="group-h" id={sec.id}>
+          {sec.title}
+          {sec.meta && <span className={`group-meta${sec.warn ? " warn-text" : ""}`}> {sec.meta}</span>}
+        </h2>
+        {accountList(p, sec.rows, infos)}
+      </section>
+    ));
+  };
+
   return (
     <div className="app">
+      <div className="sr-only" role="status" aria-live="polite">{moved?.text}</div>
       <header className="topbar">
         {view === "accounts" ? (
           <>
@@ -359,25 +443,12 @@ export default function App() {
               />
             )}
             {payload && <AttentionBlock warnings={payload.taskWarnings} />}
-            {payload && payload.accounts.length > 0 && (
-              <ul className="a-list">
-                {payload.accounts.map((a) => (
-                  <AccountCard
-                    key={a.id}
-                    a={a}
-                    nowMs={payload.nowMs}
-                    opening={opening.has(a.id)}
-                    openError={openErrors[a.id]}
-                    otherRunning={payload.accounts.some((o) => o.id !== a.id && o.running)}
-                    onOpen={onOpen}
-                    onSaveFrame={onSaveFrame}
-                    onRemove={onRemoveAccount}
-                    groups={payload.groups}
-                    onSetGroup={onSetGroup}
-                  />
-                ))}
-              </ul>
+            {notice && (
+              <p className="error">
+                {notice} <button type="button" className="quiet" onClick={() => setNotice(null)}>Dismiss</button>
+              </p>
             )}
+            {payload && payload.accounts.length > 0 && accountSections(payload)}
             {payload && payload.accounts.length === 0 && !adding && (
               <div className="empty-state">
                 <p className="title">No accounts yet</p>
@@ -392,7 +463,7 @@ export default function App() {
       </main>
       {view === "accounts" && payload && (
         <footer className="footer">
-          <span className={`line ${payload.sync && !payload.sync.ok ? "bad" : ""}`}>{payload.syncLine}</span>
+          <span className={`line ${syncError || (payload.sync && !payload.sync.ok) ? "bad" : ""}`}>{syncError ?? payload.syncLine}</span>
           {payload.syncActive && (
             <button type="button" className="quiet nowrap" disabled={payload.syncing} onClick={() => void onSyncNow()}>
               <SyncIcon />

@@ -1,5 +1,5 @@
 //! System tray: builds the icon and menu from `tray_icon` and `tray_menu`, and keeps them current.
-//! Mirrors Qanary `tray.rs`: runtime-drawn icon, left click toggles the window, menu changes go to the main thread
+//! Mirrors Qanary `tray.rs`: runtime-drawn icon, left click shows and focuses the window (closing it hides it), menu changes go to the main thread
 //! without waiting (a worker that waited while holding a lock could deadlock a menu click).
 use crate::state::AppState;
 use crate::tray_icon::{self, IconChoice, SIZE};
@@ -20,15 +20,6 @@ pub fn show_main(app: &AppHandle) {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
-    }
-}
-
-fn toggle_main(app: &AppHandle) {
-    match app.get_webview_window("main") {
-        Some(w) if w.is_visible().unwrap_or(false) => {
-            let _ = w.hide();
-        }
-        _ => show_main(app),
     }
 }
 
@@ -94,7 +85,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                toggle_main(tray.app_handle());
+                show_main(tray.app_handle());
             }
         })
         .build(app)?;

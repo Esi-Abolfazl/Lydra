@@ -18,6 +18,7 @@ export const WORK: AccountStatus = {
   state: "ok",
   source: "usage-band",
   removable: true,
+  canTrashFolder: true,
   limits: [
     { kind: "five_hour", label: "5-hour", pct: 22, resetsAt: "2026-11-29T12:00:00Z", leftMs: 5_340_000, mark: 70.33, fullInMs: null, alert: null, ofWeekly: null },
     { kind: "seven_day_fable", label: "Fable 7-day", pct: 7, resetsAt: "2026-12-03T12:00:00Z", leftMs: 300_000_000, mark: 10, fullInMs: null, alert: null, ofWeekly: 7 },
@@ -44,6 +45,7 @@ export const HOME: AccountStatus = {
   state: "no_data",
   source: "none",
   removable: true,
+  canTrashFolder: true,
   limits: [],
   split: null,
   useNext: false,

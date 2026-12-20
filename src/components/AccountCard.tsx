@@ -1,17 +1,21 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { attentionFor } from "../attention";
-import { fmtSpan, OLD_READING_MS, updatedText } from "../format";
+import { firstGrapheme, fmtSpan, OLD_READING_MS, shownName, textOn, updatedText } from "../format";
 import type { AccountStatus, Task } from "../types";
 import FrameEditor from "./FrameEditor";
 import LimitRow, { Meter, pctClass } from "./LimitRow";
+import MoveTo, { type GroupInfo } from "./MoveTo";
 
 /** Display order: 5-hour, 7-day, then per-model rows (the data keeps usage-band's order). */
 const RANK: Record<string, number> = { five_hour: 0, seven_day: 1 };
 export const displayOrder = <T extends { kind: string }>(rows: T[]): T[] =>
   [...rows].sort((x, y) => (RANK[x.kind] ?? 2) - (RANK[y.kind] ?? 2));
 
-interface Props {
+export interface Props {
   a: AccountStatus;
+  /** The row is expanded. App owns it, so a card that moves to another section stays open. */
+  open: boolean;
+  onToggle: (id: string) => void;
   nowMs: number;
   opening: boolean;
   openError?: string;
@@ -19,127 +23,73 @@ interface Props {
   otherRunning: boolean;
   onOpen: (id: string) => void;
   onSaveFrame: (id: string, color: string, label: string) => Promise<string | null>;
-  /** Removes the account from Lydra. Resolves to an error line, or null. */
-  onRemove: (id: string) => Promise<string | null>;
-  /** Every group name in use, sorted. */
-  groups: string[];
+  /** Removes the account from Lydra, and its folder to the Trash when asked. Resolves to an error line, or null. */
+  onRemove: (id: string, trashFolder: boolean) => Promise<string | null>;
+  /** Every sync group with its members, sorted. */
+  groups: GroupInfo[];
+  /** More than one account exists: Move to has somewhere to go. */
+  canMove: boolean;
   /** Puts the account in a sync group (null: none). Resolves to an error line, or null. */
   onSetGroup: (id: string, group: string | null) => Promise<string | null>;
 }
 
-const NEW_GROUP = "\u0000new";
-
-/** Which sync group the account is in. Moving into a group that has other accounts asks first: their sessions get copied. */
-function GroupBlock({ a, groups, onSetGroup }: { a: AccountStatus; groups: string[]; onSetGroup: Props["onSetGroup"] }) {
-  const id = useId();
-  const [naming, setNaming] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [pending, setPending] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const key = (g: string) => g.trim().toLowerCase();
-  const known = (g: string) => groups.find((x) => key(x) === key(g));
-
-  const apply = async (g: string | null) => {
-    setBusy(true);
-    const err = await onSetGroup(a.id, g);
-    setBusy(false);
-    setError(err);
-    if (!err) {
-      setPending(null);
-      setNaming(false);
-      setDraft("");
-    }
-  };
-
-  // Only an existing group has accounts whose sessions would be copied.
-  const into = (g: string) => {
-    const name = g.trim();
-    if (name === "" || (a.group != null && key(a.group) === key(name))) return;
-    setError(null);
-    if (known(name)) setPending(known(name)!);
-    else void apply(name);
-  };
-
-  const pick = (v: string) => {
-    setError(null);
-    setPending(null);
-    if (v === NEW_GROUP) setNaming(true);
-    else if (v === "") void apply(null);
-    else into(v);
-  };
-
-  return (
-    <div className="group-edit">
-      <div className="group-row">
-        <label htmlFor={id}>Sync group</label>
-        <select id={id} value={naming ? NEW_GROUP : a.group ? (known(a.group) ?? "") : ""} disabled={busy} onChange={(e) => pick(e.target.value)}>
-          <option value="">Not synced</option>
-          {groups.map((g) => (
-            <option key={g} value={g}>{g}</option>
-          ))}
-          <option value={NEW_GROUP}>New group…</option>
-        </select>
-      </div>
-      {naming && (
-        <div className="editor">
-          <input
-            type="text"
-            aria-label="New group name"
-            placeholder="Group name"
-            maxLength={32}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && into(draft)}
-          />
-          <div className="actions">
-            <button type="button" className="quiet" onClick={() => { setNaming(false); setDraft(""); }}>Cancel</button>
-            <button type="button" className="btn" disabled={busy || draft.trim() === ""} onClick={() => into(draft)}>Save</button>
-          </div>
-        </div>
-      )}
-      {pending != null && (
-        <div className="editor">
-          <p className="note">{`Its sessions will be copied to the other accounts in ${pending}.`}</p>
-          <div className="actions">
-            <button type="button" className="quiet" onClick={() => { setPending(null); setNaming(false); setDraft(""); }}>Cancel</button>
-            <button type="button" className="btn" disabled={busy} onClick={() => void apply(pending)}>Move</button>
-          </div>
-        </div>
-      )}
-      {error && <p className="note">{error}</p>}
-    </div>
-  );
-}
-
-/** The remove step, behind a confirm. Only the Lydra entry goes; the Claude data folder stays on disk. */
+/** The remove step, behind a confirm. The Claude folder stays on disk unless the owner also asks for the Trash. */
 function RemoveBlock({ a, onRemove }: { a: AccountStatus; onRemove: Props["onRemove"] }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [trash, setTrash] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const keepBtn = useRef<HTMLButtonElement>(null);
+  const removeBtn = useRef<HTMLButtonElement>(null);
+  const wasAsking = useRef(false);
+
+  // Opening the confirm unmounts "Remove from Lydra", closing it unmounts Keep: focus follows the swap.
+  useEffect(() => {
+    if (asking) keepBtn.current?.focus();
+    else if (wasAsking.current) removeBtn.current?.focus();
+    wasAsking.current = asking;
+  }, [asking]);
 
   const remove = async () => {
     setBusy(true);
-    const err = await onRemove(a.id);
+    const err = await onRemove(a.id, trash && a.canTrashFolder && !a.running);
     setBusy(false);
     setError(err);
-    if (err) setAsking(false);
+    if (err) {
+      setAsking(false);
+      setTrash(false);
+    }
   };
 
   return (
-    <div className="remove">
+    <div className={`remove${asking ? " asking" : ""}`}>
       {asking ? (
         <>
-          <p className="note">{`Remove ${a.name} from Lydra? Its Claude data folder stays on disk.`}</p>
+          <p className="ask">{`Remove ${shownName(a)} from Lydra?`}</p>
+          {a.canTrashFolder && (
+            <>
+              <label className="check-row">
+                <input type="checkbox" checked={trash} disabled={busy || a.running} onChange={(e) => setTrash(e.target.checked)} />
+                <span>Also move its folder to the Trash</span>
+              </label>
+              <p className="dim">
+                {a.running
+                  ? `Quit ${shownName(a)}'s Claude window to also move its folder to the Trash.`
+                  : trash
+                  ? "Its sign-in, sessions and settings go to the Trash. Close its Claude window first."
+                  : "Its Claude folder stays on disk, so you can add it back."}
+              </p>
+            </>
+          )}
           <div className="actions">
-            <button type="button" className="btn" onClick={() => setAsking(false)}>Keep</button>
+            <button ref={keepBtn} type="button" className="btn" onClick={() => { setAsking(false); setTrash(false); }}>Keep</button>
             <button type="button" className="btn danger" disabled={busy} onClick={remove}>Remove</button>
           </div>
         </>
       ) : (
-        <button type="button" className="btn danger" onClick={() => setAsking(true)}>Remove from Lydra</button>
+        <button ref={removeBtn} type="button" className="btn danger" onClick={() => setAsking(true)}>Remove from Lydra</button>
       )}
-      {error && <p className="note">{error}</p>}
+      {error && <p className="hot-text">{error}</p>}
     </div>
   );
 }
@@ -154,6 +104,7 @@ function TaskList({ tasks, nowMs }: { tasks: Task[]; nowMs: number }) {
     <div className="tasks">
       <button type="button" className="quiet" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         {`Scheduled tasks (${tasks.length})`}
+        <span className="chev" aria-hidden="true">›</span>
       </button>
       {open && (
         <ul>
@@ -194,12 +145,12 @@ function status(a: AccountStatus): { cls: string; text: string } | null {
 }
 
 /** One account: a compact row (name, status, 5-hour and 7-day mini meters, Open) that expands in place to its details. */
-export default function AccountCard({ a, nowMs, opening, openError, otherRunning, onOpen, onSaveFrame, onRemove, groups, onSetGroup }: Props) {
-  const [open, setOpen] = useState(false);
+export default function AccountCard({ a, open, onToggle, nowMs, opening, openError, otherRunning, onOpen, onSaveFrame, onRemove, groups, canMove, onSetGroup }: Props) {
   const [editing, setEditing] = useState(false);
   const detailId = useId();
   const openName = opening ? `Opening ${a.name}` : a.newCount > 0 ? `Open ${a.name}, ${a.newCount} new` : `Open ${a.name}`;
 
+  const shown = shownName(a);
   const s = status(a);
   // An old reading shows its age on the row itself; a fresh one only in the details.
   const old = a.at != null && nowMs - a.at > OLD_READING_MS;
@@ -210,14 +161,13 @@ export default function AccountCard({ a, nowMs, opening, openError, otherRunning
     <li className="a-item" data-open={open || undefined}>
       <div role="group" aria-label={`${a.name} account`}>
         <div className="rowhead">
-          <button type="button" className="row-toggle" aria-expanded={open} aria-controls={detailId} onClick={() => setOpen((o) => !o)}>
-            <span className="chip" style={{ background: a.color }} aria-hidden="true">
-              {Array.from(a.name)[0] ?? ""}
+          <button type="button" className={`row-toggle${minis.length > 0 ? " has-mini" : ""}`} aria-expanded={open} aria-controls={detailId} onClick={() => onToggle(a.id)}>
+            <span className="chip" style={{ background: a.color, color: textOn(a.color) }} aria-hidden="true">
+              {firstGrapheme(shown)}
             </span>
             <span className="a-id">
               <span className="a-name">
-                <span className="ellipsis">{a.label === "" ? a.name : a.label}</span>
-                {a.group && <span className="tag off">{a.group}</span>}
+                <span className="a-title">{shown}</span>
                 {a.useNext && <span className="use-next">Use next</span>}
               </span>
               <span className="a-sub">
@@ -232,20 +182,22 @@ export default function AccountCard({ a, nowMs, opening, openError, otherRunning
                 {old && <span>{keep(updatedText(a.at!, nowMs))}</span>}
               </span>
             </span>
-            <span className="a-mini" aria-hidden="true">
-              {minis.map((l) => (
-                <span key={l.kind} className="m">
-                  <span>{l.kind === "five_hour" ? "5h" : "7d"}</span>
-                  <Meter row={l} thin />
-                  <span className={`pct ${pctClass(l)}`}>{l.pct}%</span>
-                </span>
-              ))}
-            </span>
+            {minis.length > 0 && (
+              <span className="a-mini" aria-hidden="true">
+                {minis.map((l) => (
+                  <span key={l.kind} className="m">
+                    <span>{l.kind === "five_hour" ? "5h" : "7d"}</span>
+                    <Meter row={l} thin />
+                    <span className={`pct ${pctClass(l)}`}>{l.pct}%</span>
+                  </span>
+                ))}
+              </span>
+            )}
           </button>
           <button type="button" className="btn" aria-label={openName} disabled={opening} onClick={() => onOpen(a.id)}>
             {opening ? "Opening…" : "Open"}
             {!opening && a.newCount > 0 && (
-              <span className="badge" style={{ background: a.color }}>{a.newCount}</span>
+              <span className="badge" style={{ background: a.color, color: textOn(a.color) }}>{a.newCount}</span>
             )}
           </button>
         </div>
@@ -261,6 +213,7 @@ export default function AccountCard({ a, nowMs, opening, openError, otherRunning
         <div className="a-detail" id={detailId} inert={!open}>
           <div>
             <div className="a-detail-in">
+              {canMove && <MoveTo a={a} groups={groups} onSetGroup={onSetGroup} />}
               {a.state === "ok" && (
                 <div className="limits">
                   {displayOrder(a.limits).map((l) => (
@@ -271,12 +224,11 @@ export default function AccountCard({ a, nowMs, opening, openError, otherRunning
               {a.state === "ok" && a.source === "history" && <p className="dim">From Claude's usage history · no reset times</p>}
               {a.tasks.length > 0 && <TaskList tasks={a.tasks} nowMs={nowMs} />}
               {a.at != null && !old && <p className="dim">{updatedText(a.at, nowMs)}</p>}
-              <GroupBlock a={a} groups={groups} onSetGroup={onSetGroup} />
               {editing ? (
                 <FrameEditor a={a} onSave={(c, l) => onSaveFrame(a.id, c, l)} onDone={() => setEditing(false)} />
               ) : (
                 <div className="detail-actions">
-                  <button type="button" className="btn" onClick={() => setEditing(true)}>Edit label and color</button>
+                  <button type="button" className="btn edit-btn" onClick={() => setEditing(true)}>Edit label and color</button>
                   {a.removable && <RemoveBlock a={a} onRemove={onRemove} />}
                 </div>
               )}

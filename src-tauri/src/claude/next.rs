@@ -95,6 +95,7 @@ mod tests {
             state: if rows.is_empty() { "no_data" } else { "ok" }.into(),
             source: Source::UsageBand,
             removable: true,
+            can_trash_folder: false,
             limits: rows,
             split: None,
             use_next: false,

@@ -5,7 +5,8 @@ Lydra is a tray app for macOS, Windows and Linux. It runs several Claude desktop
 ## What it does
 
 - Opens each account in its own Claude desktop window, side by side.
-- Syncs sessions between the accounts of one sync group on a timer. A session you start in one account shows up in the others of its group. Sync is off for new accounts: put 2 or more accounts in one sync group from the account card. Upgrades keep every account in the group "Main".
+- Syncs sessions between the accounts of one sync group on a timer. A session you start in one account shows up in the others of its group. Sync is off for new accounts. The Accounts tab shows one section per sync group, then "Not synced". Open an account and choose "Move to" to put it in a group, start a new one, or take it out of every group. Upgrades keep every account in the group "Main".
+- "Remove from Lydra" keeps the account's folder on disk. For an account Lydra created, with its Claude window closed, you can also move that folder to the Trash. It is never deleted for good.
 - Shows the 5-hour and weekly use of each account.
 - Lets you give each account a color and a label.
 - Lists each account's scheduled tasks (read only) and warns when one would run twice or never.

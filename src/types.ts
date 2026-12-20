@@ -56,6 +56,8 @@ export interface AccountStatus {
   source: "usage-band" | "history" | "none";
   /** False for the default account: it cannot be removed. */
   removable: boolean;
+  /** A folder Lydra created: Remove may offer to move it to the Trash. */
+  canTrashFolder: boolean;
   limits: LimitRow[];
   split: Split | null;
   /** The one account with the most room left: the one to use next. */

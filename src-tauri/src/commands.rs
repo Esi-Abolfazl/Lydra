@@ -257,9 +257,9 @@ pub fn set_account_group(
     Ok(account)
 }
 
-/// Removes an account from Lydra only: its data folder and Claude's files stay on disk.
+/// Removes an account from Lydra. Its folder stays on disk unless `trash_folder` asks for the Trash (manage.rs rules).
 #[tauri::command(async)]
-pub fn remove_account(app: AppHandle, state: State<AppState>, id: String) -> Result<(), String> {
+pub fn remove_account(app: AppHandle, state: State<AppState>, id: String, trash_folder: bool) -> Result<(), String> {
     let _one_writer = state
         .accounts_lock
         .lock()
@@ -269,6 +269,8 @@ pub fn remove_account(app: AppHandle, state: State<AppState>, id: String) -> Res
         &state.default_root,
         &id,
         &state.paths,
+        trash_folder,
+        &crate::claude::process::SysinfoSource,
     )?;
     crate::tray::refresh(&app);
     Ok(())

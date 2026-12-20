@@ -59,3 +59,29 @@ export const PALETTE: ReadonlyArray<readonly [string, string]> = [
   ["yellow", "#ca8a04"],
   ["gray", "#6b7280"],
 ];
+
+/** White or near-black text, whichever has more contrast on the `#rrggbb` background (WCAG relative luminance). */
+export function textOn(bg: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(bg.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const dark = "#1d1d1f";
+  return 1.05 / (l + 0.05) >= (l + 0.05) / 0.0623 ? "#ffffff" : dark;
+}
+
+/** Sync groups compare by trimmed lowercase name, like the backend's `group_key`. */
+export const groupKey = (g: string) => g.trim().toLowerCase();
+
+/** The name the UI shows for an account: its label, else its name. */
+export const shownName = (a: { label: string; name: string }) => (a.label === "" ? a.name : a.label);
+
+/** "A", "A and B", "A, B and C". */
+export const joinNames = (n: string[]) => (n.length < 2 ? n.join("") : `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`);
+
+/** The first grapheme of a name: one user-perceived character, not half of an emoji. */
+export function firstGrapheme(s: string): string {
+  const seg = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s)[Symbol.iterator]().next();
+  return seg.done ? "" : seg.value.segment;
+}

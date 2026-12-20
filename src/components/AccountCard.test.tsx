@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import AccountCard, { displayOrder } from "./AccountCard";
+import AccountCard, { displayOrder, type Props } from "./AccountCard";
+import type { GroupInfo } from "./MoveTo";
 import { HOME, NOW, WORK } from "../test/fixtures";
 
 describe("displayOrder", () => {
@@ -18,9 +20,16 @@ const base = {
   onSaveFrame: async () => null,
   onRemove: async () => null,
   otherRunning: false,
-  groups: [] as string[],
+  groups: [] as GroupInfo[],
+  canMove: false,
   onSetGroup: async () => null,
 };
+
+/** AccountCard with the open state its parent (App) owns. */
+function Card(p: Partial<Props> & { a: Props["a"] }) {
+  const [open, setOpen] = useState(false);
+  return <AccountCard {...base} open={open} onToggle={() => setOpen((o) => !o)} {...p} />;
+}
 
 const TASK = { id: "t1", name: "Daily report", enabled: true, kind: "code" as const, lastRunAt: "2026-10-14T11:00:00.000Z", fireAt: null, cron: "0 9 * * *", stale: false };
 /** The row's expand toggle: the first button that reports aria-expanded. */
@@ -29,7 +38,7 @@ const NOTE = "Quit your other Claude windows before you sign in. The sign-in can
 
 describe("AccountCard", () => {
   it("renders the card from a fixture status", () => {
-    render(<AccountCard a={WORK} {...base} />);
+    render(<Card a={WORK} />);
     expect(screen.getByRole("group", { name: "Work account" })).toBeInTheDocument();
     expect(screen.getByText("WORK")).toBeInTheDocument();
     expect(screen.getByText("Max")).toBeInTheDocument();
@@ -52,16 +61,16 @@ describe("AccountCard", () => {
   });
 
   it("shows a Use next badge only on the chosen account", () => {
-    const { rerender } = render(<AccountCard a={WORK} {...base} />);
+    const { rerender } = render(<Card a={WORK} />);
     expect(screen.queryByText("Use next")).not.toBeInTheDocument();
-    rerender(<AccountCard a={{ ...WORK, useNext: true }} {...base} />);
+    rerender(<Card a={{ ...WORK, useNext: true }} />);
     expect(screen.getByText("Use next")).toHaveClass("use-next");
-    rerender(<AccountCard a={WORK} {...base} />);
+    rerender(<Card a={WORK} />);
     expect(screen.queryByText("Use next")).not.toBeInTheDocument();
   });
 
   it("shows each limit row with its percent and reset", () => {
-    render(<AccountCard a={WORK} {...base} />);
+    render(<Card a={WORK} />);
     const five = screen.getByTestId("limit-five_hour");
     expect(within(five).getByText("5-hour")).toBeInTheDocument();
     expect(within(five).getByText("22%")).toBeInTheDocument();
@@ -73,7 +82,7 @@ describe("AccountCard", () => {
   });
 
   it("splits the 7-day bar: every share, then other models, with a hatched part", () => {
-    render(<AccountCard a={WORK} {...base} />);
+    render(<Card a={WORK} />);
     expect(screen.getByText("Fable 7% and other models 34%.")).toBeInTheDocument();
     const week = screen.getByTestId("limit-seven_day");
     const hatch = within(week).getByTestId("hatch");
@@ -85,20 +94,20 @@ describe("AccountCard", () => {
 
   it("lists several shares in file order", () => {
     const a = { ...WORK, split: { shares: [{ label: "Fable", pct: 7 }, { label: "Opus", pct: 2 }], restPct: 32 } };
-    render(<AccountCard a={a} {...base} />);
+    render(<Card a={a} />);
     expect(screen.getByText("Fable 7%, Opus 2% and other models 32%.")).toBeInTheDocument();
   });
 
   it("marks a hot row and shows the elapsed-window tick", () => {
     const a = { ...WORK, limits: [{ ...WORK.limits[0], pct: 92, alert: "hot" as const }], split: null };
-    render(<AccountCard a={a} {...base} />);
+    render(<Card a={a} />);
     const row = screen.getByTestId("limit-five_hour");
     expect(within(row).getByText("92%")).toHaveClass("hot");
     expect(within(row).getByTestId("tick").style.left).toBe("70.33%");
   });
 
   it("shows an empty line instead of limits when there is no data", () => {
-    render(<AccountCard a={HOME} {...base} />);
+    render(<Card a={HOME} />);
     expect(screen.getByText("No data yet · open this account once")).toBeInTheDocument();
     expect(screen.getByText("Home")).toBeInTheDocument();
     expect(screen.queryByText(/^Updated/)).toBeNull();
@@ -106,12 +115,12 @@ describe("AccountCard", () => {
   });
 
   it("shows an old reading's age as a quiet line, without any warning", () => {
-    render(<AccountCard a={{ ...WORK, at: NOW - 3 * 3_600_000 }} {...base} />);
+    render(<Card a={{ ...WORK, at: NOW - 3 * 3_600_000 }} />);
     expect(screen.getByText("Updated 3 h ago")).toBeInTheDocument();
   });
 
   it("an account that is not signed in yet says so on its card", () => {
-    render(<AccountCard a={{ ...HOME, resolved: false }} {...base} />);
+    render(<Card a={{ ...HOME, resolved: false }} />);
     expect(screen.getByText("Sign in to this account in Claude")).toBeInTheDocument();
     expect(screen.queryByText(/No data yet/)).toBeNull();
   });
@@ -121,28 +130,28 @@ describe("AccountCard", () => {
 
     it("asks first, with the folder-stays line, and Keep backs out", () => {
       const onRemove = vi.fn().mockResolvedValue(null);
-      render(<AccountCard a={WORK} {...base} onRemove={onRemove} />);
+      render(<Card a={WORK} onRemove={onRemove} />);
       edit();
       fireEvent.click(screen.getByRole("button", { name: "Remove from Lydra" }));
-      expect(screen.getByText("Remove Work from Lydra? Its Claude data folder stays on disk.")).toBeInTheDocument();
+      expect(screen.getByText("Remove WORK from Lydra?")).toBeInTheDocument();
       expect(onRemove).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole("button", { name: "Keep" }));
-      expect(screen.queryByText(/Remove Work from Lydra\?/)).toBeNull();
+      expect(screen.queryByText(/Remove WORK from Lydra\?/)).toBeNull();
       expect(screen.getByRole("button", { name: "Remove from Lydra" })).toBeInTheDocument();
     });
 
     it("removes only after the confirm", async () => {
       const onRemove = vi.fn().mockResolvedValue(null);
-      render(<AccountCard a={WORK} {...base} onRemove={onRemove} />);
+      render(<Card a={WORK} onRemove={onRemove} />);
       edit();
       fireEvent.click(screen.getByRole("button", { name: "Remove from Lydra" }));
       fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-      await waitFor(() => expect(onRemove).toHaveBeenCalledWith("work"));
+      await waitFor(() => expect(onRemove).toHaveBeenCalledWith("work", false));
     });
 
     it("shows the backend's reason when the removal fails", async () => {
       const onRemove = vi.fn().mockResolvedValue("A sync is running. Try again in a moment.");
-      render(<AccountCard a={WORK} {...base} onRemove={onRemove} />);
+      render(<Card a={WORK} onRemove={onRemove} />);
       edit();
       fireEvent.click(screen.getByRole("button", { name: "Remove from Lydra" }));
       fireEvent.click(screen.getByRole("button", { name: "Remove" }));
@@ -150,30 +159,30 @@ describe("AccountCard", () => {
     });
 
     it("is not offered for the default account", () => {
-      render(<AccountCard a={{ ...WORK, removable: false }} {...base} />);
+      render(<Card a={{ ...WORK, removable: false }} />);
       edit();
       expect(screen.queryByRole("button", { name: "Remove from Lydra" })).toBeNull();
     });
   });
 
   it("says when the usage file is unreadable", () => {
-    render(<AccountCard a={{ ...HOME, state: "unreadable" }} {...base} />);
+    render(<Card a={{ ...HOME, state: "unreadable" }} />);
     expect(screen.getByText("Usage file unreadable · open this account once")).toBeInTheDocument();
   });
 
   it("Open calls back with the account id", () => {
     const onOpen = vi.fn();
-    render(<AccountCard a={WORK} {...base} onOpen={onOpen} />);
+    render(<Card a={WORK} onOpen={onOpen} />);
     fireEvent.click(screen.getByRole("button", { name: "Open Work, 2 new" }));
     expect(onOpen).toHaveBeenCalledWith("work");
   });
 
   it("the opening state disables the button, and an error shows on its own line", () => {
-    const { rerender } = render(<AccountCard a={WORK} {...base} opening />);
+    const { rerender } = render(<Card a={WORK} opening />);
     const busy = screen.getByRole("button", { name: "Opening Work" });
     expect(busy).toBeDisabled();
     expect(busy).toHaveTextContent("Opening…");
-    rerender(<AccountCard a={WORK} {...base} openError="Claude did not quit in 30 s. Quit it to load new sessions." />);
+    rerender(<Card a={WORK} openError="Claude did not quit in 30 s. Quit it to load new sessions." />);
     expect(screen.getByText("Claude did not quit in 30 s. Quit it to load new sessions.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open Work, 2 new" })).toBeEnabled();
   });
@@ -185,7 +194,7 @@ describe("AccountCard", () => {
     };
 
     it("opens from the edit button with the current label and color", () => {
-      render(<AccountCard a={WORK} {...base} />);
+      render(<Card a={WORK} />);
       expect(screen.queryByLabelText("Label")).toBeNull();
       edit();
       expect(screen.getByLabelText("Label")).toHaveValue("WORK");
@@ -194,7 +203,7 @@ describe("AccountCard", () => {
     });
 
     it("blocks a label with a colon or comma, or over 16 characters", () => {
-      render(<AccountCard a={WORK} {...base} />);
+      render(<Card a={WORK} />);
       edit();
       const input = screen.getByLabelText("Label");
       for (const bad of ["a:b", "a,b", "x".repeat(17)]) {
@@ -207,7 +216,7 @@ describe("AccountCard", () => {
     });
 
     it("counts an emoji as two units, like usage-band", () => {
-      render(<AccountCard a={WORK} {...base} />);
+      render(<Card a={WORK} />);
       edit();
       fireEvent.change(screen.getByLabelText("Label"), { target: { value: "🙂".repeat(8) } });
       expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
@@ -217,7 +226,7 @@ describe("AccountCard", () => {
 
     it("saves the label and color, then closes", async () => {
       const onSaveFrame = vi.fn().mockResolvedValue(null);
-      render(<AccountCard a={WORK} {...base} onSaveFrame={onSaveFrame} />);
+      render(<Card a={WORK} onSaveFrame={onSaveFrame} />);
       edit();
       fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Client" } });
       fireEvent.click(screen.getByRole("button", { name: "teal" }));
@@ -228,7 +237,7 @@ describe("AccountCard", () => {
 
     it("keeps the editor open and shows the error when saving fails", async () => {
       const onSaveFrame = vi.fn().mockResolvedValue("Sign in to this account in Claude first.");
-      render(<AccountCard a={WORK} {...base} onSaveFrame={onSaveFrame} />);
+      render(<Card a={WORK} onSaveFrame={onSaveFrame} />);
       edit();
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
       expect(await screen.findByText("Sign in to this account in Claude first.")).toBeInTheDocument();
@@ -240,29 +249,29 @@ describe("AccountCard", () => {
   });
 
   it("warns on an unresolved card while another account runs", () => {
-    render(<AccountCard a={{ ...HOME, resolved: false }} {...base} otherRunning />);
+    render(<Card a={{ ...HOME, resolved: false }} otherRunning />);
     expect(screen.getByText(NOTE)).toBeInTheDocument();
   });
 
   it("hides the sign-in note when no other account runs", () => {
-    render(<AccountCard a={{ ...HOME, resolved: false }} {...base} />);
+    render(<Card a={{ ...HOME, resolved: false }} />);
     expect(screen.queryByText(NOTE)).toBeNull();
   });
 
   it("hides the sign-in note on a resolved account", () => {
-    render(<AccountCard a={HOME} {...base} otherRunning />);
+    render(<Card a={HOME} otherRunning />);
     expect(screen.queryByText(NOTE)).toBeNull();
   });
 
   it("shows no tasks line without tasks", () => {
-    render(<AccountCard a={WORK} {...base} />);
+    render(<Card a={WORK} />);
     expect(screen.queryByRole("button", { name: /Scheduled tasks/ })).toBeNull();
   });
 
   it("collapses the tasks and expands to name, state, schedule and last run", () => {
     const stale = { ...TASK, id: "t2", name: "Old job", stale: true };
     const once = { ...TASK, id: "t3", name: "One shot", enabled: false, cron: null, fireAt: 1_800_000_000_000 };
-    render(<AccountCard a={{ ...WORK, tasks: [TASK, stale, once] }} {...base} />);
+    render(<Card a={{ ...WORK, tasks: [TASK, stale, once] }} />);
     const line = screen.getByRole("button", { name: "Scheduled tasks (3)" });
     expect(line).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("Daily report")).toBeNull();
@@ -278,5 +287,18 @@ describe("AccountCard", () => {
     expect(within(o).getByText(/^Once /)).toBeInTheDocument();
     fireEvent.click(line);
     expect(screen.queryByText("Daily report")).toBeNull();
+  });
+
+  it("moving into a group that has other accounts asks first and moves only on Move", async () => {
+    const onSetGroup = vi.fn().mockResolvedValue(null);
+    const groups = [{ name: "Team", members: [{ id: "home", name: "Home" }, { id: "lab", name: "Lab" }] }];
+    render(<Card a={WORK} groups={groups} canMove onSetGroup={onSetGroup} />);
+    fireEvent.click(expandToggle());
+    fireEvent.click(screen.getByRole("button", { name: "Move to" }));
+    fireEvent.click(within(screen.getByRole("menu", { name: "Move WORK to" })).getByRole("menuitemradio", { name: /Team/ }));
+    expect(screen.getByText("Move WORK to Team? WORK, Home and Lab will share sessions.")).toBeInTheDocument();
+    expect(onSetGroup).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(onSetGroup).toHaveBeenCalledWith("work", "Team"));
   });
 });

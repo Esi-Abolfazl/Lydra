@@ -44,6 +44,8 @@ pub struct AccountStatus {
     pub source: Source,
     /// False for the default account (the one that runs without `--user-data-dir`): it cannot be removed.
     pub removable: bool,
+    /// A folder Lydra created (see `manage::is_lydra_folder`): Remove may offer to move it to the Trash.
+    pub can_trash_folder: bool,
     pub limits: Vec<LimitRow>,
     pub split: Option<Split>,
     /// The one account to use next (see `next::pick`); at most one account has it.
@@ -145,6 +147,7 @@ fn one(
         state: "no_data".into(),
         source: Source::None,
         removable: real_path(&a.data_dir) != real_path(inp.default_root),
+        can_trash_folder: super::manage::is_lydra_folder(a, inp.default_root),
         limits: vec![],
         split: None,
         use_next: false,

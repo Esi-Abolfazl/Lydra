@@ -68,7 +68,7 @@ pub fn time_label(ms: i64) -> String {
 
 pub fn sync_line(last: &Option<LastSync>, syncing: bool, sync_active: bool, time: &dyn Fn(i64) -> String) -> String {
     if !sync_active {
-        return "Sync is off".into();
+        return "No accounts sync".into();
     }
     if syncing {
         return "Syncing…".into();
@@ -168,6 +168,7 @@ mod tests {
             state: if rows.is_empty() { "no_data" } else { "ok" }.into(),
             source: Source::UsageBand,
             removable: true,
+            can_trash_folder: false,
             limits: rows,
             split: None,
             use_next: false,
@@ -328,7 +329,7 @@ mod tests {
             "Sync failed at t7 · disk full"
         );
         assert_eq!(sync_line(&last(false), true, true, &t), "Syncing…");
-        assert_eq!(sync_line(&last(false), false, false, &t), "Sync is off");
+        assert_eq!(sync_line(&last(false), false, false, &t), "No accounts sync");
         let off = model(&[], &None, false, false, &t);
         assert!(!off.iter().any(|e| matches!(e, Entry::Item { id, .. } if id == "sync_now")));
     }

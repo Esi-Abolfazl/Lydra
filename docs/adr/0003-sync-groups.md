@@ -13,7 +13,8 @@ Sync copied sessions between every account. The owner wants accounts that only s
 - `accounts.json` is version 2. Each account has an optional `group` (a text name). Accounts with the same group, compared by trimmed lowercase name (`group_key`), sync only with each other. An account with no group never syncs.
 - One pass takes one lock and one state load. It resolves only grouped accounts, then syncs each group with 2 or more resolved accounts, one after the other.
 - A version 1 file loads with every account in the group "Main" (in memory; the next save writes version 2). Files before version 2 synced every account. Accounts imported from agent-setup also start in "Main". New accounts start with no group.
-- Moving an account into a group copies its sessions to the other accounts of that group on the next pass. The account card asks before it moves.
+- Moving an account into a group copies its sessions to the other accounts of that group on the next pass.
+- The Accounts tab shows one section per group (payload order), then "Not synced". An open account has a "Move to" menu: "Not synced", each group, "New group…". Moving into a group that has other accounts asks first. Moving to "Not synced" does not.
 - A paused root (layout changed) pauses the whole pass, every group included. A group error stops the pass (fail closed).
 - Downgrade: an older Lydra reads `group` as an unknown field and syncs every account, so everyone is back in one group.
 

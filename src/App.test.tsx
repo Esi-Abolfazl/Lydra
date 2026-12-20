@@ -143,7 +143,7 @@ describe("App", () => {
     expect(api.removeAccount).not.toHaveBeenCalled();
     const before = mocked(api.getStatus).mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(api.removeAccount).toHaveBeenCalledWith("home"));
+    await waitFor(() => expect(api.removeAccount).toHaveBeenCalledWith("home", false));
     await waitFor(() => expect(mocked(api.getStatus).mock.calls.length).toBeGreaterThan(before));
   });
 

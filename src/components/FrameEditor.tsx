@@ -51,7 +51,7 @@ export default function FrameEditor({ a, onSave, onDone }: Props) {
         ))}
       </div>
       {!valid && <p className="note">Up to 16 characters, no : or ,</p>}
-      {error && <p className="note">{error}</p>}
+      {error && <p className="error">{error}</p>}
       <div className="actions">
         <button type="button" className="quiet" onClick={onDone}>Cancel</button>
         <button type="button" className="btn" disabled={!valid || saving} onClick={save}>Save</button>
