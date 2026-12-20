@@ -114,7 +114,7 @@ pub fn tick(hub: &Arc<Hub>, now: Timestamp) {
             } else if hub.runs.running(&job.name) {
                 hub.log(&format!("job {} still running, run skipped", job.name));
             } else {
-                runner::start(hub, job);
+                runner::start(hub, job, false);
             }
         }
     }

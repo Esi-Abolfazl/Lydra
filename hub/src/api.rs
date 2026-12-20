@@ -343,7 +343,7 @@ async fn run_job(State(hub): State<Arc<Hub>>, Path(n): Path<String>) -> Res {
     if job.state != JobState::Enabled {
         return Err(ApiErr::new(StatusCode::CONFLICT, "not-enabled"));
     }
-    if !runner::start(&hub, job) {
+    if !runner::start(&hub, job, true) {
         return Err(ApiErr::new(StatusCode::CONFLICT, "already-running"));
     }
     Ok(Json(json!({ "started": true })))

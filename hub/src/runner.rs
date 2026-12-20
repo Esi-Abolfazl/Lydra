@@ -2,7 +2,7 @@
 //! into `run.log`. On macOS the child is spawned with TCC responsibility disclaimed
 //! (probe P0.5), so a folder prompt names the job's program, not Lydra.
 use crate::core::{now_secs, Hub};
-use crate::jobs::Job;
+use crate::jobs::{Job, RunRecord, RunState};
 use crate::log::RotatingLog;
 use std::collections::HashMap;
 use std::io;
@@ -72,7 +72,7 @@ impl Drop for Guard {
 
 /// Starts a run in the background. False when the job is already running, lydrad is
 /// shutting down, or the job was removed (checked under the same lock as removal).
-pub fn start(hub: &Arc<Hub>, job: Job) -> bool {
+pub fn start(hub: &Arc<Hub>, job: Job, manual: bool) -> bool {
     let _g = hub.jobs.lock().unwrap();
     if hub.shutting_down.load(Ordering::SeqCst) || !hub.store.job_dir(&job.name).join("job.json").exists() {
         return false;
@@ -84,9 +84,19 @@ pub fn start(hub: &Arc<Hub>, job: Job) -> bool {
     let hub = hub.clone();
     tokio::spawn(async move {
         let _guard = guard;
-        run(&hub, &job, rx).await;
+        run(&hub, &job, rx, manual).await;
     });
     true
+}
+
+/// Keeps the last 24 h of runs. shortcut: capped at 500, so a job that runs more often than
+/// every ~3 min shows only its newest 500 runs; raise the cap if that matters.
+fn record_run(s: &mut RunState, at: &str, exit: &str, manual: bool) {
+    s.recent.push(RunRecord { at: at.into(), exit: exit.into(), manual });
+    let cutoff = (chrono::Utc::now() - chrono::Duration::hours(24)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    s.recent.retain(|r| r.at >= cutoff);
+    let extra = s.recent.len().saturating_sub(500);
+    s.recent.drain(..extra);
 }
 
 enum Outcome {
@@ -98,7 +108,7 @@ enum Outcome {
     Spawn(String),
 }
 
-async fn run(hub: &Arc<Hub>, job: &Job, mut rx: mpsc::UnboundedReceiver<Reason>) {
+async fn run(hub: &Arc<Hub>, job: &Job, mut rx: mpsc::UnboundedReceiver<Reason>, manual: bool) {
     let name = &job.name;
     let dir = hub.store.job_dir(name);
     let log_path = dir.join("run.log");
@@ -107,7 +117,7 @@ async fn run(hub: &Arc<Hub>, job: &Job, mut rx: mpsc::UnboundedReceiver<Reason>)
     };
     let started = crate::auth::now();
     hub.update_state(name, |s| {
-        s.last_run_at = Some(started);
+        s.last_run_at = Some(started.clone());
         s.interrupted = false;
     });
     log("run start");
@@ -124,6 +134,7 @@ async fn run(hub: &Arc<Hub>, job: &Job, mut rx: mpsc::UnboundedReceiver<Reason>)
     log(&format!("run end: {exit}"));
     let interrupted = matches!(outcome, Outcome::Interrupted);
     hub.update_state(name, |s| {
+        record_run(s, &started, &exit, manual);
         s.last_exit = Some(exit);
         s.interrupted = interrupted;
     });
@@ -383,4 +394,21 @@ fn spawn(job: &Job, cwd: &Path) -> io::Result<Spawned> {
         }
     });
     Ok(Spawned { pid, out, wait })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_drops_old_runs_and_caps_at_500() {
+        let mut s = RunState::default();
+        s.recent.push(RunRecord { at: "2000-01-01T00:00:00Z".into(), exit: "0".into(), manual: false });
+        let now = crate::auth::now();
+        for _ in 0..600 {
+            record_run(&mut s, &now, "0", true);
+        }
+        assert_eq!(s.recent.len(), 500);
+        assert!(s.recent.iter().all(|r| r.at == now));
+    }
 }

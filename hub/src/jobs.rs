@@ -118,6 +118,16 @@ pub struct RunState {
     pub next_run_at: Option<String>,
     /// Set when lydrad shut down while the run was going; cleared by the next run.
     pub interrupted: bool,
+    /// Runs that started in the last 24 hours, oldest first.
+    pub recent: Vec<RunRecord>,
+}
+
+/// One finished run: `at` is the start time, `exit` has the values of `last_exit`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunRecord {
+    pub at: String,
+    pub exit: String,
+    pub manual: bool,
 }
 
 pub fn valid_name(n: &str) -> bool {
