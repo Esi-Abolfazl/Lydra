@@ -14,6 +14,7 @@ Format: one `## [version]` heading per release. The lines under it, until the ne
 - Jobs, changes and notifications show "Added by" the app, with the model, folder and session the agent reported.
 - New commands: `lydra job edit`, `--app` and `--by`. The MCP server gets `job_edit`.
 - On its first start the background hub posts "Background hub is on" to Notifications, so you can see the install worked.
+- Fixed: after an update the background hub could stay stopped, because macOS lost track of the replaced app. Lydra now registers the hub again when it does not start.
 
 ## Upgrade notes
 

@@ -48,6 +48,15 @@ mod mac {
         unsafe { service().registerAndReturnError() }.map_err(|e| e.code())
     }
 
+    /// Unregisters and registers again, so Background Task Management records the bundle as it
+    /// is now. Replacing the app bundle (an update, a reinstall) can leave the old record pointing
+    /// at nothing; launchd then fails every spawn with EX_CONFIG.
+    pub fn reregister() -> Result<(), isize> {
+        // SAFETY: neither call has preconditions.
+        let _ = unsafe { service().unregisterAndReturnError() };
+        register()
+    }
+
     pub fn open_login_items() {
         // SAFETY: `openSystemSettingsLoginItems` has no preconditions.
         unsafe { SMAppService::openSystemSettingsLoginItems() }
@@ -99,7 +108,8 @@ pub fn ensure(log: &dyn Fn(&str)) -> DaemonState {
 }
 
 /// After an app update the running lydrad is the old version. Restart it through launchd and wait
-/// for the new version (its shutdown can take 15 s). A down lydrad is not stale: launchd starts it.
+/// for the new version (its shutdown can take 15 s). A lydrad that stays down, or never comes back
+/// on the bundled version, gets its login item registered again (see `mac::reregister`).
 #[cfg(target_os = "macos")]
 pub async fn restart_if_stale(log: impl Fn(&str)) {
     use std::time::Duration;
@@ -115,9 +125,42 @@ pub async fn restart_if_stale(log: impl Fn(&str)) {
         let v = c.status().await.map_err(|e| e.to_string())?;
         Ok::<_, String>(v.get("version").and_then(|v| v.as_str()).unwrap_or("").to_string())
     };
-    let running = match version().await {
+    let on_bundled = || async { version().await.is_ok_and(|v| v == hub::VERSION) };
+    let wait_bundled = |secs: u32| async move {
+        for _ in 0..secs {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if on_bundled().await {
+                return true;
+            }
+        }
+        false
+    };
+    let reregister = || async {
+        log("lydrad: registering the login item again");
+        if let Err(code) = mac::reregister() {
+            return log(&format!("lydrad: register failed (NSError code {code})"));
+        }
+        if wait_bundled(30).await {
+            log(&format!("lydrad: running {} after registering again", hub::VERSION));
+        } else {
+            log("lydrad: still down after registering again");
+        }
+    };
+    let mut running = version().await;
+    // A lydrad that launchd is starting answers within a few seconds.
+    for _ in 0..10 {
+        if running.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        running = version().await;
+    }
+    let running = match running {
         Ok(v) => v,
-        Err(e) => return log(&format!("lydrad: version check skipped: {e}")),
+        Err(e) => {
+            log(&format!("lydrad: not answering ({e})"));
+            return reregister().await;
+        }
     };
     match (parse(&running), parse(hub::VERSION)) {
         (Some(r), Some(b)) if r < b => {}
@@ -126,15 +169,14 @@ pub async fn restart_if_stale(log: impl Fn(&str)) {
     }
     log(&format!("lydrad: running {running}, bundled {}; restarting", hub::VERSION));
     if let Err(e) = kickstart().await {
-        return log(&format!("lydrad: restart failed: {e}"));
+        log(&format!("lydrad: restart failed: {e}"));
+        return reregister().await;
     }
-    for _ in 0..30 {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        if version().await.is_ok_and(|v| v == hub::VERSION) {
-            return log(&format!("lydrad: restarted on {}", hub::VERSION));
-        }
+    if wait_bundled(30).await {
+        return log(&format!("lydrad: restarted on {}", hub::VERSION));
     }
     log("lydrad: still not on the bundled version after 30 s");
+    reregister().await;
 }
 
 /// `launchctl kickstart -k gui/<uid>/<label>`. `LYDRA_LAUNCHCTL` replaces the binary (tests, odd setups).
