@@ -46,6 +46,10 @@ pub enum Op {
     RemoveHost { name: String },
     /// Marks every notification up to `id` read on `host`.
     MarkRead { host: Option<String>, id: String },
+    /// Marks one notification read without moving the watermark.
+    MarkNoteRead { host: Option<String>, id: String },
+    /// Deletes notifications on `host`. Returns `{"removed": n}`.
+    DeleteNotes { host: Option<String>, ids: Vec<String> },
     /// Adopted launchd jobs: the picked labels, their details and the labels that can be picked.
     Adopted,
     SetAdopted { labels: Vec<String> },
@@ -212,7 +216,7 @@ mod imp {
     type UnreadCache = HashMap<String, (Option<String>, Option<String>, usize)>;
     static UNREAD: Mutex<Option<UnreadCache>> = Mutex::new(None);
 
-    async fn unread_one(h: Option<String>, mark: Option<String>) -> usize {
+    async fn unread_one(h: Option<String>, mark: Option<String>, read: Vec<String>) -> usize {
         let key = settings_key(&h);
         let (seen, base) = {
             let g = UNREAD.lock().unwrap();
@@ -224,7 +228,7 @@ mod imp {
         let Ok(c) = client(&h) else { return base };
         let Ok(Ok(v)) = tokio::time::timeout(STATUS_WAIT, c.history_after(seen.as_deref())).await else { return base };
         let ids: Vec<&str> = v.as_array().map(|a| a.iter().filter_map(|e| e["id"].as_str()).collect()).unwrap_or_default();
-        let n = base + ids.len();
+        let n = base + ids.iter().filter(|i| !read.contains(&i.to_string())).count();
         // Ids sort by time, so the largest is the newest.
         let newest = ids.iter().max().map(|s| s.to_string()).or(seen);
         UNREAD.lock().unwrap().get_or_insert_default().insert(key, (mark, newest, n));
@@ -232,11 +236,15 @@ mod imp {
     }
 
     pub async fn unread_total(app: &AppHandle) -> usize {
-        let last = app.state::<AppState>().settings.lock().unwrap().last_read.clone();
+        let (last, read) = {
+            let state = app.state::<AppState>();
+            let s = state.settings.lock().unwrap();
+            (s.last_read.clone(), s.read_ids.clone())
+        };
         let mut hosts: Vec<Option<String>> = vec![None];
         hosts.extend(hosts::load().unwrap_or_default().into_iter().map(|h| Some(h.name)));
         let tasks: Vec<_> =
-            hosts.into_iter().map(|h| tokio::spawn(unread_one(h.clone(), last.get(&settings_key(&h)).cloned()))).collect();
+            hosts.into_iter().map(|h| tokio::spawn(unread_one(h.clone(), last.get(&settings_key(&h)).cloned(), read.get(&settings_key(&h)).cloned().unwrap_or_default()))).collect();
         let mut n = 0;
         for t in tasks {
             n += t.await.unwrap_or(0);
@@ -262,8 +270,11 @@ mod imp {
                     out.push(t.await.map_err(|_| "status check failed")?);
                 }
                 let state = app.state::<AppState>();
-                let last_read = state.settings.lock().unwrap().last_read.clone();
-                Ok(json!({ "machines": out, "lastRead": last_read, "daemon": crate::daemon::status() }))
+                let (last_read, read_ids) = {
+                    let s = state.settings.lock().unwrap();
+                    (s.last_read.clone(), s.read_ids.clone())
+                };
+                Ok(json!({ "machines": out, "lastRead": last_read, "readIds": read_ids, "daemon": crate::daemon::status() }))
             }
             Op::History { host, after } => client(&host)?.history_after(after.as_deref()).await.map_err(e),
             Op::Jobs { host } => client(&host)?.job_list().await.map_err(e),
@@ -369,6 +380,7 @@ mod imp {
                 let state = app.state::<AppState>();
                 edit_settings(&state, |s| {
                     s.last_read.remove(&name);
+                    s.read_ids.remove(&name);
                 })?;
                 Ok(json!({}))
             }
@@ -381,11 +393,57 @@ mod imp {
                     // IDs sort by time: never move the watermark back.
                     let k = settings_key(&host);
                     if s.last_read.get(&k).is_none_or(|old| *old < id) {
-                        s.last_read.insert(k, id);
+                        s.last_read.insert(k.clone(), id.clone());
+                    }
+                    let w = s.last_read.get(&k).cloned().unwrap_or_default();
+                    if let Some(v) = s.read_ids.get_mut(&k) {
+                        v.retain(|i| *i > w);
+                        if v.is_empty() {
+                            s.read_ids.remove(&k);
+                        }
                     }
                 })?;
                 super::refresh_unread_async(app.clone());
                 Ok(json!({}))
+            }
+            Op::MarkNoteRead { host, id } => {
+                if !hub::client::valid_history_id(&id) {
+                    return Err("invalid notification id".into());
+                }
+                let k = settings_key(&host);
+                let state = app.state::<AppState>();
+                edit_settings(&state, |s| {
+                    let above = s.last_read.get(&k).is_none_or(|w| *w < id);
+                    let v = s.read_ids.entry(k.clone()).or_default();
+                    if above && !v.contains(&id) {
+                        v.push(id);
+                    }
+                    if v.is_empty() {
+                        s.read_ids.remove(&k);
+                    }
+                })?;
+                if let Some(m) = UNREAD.lock().unwrap().as_mut() { m.remove(&k); }
+                super::refresh_unread_async(app.clone());
+                Ok(json!({}))
+            }
+            Op::DeleteNotes { host, ids } => {
+                let r = client(&host)?.delete_notes(&ids).await.map_err(|x| match x {
+                    ClientErr::Status(404, _) => "Update Lydra on that machine to delete notifications.".to_string(),
+                    x => msg(&x),
+                })?;
+                let k = settings_key(&host);
+                let state = app.state::<AppState>();
+                edit_settings(&state, |s| {
+                    if let Some(v) = s.read_ids.get_mut(&k) {
+                        v.retain(|i| !ids.contains(i));
+                        if v.is_empty() {
+                            s.read_ids.remove(&k);
+                        }
+                    }
+                })?;
+                if let Some(m) = UNREAD.lock().unwrap().as_mut() { m.remove(&k); }
+                super::refresh_unread_async(app.clone());
+                Ok(r)
             }
             Op::Adopted => {
                 let dir = agents_dir(app)?;

@@ -76,7 +76,7 @@ async fn run(store: Store) -> i32 {
         let h = hub.clone();
         tokio::spawn(async move {
             let msg = "Scripts and agents can now send notifications and add jobs on this machine.";
-            let _ = h.notify("lydrad", "Background hub is on", msg, None, None).await;
+            let _ = h.notify("lydrad", "Background hub is on", msg, None, None, None).await;
         });
     }
     if !runner::disclaim_available() {

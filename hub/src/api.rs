@@ -53,6 +53,7 @@ fn parse<T: DeserializeOwned>(b: &Bytes) -> Result<T, ApiErr> {
 
 pub fn router(hub: Arc<Hub>) -> Router {
     let owner = Router::new()
+        .route("/v1/history/delete", post(history_delete))
         .route("/v1/jobs/{n}/approve", post(approve))
         .route("/v1/jobs/{n}/enable", post(enable))
         .route("/v1/jobs/{n}/change/approve", post(approve_change))
@@ -158,6 +159,8 @@ struct NotifyReq {
     message: String,
     #[serde(default)]
     open_path: Option<String>,
+    #[serde(default)]
+    details: Option<String>,
 }
 
 pub fn valid_source(s: &str) -> bool {
@@ -173,14 +176,30 @@ async fn notify(State(hub): State<Arc<Hub>>, Extension(o): Extension<Origin>, bo
         || !max(&r.title, 200)
         || !max(&r.message, 4000)
         || r.open_path.as_deref().is_some_and(|p| !max(p, 1024))
+        || r.details.as_deref().is_some_and(|d| !max(d, 20000))
     {
         return Err(bad("invalid-notification"));
     }
     let e = hub
-        .notify(&r.source, &r.title, &r.message, r.open_path, Some(o))
+        .notify(&r.source, &r.title, &r.message, r.open_path, r.details, Some(o))
         .await
         .map_err(|_| internal())?;
     Ok(Json(serde_json::to_value(e).map_err(|_| internal())?))
+}
+
+#[derive(Deserialize)]
+struct DeleteReq {
+    ids: Vec<String>,
+}
+
+async fn history_delete(State(hub): State<Arc<Hub>>, body: Bytes) -> Res {
+    let r: DeleteReq = parse(&body)?;
+    if !(1..=2000).contains(&r.ids.len()) || r.ids.iter().any(|i| history::parse_id(i).is_none()) {
+        return Err(bad("invalid-ids"));
+    }
+    let ids = r.ids.into_iter().collect();
+    let n = hub.delete_notes(&ids).map_err(|_| internal())?;
+    Ok(Json(json!({ "removed": n })))
 }
 
 #[derive(Deserialize)]
@@ -285,7 +304,7 @@ async fn add_job(
         let msg = format!("{} added {}. Open Jobs in Lydra to review it.", if owner { "A client" } else { "An agent" }, job.name);
         let h = hub.clone();
         tokio::spawn(async move {
-            let _ = h.notify("lydrad", "New job waiting for approval", &msg, None, None).await;
+            let _ = h.notify("lydrad", "New job waiting for approval", &msg, None, None, None).await;
         });
     }
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
@@ -476,7 +495,7 @@ async fn edit_job(
         let msg = format!("{} asks to change {}. Open Jobs in Lydra to review it.", origin.app_name, job.name);
         let h = hub.clone();
         tokio::spawn(async move {
-            let _ = h.notify("lydrad", "Change waiting for approval", &msg, None, None).await;
+            let _ = h.notify("lydrad", "Change waiting for approval", &msg, None, None, None).await;
         });
     }
     let result = match (applied, job.state) {

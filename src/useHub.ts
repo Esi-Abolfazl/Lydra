@@ -86,11 +86,20 @@ export function useHub(enabled: boolean) {
     notesRef.current = rest;
   }, []);
 
-  return { data: d, refresh, forget };
+  /** Deleted notifications leave the cache: history reads only fetch IDs after the newest one held. */
+  const drop = useCallback((key: string, ids: string[]) => {
+    const gone = new Set(ids);
+    const keep = (notesRef.current[key] ?? []).filter((n) => !gone.has(n.id));
+    notesRef.current = { ...notesRef.current, [key]: keep };
+    setD((o) => ({ ...o, notes: { ...o.notes, [key]: keep } }));
+  }, []);
+
+  return { data: d, refresh, forget, drop };
 }
 
-/** Unread notifications of one host: IDs after its watermark (IDs sort by time). */
+/** Unread notifications of one host: IDs after its watermark (IDs sort by time) and not marked read one by one. */
 export function unreadOf(d: HubData, key: string): HubNote[] {
   const mark = d.view?.lastRead[key];
-  return (d.notes[key] ?? []).filter((n) => !mark || n.id > mark);
+  const one = new Set(d.view?.readIds?.[key] ?? []);
+  return (d.notes[key] ?? []).filter((n) => (!mark || n.id > mark) && !one.has(n.id));
 }

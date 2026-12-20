@@ -68,6 +68,8 @@ export const hubAddHost = (name: string, url: string, token: string, fingerprint
   hub<unknown>({ op: "addHost", name, url, token, fingerprint });
 export const hubRemoveHost = (name: string) => hub<unknown>({ op: "removeHost", name });
 export const hubMarkRead = (host: Host, id: string) => hub<unknown>({ op: "markRead", host, id });
+export const hubMarkNoteRead = (host: Host, id: string) => hub<unknown>({ op: "markNoteRead", host, id });
+export const hubDeleteNotes = (host: Host, ids: string[]) => hub<{ removed: number }>({ op: "deleteNotes", host, ids });
 export const hubAdopted = () => hub<{ candidates: string[]; items: AdoptedJob[] }>({ op: "adopted" });
 export const hubSetAdopted = (labels: string[]) => hub<unknown>({ op: "setAdopted", labels });
 export const hubAdoptedAct = (label: string, act: "run" | "stop") => hub<unknown>({ op: "adoptedAct", label, act });

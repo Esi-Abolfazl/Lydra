@@ -276,8 +276,11 @@ impl Client {
     pub async fn status(&self) -> Result<Value, ClientErr> {
         self.get("/v1/status").await
     }
-    pub async fn notify(&self, source: &str, title: &str, message: &str, open_path: Option<&str>) -> Result<Value, ClientErr> {
-        self.post("/v1/notify", json!({ "source": source, "title": title, "message": message, "open_path": open_path })).await
+    pub async fn notify(&self, source: &str, title: &str, message: &str, open_path: Option<&str>, details: Option<&str>) -> Result<Value, ClientErr> {
+        self.post("/v1/notify", json!({ "source": source, "title": title, "message": message, "open_path": open_path, "details": details })).await
+    }
+    pub async fn delete_notes(&self, ids: &[String]) -> Result<Value, ClientErr> {
+        self.post("/v1/history/delete", json!({ "ids": ids })).await
     }
     pub async fn job_add(&self, spec: &JobSpec) -> Result<Value, ClientErr> {
         spec.validate()?;

@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::io::Write;
 
 const USAGE: &str = "usage: lydra [--host H | --app APP] [--by MODEL] <command>
-  notify [--source S] [--open PATH] TITLE [MESSAGE]
+  notify [--source S] [--open PATH] [--details TEXT] TITLE [MESSAGE]
   job add --name N (--every 30m | --at HH:MM [--at ...] [--weekdays 1,2,3]) [--cwd DIR] [--env K=V ...] [--timeout SECS] -- CMD [ARGS...]
   job edit N [--every 30m | --at HH:MM ...] [--weekdays 1,2,3] [--cwd DIR] [--env K=V ...] [--unset-env K ...] [--timeout SECS] [-- CMD [ARGS...]]
   job list | job run N | job stop N | job log N [--tail N] | job remove N
@@ -160,6 +160,7 @@ async fn dispatch(store: &Store, g: Global, cmd: &str, mut a: Vec<String>) -> Re
         "notify" => {
             let source = take(&mut a, "--source")?.unwrap_or_else(|| "cli".into());
             let open = take(&mut a, "--open")?;
+            let details = take(&mut a, "--details")?;
             let (title, message) = match a.as_slice() {
                 [t] => (t.as_str(), ""),
                 [t, m] => (t.as_str(), m.as_str()),
@@ -168,10 +169,10 @@ async fn dispatch(store: &Store, g: Global, cmd: &str, mut a: Vec<String>) -> Re
             // The local case keeps the typed error: a missing agent.token is Down too.
             let r = match &host {
                 None => match client::Client::local(store, &who()?) {
-                    Ok(c) => c.with_context(&ctx).notify(&source, title, message, open.as_deref()).await,
+                    Ok(c) => c.with_context(&ctx).notify(&source, title, message, open.as_deref(), details.as_deref()).await,
                     Err(e) => Err(e),
                 },
-                Some(_) => api()?.notify(&source, title, message, open.as_deref()).await,
+                Some(_) => api()?.notify(&source, title, message, open.as_deref(), details.as_deref()).await,
             };
             match r {
                 Ok(v) => print(&v),

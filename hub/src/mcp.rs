@@ -25,8 +25,10 @@ struct NotifyP {
     title: String,
     #[serde(default)]
     message: String,
-    /// Absolute path the window opens when the notification is clicked.
+    /// Absolute path. The owner can reveal it in Finder from the notification's details.
     open_path: Option<String>,
+    /// The longer text the owner sees when they open the notification in Lydra. At most 20000 characters.
+    details: Option<String>,
     /// Saved host name. Default: this machine.
     host: Option<String>,
     /// The model you run as, like `Opus 5.5`. The owner sees it as a claim.
@@ -137,7 +139,7 @@ impl Lydra {
     #[tool(description = "Send a notification through Lydra. It goes to the channels the owner set up.")]
     async fn notify(&self, Parameters(p): Parameters<NotifyP>, rc: RequestContext<RoleServer>) -> CallToolResult {
         let c = match self.client(&p.host, p.by.clone(), &rc) { Ok(c) => c, Err(r) => return r };
-        reply(c.notify(p.source.as_deref().unwrap_or("mcp"), &p.title, &p.message, p.open_path.as_deref()).await)
+        reply(c.notify(p.source.as_deref().unwrap_or("mcp"), &p.title, &p.message, p.open_path.as_deref(), p.details.as_deref()).await)
     }
 
     #[tool(description = "Add a background job. It stays pending until the owner approves it in the Lydra window.")]

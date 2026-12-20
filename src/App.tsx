@@ -213,7 +213,7 @@ export default function App() {
 
   // The hub shows on macOS only: lydrad and its login agent exist there (Windows and Linux builds hide it).
   const hubOn = settings?.os === "macos";
-  const { data: hub, refresh: refreshHub, forget } = useHub(hubOn);
+  const { data: hub, refresh: refreshHub, forget, drop } = useHub(hubOn);
   const machines = hub.view?.machines ?? [];
   const multi = machines.length > 1;
   const unread = machines.reduce((n, m) => n + unreadOf(hub, hostKey(m.name)).length, 0);
@@ -327,7 +327,7 @@ export default function App() {
         ) : showTab === "notifications" ? (
           <>
             <HubCallout d={hub} onChanged={() => void refreshHub()} />
-            <Notifications d={hub} filter={filter} multi={multi} onRefresh={() => void refreshHub()} onEmptyCli={<CliButtonsAlone />} onOpenMachines={() => { setPage("machines"); setView("settings"); }} />
+            <Notifications d={hub} filter={filter} multi={multi} onRefresh={() => void refreshHub()} onDropped={drop} onEmptyCli={<CliButtonsAlone />} onOpenMachines={() => { setPage("machines"); setView("settings"); }} />
           </>
         ) : showTab === "jobs" ? (
           <>

@@ -90,6 +90,7 @@ impl Hub {
         title: &str,
         message: &str,
         open_path: Option<String>,
+        details: Option<String>,
         added_by: Option<crate::auth::Origin>,
     ) -> std::io::Result<Entry> {
         let (cfg, sec) = (
@@ -99,7 +100,7 @@ impl Hub {
         let path = self.store.history();
         let (mut e, _pending) = {
             let mut ids = self.ids.lock().unwrap();
-            let mut e = history::new_entry(ids.last.as_deref(), chrono::Utc::now(), &self.host, source, title, message, open_path);
+            let mut e = history::new_entry(ids.last.as_deref(), chrono::Utc::now(), &self.host, source, title, message, open_path, details);
             e.added_by = added_by;
             ids.last = Some(e.id.clone());
             ids.in_flight.insert(e.id.clone());
@@ -110,6 +111,12 @@ impl Hub {
         let _g = self.append.lock().unwrap();
         history::append(&path, &e).inspect_err(|e| self.log(&format!("history write failed: {:?}", e.kind())))?;
         Ok(e)
+    }
+
+    /// Deletes notifications by ID. Holds the append lock so no line is lost to a race.
+    pub fn delete_notes(&self, ids: &std::collections::BTreeSet<String>) -> std::io::Result<usize> {
+        let _g = self.append.lock().unwrap();
+        history::remove(&self.store.history(), ids)
     }
 
     /// Upper bound for a history read: a client that stores the newest ID it saw must not

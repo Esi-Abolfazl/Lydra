@@ -129,7 +129,7 @@ async fn run(hub: &Arc<Hub>, job: &Job, mut rx: mpsc::UnboundedReceiver<Reason>)
     });
     if let Some(msg) = fail {
         let _ = hub
-            .notify(&format!("job.{name}"), &format!("{name} failed"), &msg, None, None)
+            .notify(&format!("job.{name}"), &format!("{name} failed"), &msg, None, None, None)
             .await;
     }
 }

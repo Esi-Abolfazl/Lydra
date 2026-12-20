@@ -102,7 +102,9 @@ Commands:
 lydra [--host H | --app APP] [--by MODEL] notify | job add|edit|list|run|stop|log|remove | status | host add|list|remove | token show | mcp
 ```
 
-- `notify [--source S] [--open PATH] TITLE [MESSAGE]` sends a notification.
+- `notify [--source S] [--open PATH] [--details TEXT] TITLE [MESSAGE]` sends a notification. `--details` is the longer text (up to 20000 characters) the owner sees when they open it. The MCP `notify` tool takes the same `details` field.
+- In the Lydra window the owner can open a notification, mark one read, delete one, and clear all read ones. Deleting calls `POST /v1/history/delete` (owner token only).
+- Desktop banners show as Lydra. Allow notifications for Lydra in System Settings, Notifications.
 - `job add --name N (--every 30m | --at HH:MM) ... -- CMD` adds a job. The owner approves it before it runs.
 - `job edit N [--every ... | --at ...] [--cwd DIR] [--env K=V] [--unset-env K] [--timeout SECS] [-- CMD]` changes a job. On an approved job the change waits for the owner; the approved version keeps running.
 - `--app APP` uses that agent app's token on this Mac. `--by MODEL` (or `LYDRA_MODEL`) names the model you run as; the owner sees it as a claim.

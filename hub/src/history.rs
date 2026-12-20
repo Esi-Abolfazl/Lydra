@@ -1,6 +1,6 @@
 use chrono::{DateTime, Duration, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::ops::Bound;
 use std::path::Path;
@@ -20,6 +20,9 @@ pub struct Entry {
     pub title: String,
     pub message: String,
     pub open_path: Option<String>,
+    /// Longer text the owner sees when they open the notification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<String>,
     /// Channel name to `ok` or `error:<kind>`; `fallback` to `desktop:ok` or `desktop:error:<kind>`.
     pub delivered: BTreeMap<String, String>,
     /// Who sent it; `None` for lydrad's own notices and entries from before 0.3.0.
@@ -28,7 +31,7 @@ pub struct Entry {
 }
 
 /// Parses `YYYYMMDDTHHMMSSZ-xxxx` into its second and 4-hex suffix.
-fn parse_id(id: &str) -> Option<(DateTime<Utc>, u16)> {
+pub(crate) fn parse_id(id: &str) -> Option<(DateTime<Utc>, u16)> {
     let (stamp, suffix) = id.split_once('-')?;
     let t = NaiveDateTime::parse_from_str(stamp, STAMP).ok()?.and_utc();
     Some((t, u16::from_str_radix(suffix, 16).ok()?))
@@ -64,6 +67,7 @@ pub fn new_entry(
     title: &str,
     message: &str,
     open_path: Option<String>,
+    details: Option<String>,
 ) -> Entry {
     let id = next_id(now, last);
     let ts = parse_id(&id).map_or(now, |p| p.0);
@@ -76,6 +80,7 @@ pub fn new_entry(
         title: title.to_string(),
         message: message.to_string(),
         open_path,
+        details,
         delivered: BTreeMap::new(),
         added_by: None,
     }
@@ -106,6 +111,28 @@ pub fn append(path: &Path, e: &Entry) -> io::Result<()> {
         trim(path)?;
     }
     Ok(())
+}
+
+/// Deletes the lines whose ID is in `ids`; lines that do not parse stay as they are.
+pub fn remove(path: &Path, ids: &BTreeSet<String>) -> io::Result<usize> {
+    let s = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e),
+    };
+    let (mut out, mut n) = (String::new(), 0);
+    for l in s.lines() {
+        if serde_json::from_str::<Entry>(l).is_ok_and(|e| ids.contains(&e.id)) {
+            n += 1;
+        } else {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    if n > 0 {
+        crate::store::write_atomic(path, out.as_bytes())?;
+    }
+    Ok(n)
 }
 
 fn trim(path: &Path) -> io::Result<()> {
@@ -144,4 +171,25 @@ pub fn read_after(path: &Path, after: Option<&str>, bound: Bound<String>) -> io:
         .collect();
     v.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remove_drops_only_named_ids_and_keeps_unparsable_lines() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("history.jsonl");
+        let now = Utc::now();
+        let a = new_entry(None, now, "h", "s", "a", "", None, None);
+        let b = new_entry(Some(&a.id), now, "h", "s", "b", "", None, None);
+        append(&p, &a).unwrap();
+        std::fs::OpenOptions::new().append(true).open(&p).unwrap().write_all(b"torn{\n").unwrap();
+        append(&p, &b).unwrap();
+        let n = remove(&p, &BTreeSet::from([a.id.clone(), "x".into()])).unwrap();
+        let s = std::fs::read_to_string(&p).unwrap();
+        assert_eq!(n, 1);
+        assert!(s.contains("torn{") && s.contains(&b.id) && !s.contains(&a.id));
+    }
 }

@@ -1,11 +1,11 @@
 // The hub tabs: Notifications, Jobs and Sessions (option A of .claude/samples/hub/structure.md).
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { CLAIMS_NOTE, ChangeBlock, EditForm, OriginRows, Sub, actError, addedParts, hasClaims, timeoutText } from "./JobChange";
 import * as api from "../api";
 import { badgeText, dayText, failedChannels, hostKey, hostLabel, jobGroup, lastRunText, logLineText, machineLine, scheduleText, timeText, type JobGroup } from "../hub";
 import { unreadOf, type HubData } from "../useHub";
 import type { AdoptedJob, HubJob, HubNote, LiveSession, LogTimeFormat, Machine } from "../types";
-import { WarnIcon } from "./icons";
+import { CheckIcon, TrashIcon, WarnIcon } from "./icons";
 
 /** `undefined` is every machine; `null` is this Mac. */
 export type HostFilter = string | null | undefined;
@@ -107,20 +107,22 @@ function HostProblems({ d, filter, onOpenMachines }: { d: HubData; filter: HostF
 
 // ---------------------------------------------------------------- Notifications
 
-export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onOpenMachines }: {
+export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onDropped, onOpenMachines }: {
   d: HubData;
   filter: HostFilter;
   multi: boolean;
   onEmptyCli: ReactNode;
   onRefresh: () => void;
+  /** Deleted notifications leave the cache of their machine. */
+  onDropped: (key: string, ids: string[]) => void;
   onOpenMachines: () => void;
 }) {
   const hosts = hostsOf(d, filter);
   const loaded = hosts.some((m) => d.notes[hostKey(m.name)]);
   // Each note keeps the machine it came from: the line's own `host` is lydrad's hostname, not the name used here.
-  const from = new Map<HubNote, string>();
+  const from = new Map<HubNote, Machine>();
   const notes = hosts
-    .flatMap((m) => (d.notes[hostKey(m.name)] ?? []).map((n) => (from.set(n, hostLabel(m.name)), n)))
+    .flatMap((m) => (d.notes[hostKey(m.name)] ?? []).map((n) => (from.set(n, m), n)))
     .sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0));
   const unread = new Set(hosts.flatMap((m) => unreadOf(d, hostKey(m.name))));
   const [marking, setMarking] = useState(false);
@@ -137,6 +139,29 @@ export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onOpenM
       setErr(`Could not mark as read: ${e}`);
     } finally {
       setMarking(false);
+      onRefresh();
+    }
+  };
+  const readNotes = notes.filter((n) => !unread.has(n));
+  const [confirmClear, setConfirmClear] = useState(false);
+  const clearRead = async () => {
+    setMarking(true);
+    setErr(null);
+    try {
+      for (const m of hosts) {
+        const ids = readNotes.filter((n) => from.get(n) === m).map((n) => n.id);
+        // lydrad takes at most 2000 IDs a call.
+        for (let i = 0; i < ids.length; i += 2000) {
+          const part = ids.slice(i, i + 2000);
+          await api.hubDeleteNotes(m.name, part);
+          onDropped(hostKey(m.name), part);
+        }
+      }
+    } catch (e) {
+      setErr(`Could not delete: ${e}`);
+    } finally {
+      setMarking(false);
+      setConfirmClear(false);
       onRefresh();
     }
   };
@@ -172,7 +197,20 @@ export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onOpenM
         <>
           <div className="toolbar">
             <span>{unread.size ? `${badgeText(unread.size)} unread` : "All read"}</span>
-            <button type="button" className="btn" disabled={!unread.size || marking} onClick={() => void markAll()}>Mark all read</button>
+            <span className="toolbar-acts">
+              {confirmClear ? (
+                <>
+                  <span>Delete {readNotes.length} read?</span>
+                  <button type="button" className="btn danger" disabled={marking} onClick={() => void clearRead()}>Delete</button>
+                  <button type="button" className="btn" disabled={marking} onClick={() => setConfirmClear(false)}>Cancel</button>
+                </>
+              ) : (
+                <>
+                  <button type="button" className="btn" disabled={!readNotes.length || marking} onClick={() => setConfirmClear(true)}>Delete read</button>
+                  <button type="button" className="btn" disabled={!unread.size || marking} onClick={() => void markAll()}>Mark all read</button>
+                </>
+              )}
+            </span>
           </div>
           {err && <p className="error">{err}</p>}
           {days.map(([day, list]) => (
@@ -180,7 +218,7 @@ export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onOpenM
               <p className="group-h">{day}</p>
               <ul className="a-list">
                 {list.map((n) => (
-                  <NoteRow key={`${from.get(n)}/${n.id}`} n={n} unread={unread.has(n)} machine={multi && filter === undefined ? from.get(n)! : null} local={localNotes.has(n)} />
+                  <NoteRow key={`${hostKey(from.get(n)!.name)}/${n.id}`} n={n} m={from.get(n)!} unread={unread.has(n)} multi={multi && filter === undefined} local={localNotes.has(n)} onRefresh={onRefresh} onDropped={onDropped} />
                 ))}
               </ul>
             </section>
@@ -191,41 +229,99 @@ export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onOpenM
   );
 }
 
-const LONG = 180;
 // The day header already names the day: rows show the time only.
 const clock = (iso: string) => timeText(iso, new Date(iso));
 
-function NoteRow({ n, unread, machine, local }: { n: HubNote; unread: boolean; machine: string | null; local: boolean }) {
-  const [more, setMore] = useState(false);
-  const [openErr, setOpenErr] = useState<string | null>(null);
-  const long = n.message.length > LONG || n.message.split("\n").length > 3;
+const deliveryText = (v: string) => (v === "ok" ? "Delivered" : v.startsWith("error:") ? `Failed (${v.slice(6)})` : v.replace(/^desktop:/, "Desktop: "));
+
+function NoteRow({ n, m, unread, multi, local, onRefresh, onDropped }: {
+  n: HubNote;
+  m: Machine;
+  unread: boolean;
+  multi: boolean;
+  local: boolean;
+  onRefresh: () => void;
+  onDropped: (key: string, ids: string[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
   const failed = failedChannels(n);
+  const run = async (f: () => Promise<unknown>, what: string) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await f();
+    } catch (e) {
+      setErr(`Could not ${what}: ${e}`);
+    } finally {
+      setBusy(false);
+      onRefresh();
+    }
+  };
+  const markRead = () => run(() => api.hubMarkNoteRead(m.name, n.id), "mark as read");
+  const remove = () => run(async () => {
+    await api.hubDeleteNotes(m.name, [n.id]);
+    onDropped(hostKey(m.name), [n.id]);
+  }, "delete");
+  const toggle = () => {
+    // Opening a notification reads it.
+    if (!open && unread) void markRead();
+    setOpen(!open);
+  };
+  const channels = Object.entries(n.delivered);
   return (
-    <li className="a-item">
+    <li className="a-item note" data-open={open || undefined}>
       <div className="h-row lead">
         <span className={`dot ${unread ? "unread" : ""}`} aria-label={unread ? "Unread" : undefined} role={unread ? "img" : undefined} />
-        <div className="h-main">
-          <div className={`h-title${unread ? "" : " read"}`}>
-            <b>{n.title}</b>
-            <span className="t">{clock(n.ts)}</span>
-          </div>
-          {n.message && <div className={`h-msg${more ? " all" : ""}`}>{n.message}</div>}
-          {long && (
-            <button type="button" className="h-more" aria-expanded={more} onClick={() => setMore(!more)}>
-              {more ? "Show less" : "Show more"}
-            </button>
+        <button type="button" className="row-toggle" aria-expanded={open} onClick={toggle}>
+          <span className="h-main">
+            <span className={`h-title${unread ? "" : " read"}`}>
+              <b>{n.title}</b>
+              <span className="t">{clock(n.ts)}</span>
+            </span>
+            {n.message && <span className={`h-msg${open ? " all" : ""}`}>{n.message}</span>}
+            {!open && (
+              <Sub parts={[
+                <span className="mono">{n.source}</span>,
+                multi && hostLabel(m.name),
+                n.details && "More inside",
+                failed.length > 0 && <span className="warn">Not delivered to {failed.join(", ")}</span>,
+              ]} />
+            )}
+          </span>
+          <span className="chev" aria-hidden="true">›</span>
+        </button>
+      </div>
+      {open && (
+        <div className="detail note-detail">
+          {n.details && <div className="note-details">{n.details}</div>}
+          <dl className="kv">
+            <dt>Source</dt>
+            <dd className="mono">{n.source}</dd>
+            {n.addedBy && <OriginRows o={n.addedBy} createdBy="agent" />}
+            {multi && <><dt>Machine</dt><dd>{hostLabel(m.name)}</dd></>}
+            <dt>Sent</dt>
+            <dd>{timeText(n.ts)}</dd>
+            {channels.map(([ch, v]) => (
+              <Fragment key={ch}><dt>{ch === "fallback" ? "Fallback" : ch}</dt><dd className={v.includes("error") ? "warn-text" : ""}>{deliveryText(v)}</dd></Fragment>
+            ))}
+            {n.open_path && <><dt>Path</dt><dd className="mono">{n.open_path}</dd></>}
+          </dl>
+          {hasClaims(n.addedBy) && <p className="dim note">{CLAIMS_NOTE}</p>}
+          {n.open_path && local && (
+            <div className="detail-actions">
+              <button type="button" className="btn" onClick={() => run(() => api.hubOpenPath(n.open_path!), "show in Finder")}>Show in Finder</button>
+            </div>
           )}
-          <Sub parts={[
-            <span className="mono">{n.source}</span>,
-            machine,
-            n.open_path && <span className="mono">{n.open_path}</span>,
-            failed.length > 0 && <span className="warn">Not delivered to {failed.join(", ")}</span>,
-          ]} />
-          {openErr && <p className="error">{openErr}</p>}
         </div>
-        {n.open_path && local ? (
-          <button type="button" className="btn" onClick={() => api.hubOpenPath(n.open_path!).then(() => setOpenErr(null), (e) => setOpenErr(String(e)))}>Show in Finder</button>
-        ) : <span />}
+      )}
+      {err && <p className="error row-err">{err}</p>}
+      <div className="note-acts">
+        {unread && (
+          <button type="button" className="icon-btn" aria-label="Mark as read" title="Mark as read" disabled={busy} onClick={() => void markRead()}><CheckIcon /></button>
+        )}
+        <button type="button" className="icon-btn" aria-label="Delete" title="Delete" disabled={busy} onClick={() => void remove()}><TrashIcon /></button>
       </div>
     </li>
   );

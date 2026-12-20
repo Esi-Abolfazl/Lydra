@@ -21,6 +21,8 @@ pub struct Settings {
     pub sync_interval_secs: u64,
     /// Hub host (`.` is this Mac) to the newest notification ID the owner marked read.
     pub last_read: std::collections::BTreeMap<String, String>,
+    /// Per host key: IDs above that host's `last_read` the owner marked read one by one.
+    pub read_ids: std::collections::BTreeMap<String, Vec<String>>,
     /// launchd labels the owner picked to show under Jobs (read only, `adopt.rs`).
     pub adopted_labels: Vec<String>,
     /// How job log stamps show: `day` ("20 Dec 10:15:04"), `iso` ("2026-12-20 10:15:04") or `time` ("10:15:04").
@@ -38,6 +40,7 @@ impl Default for Settings {
             auto_update: true,
             sync_interval_secs: 120,
             last_read: Default::default(),
+            read_ids: Default::default(),
             adopted_labels: vec![],
             log_time_format: "day".into(),
         }

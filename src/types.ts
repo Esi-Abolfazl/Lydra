@@ -130,6 +130,8 @@ export interface MachinesView {
   machines: Machine[];
   /** Settings key (`.` is this Mac) to the newest ID marked read. */
   lastRead: Record<string, string>;
+  /** Settings key to IDs after its watermark that the owner marked read one by one. */
+  readIds: Record<string, string[]>;
   daemon: DaemonState;
 }
 
@@ -140,6 +142,8 @@ export interface HubNote {
   source: string;
   title: string;
   message: string;
+  /** Longer text the sender adds for the opened notification. */
+  details?: string;
   open_path: string | null;
   /** Channel to `ok` or `error:<kind>`; `fallback` to `desktop:ok` or `desktop:error:<kind>`. */
   delivered: Record<string, string>;
