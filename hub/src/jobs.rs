@@ -1,7 +1,9 @@
 //! Job spec (`job.json`), run state (`state.json`) and the checks on add.
 //! lydrad is the only writer of both files.
+use crate::auth::Origin;
 use crate::store::{write_atomic, Store};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -17,7 +19,7 @@ pub enum JobState {
 }
 
 /// Exactly one of `every` or `at`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Schedule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub every: Option<String>,
@@ -43,6 +45,60 @@ pub struct Job {
     pub timeout_secs: u64,
     pub state: JobState,
     pub created_by: String,
+    /// `None` on jobs from before 0.3.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<Origin>,
+}
+
+/// `change.json`: a pending change, an agent's edit on an approved job (ADR 0002). The
+/// scheduler and runner never open it; only the owner's approve copies it into `job.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Change {
+    pub v: u32,
+    /// The full new spec. Its `state` is ignored: approving keeps the job's state.
+    pub job: Job,
+    pub added_by: Option<Origin>,
+    /// SHA-256 of the `job.json` it was made from.
+    pub base_hash: String,
+    pub created: String,
+}
+
+impl Change {
+    fn path(store: &Store, name: &str) -> std::path::PathBuf {
+        store.job_dir(name).join("change.json")
+    }
+
+    /// The change and the SHA-256 of its file, the hash the owner approves.
+    pub fn load(store: &Store, name: &str) -> Option<(Change, String)> {
+        if !valid_name(name) {
+            return None;
+        }
+        read_hashed(&Change::path(store, name))
+    }
+
+    pub fn save(&self, store: &Store) -> std::io::Result<()> {
+        write_atomic(
+            &Change::path(store, &self.job.name),
+            &serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?,
+        )
+    }
+
+    /// True when there was one.
+    pub fn remove(store: &Store, name: &str) -> std::io::Result<bool> {
+        match std::fs::remove_file(Change::path(store, name)) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// Reads a file once: the parsed value and the SHA-256 of those same bytes, so what the
+/// owner sees and the hash they approve can never come from two reads.
+fn read_hashed<T: serde::de::DeserializeOwned>(path: &Path) -> Option<(T, String)> {
+    let b = std::fs::read(path).ok()?;
+    Some((serde_json::from_slice(&b).ok()?, crate::auth::hex(&Sha256::digest(&b))))
 }
 
 fn default_timeout() -> u64 {
@@ -136,11 +192,15 @@ impl Job {
     }
 
     pub fn load(store: &Store, name: &str) -> Option<Job> {
+        Job::load_hashed(store, name).map(|(j, _)| j)
+    }
+
+    /// The job and the SHA-256 of the `job.json` it was parsed from: the spec the owner approves.
+    pub fn load_hashed(store: &Store, name: &str) -> Option<(Job, String)> {
         if !valid_name(name) {
             return None;
         }
-        let s = std::fs::read_to_string(store.job_dir(name).join("job.json")).ok()?;
-        serde_json::from_str(&s).ok()
+        read_hashed(&store.job_dir(name).join("job.json"))
     }
 
     pub fn save(&self, store: &Store) -> std::io::Result<()> {
@@ -151,14 +211,14 @@ impl Job {
         )
     }
 
-    pub fn list(store: &Store) -> Vec<Job> {
+    pub fn list(store: &Store) -> Vec<(Job, String)> {
         let Ok(rd) = std::fs::read_dir(store.jobs_dir()) else {
             return vec![];
         };
-        let mut v: Vec<Job> = rd
-            .filter_map(|e| Job::load(store, e.ok()?.file_name().to_str()?))
+        let mut v: Vec<(Job, String)> = rd
+            .filter_map(|e| Job::load_hashed(store, e.ok()?.file_name().to_str()?))
             .collect();
-        v.sort_by(|a, b| a.name.cmp(&b.name));
+        v.sort_by(|a, b| a.0.name.cmp(&b.0.name));
         v
     }
 }

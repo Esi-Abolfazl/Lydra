@@ -139,21 +139,48 @@ export interface HubNote {
   open_path: string | null;
   /** Channel to `ok` or `error:<kind>`; `fallback` to `desktop:ok` or `desktop:error:<kind>`. */
   delivered: Record<string, string>;
+  addedBy?: Origin;
+}
+
+/** Added by: `app` and `appName` come from the token; the rest are the caller's claims. */
+export interface Origin {
+  app: string;
+  appName: string;
+  session?: string;
+  entrypoint?: string;
+  cwd?: string;
+  model?: string;
+  client?: string;
+}
+
+export interface JobSpec {
+  name: string;
+  schedule: { every?: string; at?: string[]; weekdays?: number[] };
+  cmd: string[];
+  cwd: string | null;
+  env: Record<string, string>;
+  timeoutSecs: number;
+  state: "pending" | "enabled" | "disabled";
+  createdBy: string;
+  /** Missing on jobs from before 0.3.0. */
+  addedBy?: Origin;
 }
 
 export interface HubJob {
-  job: {
-    name: string;
-    schedule: { every?: string; at?: string[]; weekdays?: number[] };
-    cmd: string[];
-    cwd: string | null;
-    env: Record<string, string>;
-    timeoutSecs: number;
-    state: "pending" | "enabled" | "disabled";
-    createdBy: string;
-  };
+  job: JobSpec;
+  /** SHA-256 of `job.json`: approve sends it back. */
+  specHash: string | null;
+  /** A pending change: an agent's edit waiting for approval. */
+  change: { job: JobSpec; addedBy: Origin | null; created: string; hash: string } | null;
   run: { lastRunAt: string | null; lastExit: string | null; nextRunAt: string | null; interrupted: boolean };
   running: boolean;
+}
+
+export interface AgentApp {
+  slug: string;
+  name: string;
+  created?: string;
+  legacy?: boolean;
 }
 
 export interface AdoptedJob {

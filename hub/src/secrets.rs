@@ -4,10 +4,21 @@ use std::io;
 use std::path::Path;
 
 /// SHA-256 hex of each token. The tokens themselves are never stored here.
+/// `agent` is the legacy agent token (`agent.token`); `agents` holds one per agent app.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TokenHashes {
     pub agent: Option<String>,
     pub owner: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agents: BTreeMap<String, AppToken>,
+}
+
+/// One agent app's token: the display name, its hash and when it was issued (RFC 3339 UTC).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppToken {
+    pub name: String,
+    pub hash: String,
+    pub created: String,
 }
 
 /// `secrets.json`: mode 600, atomic writes.

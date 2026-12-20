@@ -1,5 +1,6 @@
 // The hub tabs: Notifications, Jobs and Sessions (option A of .claude/samples/hub/structure.md).
 import { useEffect, useState, type ReactNode } from "react";
+import { CLAIMS_NOTE, ChangeBlock, EditForm, OriginRows, Sub, actError, addedParts, hasClaims, timeoutText } from "./JobChange";
 import * as api from "../api";
 import { badgeText, dayText, failedChannels, hostKey, hostLabel, jobGroup, lastRunText, machineLine, scheduleText, timeText, type JobGroup } from "../hub";
 import { unreadOf, type HubData } from "../useHub";
@@ -20,12 +21,6 @@ export function Callout({ children, acts, hot }: { children: ReactNode; acts?: R
     </div>
   );
 }
-
-const Sub = ({ parts }: { parts: ReactNode[] }) => (
-  <div className="a-sub">
-    {parts.filter((p) => p !== false && p != null && p !== "").map((p, i) => <span key={i}>{p}</span>)}
-  </div>
-);
 
 const Code = ({ children }: { children: ReactNode }) => <span className="code">{children}</span>;
 
@@ -322,6 +317,8 @@ function JobRow({ m, j, multi, onRefresh }: { m: Machine; j: HubJob; multi: bool
   const [busy, setBusy] = useState<api.JobAct | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
   const g = jobGroup(j);
   const name = j.job.name;
   const log = useLog(open && g !== "pending", () => api.hubJobLog(m.name, name), `${hostKey(m.name)}/${name}/${j.run.lastRunAt}`);
@@ -329,12 +326,13 @@ function JobRow({ m, j, multi, onRefresh }: { m: Machine; j: HubJob; multi: bool
   const act = async (a: api.JobAct) => {
     setBusy(a);
     setErr(null);
+    setDone(null);
     try {
-      await api.hubJobAct(m.name, name, a);
+      await api.hubJobAct(m.name, name, a, a === "approve" ? j.specHash : null);
       setConfirm(false);
     } catch (e) {
       const verb = { approve: "approve", enable: "enable", disable: "disable", run: "run", stop: "stop", remove: "remove" }[a];
-      setErr(`Could not ${verb}: ${e}`);
+      setErr(actError(verb, e));
     } finally {
       setBusy(null);
       onRefresh();
@@ -346,8 +344,10 @@ function JobRow({ m, j, multi, onRefresh }: { m: Machine; j: HubJob; multi: bool
     : g === "running" ? <span className="tag run">Running</span>
     : g === "off" ? <span className="tag off">Off</span>
     : null;
+  const ch = j.change;
   const line: ReactNode[] =
-    g === "pending" ? [`Added by ${j.job.createdBy}`, "runs only after approval"]
+    ch ? [`${ch.addedBy?.appName ?? "An agent"} asks to change it`, j.job.state === "disabled" ? "stays off after approval" : "approved version keeps running"]
+    : g === "pending" ? [...addedParts(j.job.addedBy, j.job.createdBy), "runs only after approval"]
     : g === "running" ? [j.run.lastRunAt && `Started ${timeText(j.run.lastRunAt)}`]
     : g === "off" ? ["Off", last && <span className={last.failed ? "hot" : ""}>{last.text}</span>]
     : [scheduleText(j.job.schedule), last && <span className={last.failed ? "hot" : ""}>{last.text}</span>, j.run.nextRunAt && `next ${timeText(j.run.nextRunAt)}`];
@@ -359,11 +359,12 @@ function JobRow({ m, j, multi, onRefresh }: { m: Machine; j: HubJob; multi: bool
   return (
     <li className="a-item" data-open={open || undefined}>
       <div className="h-row">
-        <button type="button" className="row-toggle" aria-expanded={open} onClick={() => { setOpen(!open); setConfirm(false); }}>
+        <button type="button" className="row-toggle" aria-expanded={open} onClick={() => { setOpen(!open); setConfirm(false); setDone(null); }}>
           <span className="h-main">
             <span className="h-title">
               <b>{name}</b>
               {tag}
+              {ch && <span className="tag warn">Change waiting</span>}
               {multi && <span className="tag host">{hostLabel(m.name)}</span>}
             </span>
             {!open && <Sub parts={line} />}
@@ -373,8 +374,15 @@ function JobRow({ m, j, multi, onRefresh }: { m: Machine; j: HubJob; multi: bool
         {main}
       </div>
       {err && <p className="error row-err">{err}</p>}
-      {open && (
+      {done && !err && <p className="result ok row-err" role="status">{done}</p>}
+      {editing && (
+        <div className="detail" hidden={!open}>
+          <EditForm m={m} j={j} onCancel={() => setEditing(false)} onDone={(n) => { setEditing(false); setDone(n); onRefresh(); }} />
+        </div>
+      )}
+      {open && !editing && (
         <div className="detail">
+          {ch && <ChangeBlock m={m} j={j} block={block} onDone={(n, e) => { setDone(n); setErr(e); onRefresh(); }} />}
           <dl className="kv">
             <dt>Command</dt>
             <dd className="mono">{j.job.cmd.join(" ")}</dd>
@@ -384,12 +392,12 @@ function JobRow({ m, j, multi, onRefresh }: { m: Machine; j: HubJob; multi: bool
             <dd>{scheduleText(j.job.schedule)}{g === "pending" && j.job.schedule.every ? ", first run one period after approval" : ""}</dd>
             {Object.keys(j.job.env).length > 0 && <><dt>Environment</dt><dd className="mono">{Object.keys(j.job.env).join(", ")}</dd></>}
             <dt>Timeout</dt>
-            <dd>{Math.round(j.job.timeoutSecs / 60)} min</dd>
-            <dt>Added by</dt>
-            <dd>{j.job.createdBy}</dd>
+            <dd>{timeoutText(j.job.timeoutSecs)}</dd>
+            <OriginRows o={j.job.addedBy} createdBy={j.job.createdBy} />
             {multi && <><dt>Machine</dt><dd>{hostLabel(m.name)}</dd></>}
             {g !== "pending" && last && <><dt>Last run</dt><dd className={last.failed ? "hot-text" : ""}>{last.text.replace(/^last ran /, "")}</dd></>}
           </dl>
+          {hasClaims(j.job.addedBy) && <p className="dim note">{CLAIMS_NOTE}</p>}
           {g === "pending" && <p className="dim note">It runs as you, with your files. Approve only a command you recognise.</p>}
           {g !== "pending" && <LogBlock log={log} />}
           {block && <p className="dim note">{block}</p>}
@@ -398,6 +406,9 @@ function JobRow({ m, j, multi, onRefresh }: { m: Machine; j: HubJob; multi: bool
               <button type="button" className="btn primary" disabled={!!busy || !!block} onClick={() => void act("approve")}>{busy === "approve" ? "Approving…" : "Approve and enable"}</button>
             ) : g === "off" ? <span /> : (
               <button type="button" className="btn" disabled={!!busy || !!block} onClick={() => void act("disable")}>{busy === "disable" ? "Turning off…" : "Turn off"}</button>
+            )}
+            {!confirm && (
+              <button type="button" className="btn" disabled={!!busy || !!block} title={block ?? undefined} onClick={() => { setEditing(true); setDone(null); }}>Edit</button>
             )}
             <div className="remove">
               {confirm ? (
@@ -409,7 +420,7 @@ function JobRow({ m, j, multi, onRefresh }: { m: Machine; j: HubJob; multi: bool
                   </div>
                 </>
               ) : (
-                <button type="button" className="btn danger" disabled={!!block} onClick={() => setConfirm(true)}>Remove</button>
+                <button type="button" className="btn danger" disabled={!!block} onClick={() => { setConfirm(true); setDone(null); }}>Remove</button>
               )}
             </div>
           </div>

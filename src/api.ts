@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AgentApp,
   AdoptedJob, DaemonState, HubConfig, HubJob, HubNote, LiveSession, MachinesView, Settings, SettingsPatch, SettingsView, StatusPayload,
 } from "./types";
 
@@ -33,8 +34,6 @@ export const installCli = () => invoke<string>("install_cli");
 export type { DaemonState } from "./types";
 export const daemonStatus = () => invoke<DaemonState>("daemon_status");
 export const openLoginItems = () => invoke<void>("open_login_items");
-/** MCP commands and AGENTS.md lines that connect an agent to the hub. */
-export const agentSetup = () => invoke<string>("agent_setup");
 /** The tray's Quit asks the window to install a downloaded update first (Windows). */
 export const onRequestQuit = (cb: () => void): Promise<UnlistenFn> =>
   listen("request-quit", () => cb());
@@ -46,7 +45,18 @@ export const hubMachines = () => hub<MachinesView>({ op: "machines" });
 export const hubHistory = (host: Host, after: string | null) => hub<HubNote[]>({ op: "history", host, after });
 export const hubJobs = (host: Host) => hub<HubJob[]>({ op: "jobs", host });
 export type JobAct = "approve" | "enable" | "disable" | "run" | "stop" | "remove";
-export const hubJobAct = (host: Host, name: string, act: JobAct) => hub<unknown>({ op: "jobAct", host, name, act });
+/** `approve` needs the `specHash` the owner reviewed. */
+export const hubJobAct = (host: Host, name: string, act: JobAct, specHash?: string | null) =>
+  hub<unknown>({ op: "jobAct", host, name, act, specHash: specHash ?? null });
+/** An owner edit: applies at once and drops a waiting change. */
+export const hubEditJob = (host: Host, name: string, patch: Record<string, unknown>) => hub<unknown>({ op: "editJob", host, name, patch });
+export const hubChangeAct = (host: Host, name: string, act: "approve" | "dismiss", changeHash?: string) =>
+  hub<unknown>({ op: "changeAct", host, name, act, changeHash: changeHash ?? null });
+export const hubAgents = (host: Host) => hub<AgentApp[]>({ op: "agents", host });
+export const hubAddAgent = (host: Host, name: string, slug: string | null) => hub<AgentApp>({ op: "addAgent", host, name, slug });
+export const hubRevokeAgent = (host: Host, slug: string) => hub<unknown>({ op: "revokeAgent", host, slug });
+/** MCP command and AGENTS.md lines for one agent app on this Mac. Creates its token when missing. */
+export const agentSetup = (slug: string, name: string) => hub<string>({ op: "agentSetup", slug, name });
 export const hubJobLog = (host: Host, name: string) => hub<{ lines: string[] }>({ op: "jobLog", host, name });
 export const hubConfig = (host: Host) => hub<HubConfig>({ op: "config", host });
 export const hubSetConfig = (host: Host, config: HubConfig) => hub<HubConfig>({ op: "setConfig", host, config });

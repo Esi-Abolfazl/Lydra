@@ -6,7 +6,7 @@ import AttentionBlock from "./components/AttentionBlock";
 import { BackIcon, GearIcon, PlusIcon, SyncIcon } from "./components/icons";
 import Settings from "./components/Settings";
 import { Jobs, HubCallout, Notifications, Sessions, type HostFilter } from "./components/HubViews";
-import { AddMachine, Channels, CliButtons, HubMenu, Launchd, Machines, PAGE_TITLES, type SetupPage } from "./components/HubSetup";
+import { AddMachine, Channels, CliButtonsAlone, CommandLine, HubMenu, Launchd, Machines, PAGE_TITLES, type SetupPage } from "./components/HubSetup";
 import { badgeText, hostKey, hostLabel, jobGroup } from "./hub";
 import { unreadOf, useHub } from "./useHub";
 import { checkForUpdate, downloadUpdate, installBeforeQuit, installUpdate, nextUpdatePhase, restartToUpdate, type UpdatePhase } from "./update";
@@ -306,10 +306,7 @@ export default function App() {
         ) : view === "settings" && page === "channels" ? (
           <Channels d={hub} />
         ) : view === "settings" && page === "cli" ? (
-          <>
-            <p className="dim hint">The lydra command lets scripts send notifications and add jobs. Agents use it through MCP; paste the agent setup into their config.</p>
-            <CliButtons />
-          </>
+          <CommandLine />
         ) : view === "settings" && page === "launchd" ? (
           <Launchd d={hub} onChanged={() => void refreshHub()} />
         ) : view === "settings" ? (
@@ -330,7 +327,7 @@ export default function App() {
         ) : showTab === "notifications" ? (
           <>
             <HubCallout d={hub} onChanged={() => void refreshHub()} />
-            <Notifications d={hub} filter={filter} multi={multi} onRefresh={() => void refreshHub()} onEmptyCli={<CliButtons />} onOpenMachines={() => { setPage("machines"); setView("settings"); }} />
+            <Notifications d={hub} filter={filter} multi={multi} onRefresh={() => void refreshHub()} onEmptyCli={<CliButtonsAlone />} onOpenMachines={() => { setPage("machines"); setView("settings"); }} />
           </>
         ) : showTab === "jobs" ? (
           <>

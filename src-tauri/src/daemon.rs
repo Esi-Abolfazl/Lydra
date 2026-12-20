@@ -111,7 +111,7 @@ pub async fn restart_if_stale(log: impl Fn(&str)) {
     let Ok(root) = hub::store::root(std::env::consts::OS, &|k| std::env::var(k).ok()) else { return };
     let Ok(store) = hub::store::Store::new(root) else { return };
     let version = || async {
-        let c = hub::client::Client::local(&store, false).map_err(|e| e.to_string())?;
+        let c = hub::client::Client::local(&store, &hub::client::Who::Owner).map_err(|e| e.to_string())?;
         let v = c.status().await.map_err(|e| e.to_string())?;
         Ok::<_, String>(v.get("version").and_then(|v| v.as_str()).unwrap_or("").to_string())
     };

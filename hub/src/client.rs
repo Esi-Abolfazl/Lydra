@@ -125,6 +125,57 @@ pub struct Client {
     token: String,
     local: bool,
     pin: Option<Arc<Pin>>,
+    /// Caller context headers (`Lydra-Session` and the rest). Only claims: the hub takes the app from the token.
+    ctx: Vec<(&'static str, String)>,
+}
+
+/// Which local token file a client presents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Who {
+    Owner,
+    /// The legacy `agent.token`.
+    Legacy,
+    /// `agents/<slug>.token`.
+    App(String),
+}
+
+/// What the caller reports about itself (Added by). Each part is a claim.
+#[derive(Debug, Clone, Default)]
+pub struct Context {
+    pub session: Option<String>,
+    pub entrypoint: Option<String>,
+    pub cwd: Option<String>,
+    pub model: Option<String>,
+    pub client: Option<String>,
+}
+
+impl Context {
+    /// From this process: only `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_ENTRYPOINT`, the cwd and
+    /// the model claim. Never any other variable (ADR 0002).
+    pub fn from_env(model: Option<String>) -> Context {
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        Context {
+            session: var("CLAUDE_CODE_SESSION_ID"),
+            entrypoint: var("CLAUDE_CODE_ENTRYPOINT"),
+            cwd: std::env::current_dir().ok().and_then(|p| p.to_str().map(String::from)),
+            model: model.or_else(|| var("LYDRA_MODEL")),
+            client: None,
+        }
+    }
+
+    fn headers(&self) -> Vec<(&'static str, String)> {
+        [
+            ("lydra-session", &self.session),
+            ("lydra-entrypoint", &self.entrypoint),
+            ("lydra-cwd", &self.cwd),
+            ("lydra-model", &self.model),
+            ("lydra-client", &self.client),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| Some((k, v.clone()?)))
+        .filter(|(_, v)| !v.is_empty() && !v.chars().any(char::is_control))
+        .collect()
+    }
 }
 
 fn read_token(p: &std::path::Path) -> Result<String, ClientErr> {
@@ -149,8 +200,15 @@ fn kind_of(e: reqwest::Error) -> &'static str {
 }
 
 impl Client {
-    pub fn local(store: &Store, owner: bool) -> Result<Client, ClientErr> {
-        let token = read_token(&if owner { store.owner_token() } else { store.agent_token() })?;
+    pub fn local(store: &Store, who: &Who) -> Result<Client, ClientErr> {
+        let token = match who {
+            Who::Owner => read_token(&store.owner_token())?,
+            Who::Legacy => read_token(&store.agent_token())?,
+            // A named app never falls back to another token.
+            Who::App(slug) => std::fs::read_to_string(store.app_token(slug))
+                .map(|t| t.trim().to_string())
+                .map_err(|_| ClientErr::Invalid("no token for this agent app: add it in Lydra, Settings, Agent apps"))?,
+        };
         crate::tls::init();
         let http = reqwest::Client::builder()
             .timeout(TIMEOUT)
@@ -158,12 +216,17 @@ impl Client {
             .unix_socket(store.socket())
             .build()
             .map_err(|_| ClientErr::Net("client".into()))?;
-        Ok(Client { http, base: "http://lydrad".into(), token, local: true, pin: None })
+        Ok(Client { http, base: "http://lydrad".into(), token, local: true, pin: None, ctx: vec![] })
     }
 
     pub fn remote(h: &Host) -> Result<Client, ClientErr> {
         let (http, pin) = pinned_http(Some(h.fingerprint.clone()))?;
-        Ok(Client { http, base: h.url.trim_end_matches('/').to_string(), token: h.token.clone(), local: false, pin: Some(pin) })
+        Ok(Client { http, base: h.url.trim_end_matches('/').to_string(), token: h.token.clone(), local: false, pin: Some(pin), ctx: vec![] })
+    }
+
+    pub fn with_context(mut self, c: &Context) -> Client {
+        self.ctx = c.headers();
+        self
     }
 
     fn net(&self, e: reqwest::Error) -> ClientErr {
@@ -180,6 +243,9 @@ impl Client {
 
     async fn call(&self, m: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value, ClientErr> {
         let mut req = self.http.request(m, format!("{}{path}", self.base)).bearer_auth(&self.token);
+        for (k, v) in &self.ctx {
+            req = req.header(*k, v);
+        }
         if let Some(b) = body {
             req = req.header("content-type", "application/json").body(b.to_string());
         }
@@ -217,6 +283,13 @@ impl Client {
         spec.validate()?;
         self.post("/v1/jobs", spec.to_body()).await
     }
+    pub async fn job_edit(&self, name: &str, patch: &JobPatch) -> Result<Value, ClientErr> {
+        let body = patch.to_body();
+        if body.as_object().is_none_or(|o| o.is_empty()) {
+            return Err(ClientErr::Invalid("nothing to change: give at least one field"));
+        }
+        self.put(&format!("/v1/jobs/{}", seg(name)?), body).await
+    }
     pub async fn job_list(&self) -> Result<Value, ClientErr> {
         self.get("/v1/jobs").await
     }
@@ -249,7 +322,7 @@ pub fn valid_history_id(a: &str) -> bool {
 }
 
 /// A job name in a path. Names are `[a-z0-9-]`, so nothing needs encoding.
-fn seg(name: &str) -> Result<&str, ClientErr> {
+pub fn seg(name: &str) -> Result<&str, ClientErr> {
     if crate::jobs::valid_name(name) {
         Ok(name)
     } else {
@@ -309,14 +382,71 @@ impl JobSpec {
     }
 }
 
-/// None is the local host with the agent token; Some(name) is a saved remote host.
-pub fn resolve(store: &Store, host: Option<&str>) -> Result<Client, String> {
+/// One job edit for the CLI and MCP. Unset fields stay as they are; the server merges.
+#[derive(Default)]
+pub struct JobPatch {
+    pub every: Option<String>,
+    pub at: Vec<String>,
+    pub weekdays: Vec<u8>,
+    pub cmd: Vec<String>,
+    pub cwd: Option<String>,
+    pub env: BTreeMap<String, String>,
+    pub env_remove: Vec<String>,
+    pub timeout_secs: Option<u64>,
+}
+
+impl JobPatch {
+    /// The `PUT /v1/jobs/{n}` body. A new schedule replaces the old one whole.
+    pub fn to_body(&self) -> Value {
+        let mut b = Map::new();
+        if self.every.is_some() || !self.at.is_empty() {
+            let s = JobSpec { every: self.every.clone(), at: self.at.clone(), weekdays: self.weekdays.clone(), ..Default::default() };
+            b.insert("schedule".into(), s.to_body()["schedule"].clone());
+        }
+        if !self.cmd.is_empty() {
+            b.insert("cmd".into(), json!(self.cmd));
+        }
+        if let Some(c) = &self.cwd {
+            b.insert("cwd".into(), json!(c));
+        }
+        if !self.env.is_empty() {
+            b.insert("env".into(), json!(self.env));
+        }
+        if !self.env_remove.is_empty() {
+            b.insert("envRemove".into(), json!(self.env_remove));
+        }
+        if let Some(t) = self.timeout_secs {
+            b.insert("timeoutSecs".into(), json!(t));
+        }
+        Value::Object(b)
+    }
+}
+
+/// The local agent app token: `--app`, then `LYDRA_APP`, then the Claude app's entrypoint when
+/// its token file exists, then the legacy `agent.token`. `get` reads an environment variable.
+pub fn local_app(store: &Store, app: Option<String>, get: &dyn Fn(&str) -> Option<String>) -> Result<Who, ClientErr> {
+    let named = app.or_else(|| get("LYDRA_APP").filter(|v| !v.is_empty()));
+    if let Some(slug) = named {
+        if !crate::jobs::valid_name(&slug) {
+            return Err(ClientErr::Invalid("invalid app: use a-z, 0-9 and -"));
+        }
+        return Ok(Who::App(slug));
+    }
+    // shortcut: only `claude-desktop` was seen in the field (2026-12-20); map other entrypoints once their values are checked.
+    if get("CLAUDE_CODE_ENTRYPOINT").as_deref() == Some("claude-desktop") && store.app_token("claude-app").exists() {
+        return Ok(Who::App("claude-app".into()));
+    }
+    Ok(Who::Legacy)
+}
+
+/// None is the local host with `who`'s token; Some(name) is a saved remote host with its stored token.
+pub fn resolve(store: &Store, host: Option<&str>, who: &Who, ctx: &Context) -> Result<Client, String> {
     let Some(name) = host else {
-        return Client::local(store, false).map_err(|e| e.to_string());
+        return Client::local(store, who).map(|c| c.with_context(ctx)).map_err(|e| e.to_string());
     };
     let all = hosts::load()?;
     match all.iter().find(|h| h.name == name) {
-        Some(h) => Client::remote(h).map_err(|e| e.to_string()),
+        Some(h) => Client::remote(h).map(|c| c.with_context(ctx)).map_err(|e| e.to_string()),
         None => {
             let names: Vec<&str> = all.iter().map(|h| h.name.as_str()).collect();
             Err(format!("no host named {name}. Known hosts: {}", if names.is_empty() { "none".into() } else { names.join(", ") }))

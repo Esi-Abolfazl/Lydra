@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import * as api from "../api";
 import { groupFp, hostKey, hostLabel, machineLine, sameFp, timeText } from "../hub";
 import type { HubData } from "../useHub";
-import type { HubConfig, Machine } from "../types";
+import type { AgentApp, HubConfig, Machine } from "../types";
 import { Callout } from "./HubViews";
 
 export type SetupPage = "machines" | "add-machine" | "channels" | "cli" | "launchd";
@@ -380,31 +380,228 @@ function AddChannel({ names, onCancel, onSave }: {
 
 // ---------------------------------------------------------------- Command line and launchd
 
+/** Agent apps Lydra offers by name. Any other name works too. */
+const PRESETS: { slug: string; name: string }[] = [
+  { slug: "claude-app", name: "Claude app" },
+  { slug: "claude-cli", name: "Claude CLI" },
+  { slug: "codex", name: "Codex" },
+  { slug: "cursor", name: "Cursor" },
+  { slug: "opencode", name: "OpenCode" },
+];
+
+const dateText = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+/** The agent apps with a token on this Mac. One owner: every view of the list takes it from here. */
+export function useAgentApps() {
+  const [apps, setApps] = useState<AgentApp[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const reload = () => api.hubAgents(null).then((a) => { setApps(a); setError(null); }, (e) => setError(String(e)));
+  useEffect(() => void reload(), []);
+  return { apps, error, reload };
+}
+export type AgentAppsState = ReturnType<typeof useAgentApps>;
+
+/** The Command line page: one list of agent apps shared by the copy picker and the app list. */
+export function CommandLine() {
+  const agents = useAgentApps();
+  return (
+    <>
+      <p className="dim hint">The lydra command lets scripts send notifications and add jobs. Agents use it through MCP; paste the agent setup into their config.</p>
+      <CliButtons agents={agents} />
+      <AgentApps agents={agents} />
+    </>
+  );
+}
+
+/** `CliButtons` with its own list, for views that do not show the apps themselves. */
+export function CliButtonsAlone() {
+  return <CliButtons agents={useAgentApps()} />;
+}
+
 /** The two buttons the empty Notifications view and the Command line page share. */
-export function CliButtons() {
+export function CliButtons({ agents }: { agents: AgentAppsState }) {
+  const { apps, error, reload } = agents;
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [setup, setSetup] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const install = () =>
     api.installCli().then((p) => setResult({ ok: true, text: `Installed at ${p}.` }), (e) => setResult({ ok: false, text: String(e) }));
-  const copy = async () => {
+  const toggle = () => {
+    setResult(null);
+    setSetup(null);
+    setPicking(!picking);
+    if (!picking) void reload();
+  };
+  const copy = async (a: { slug: string; name: string }) => {
+    setBusy(a.slug);
+    let t: string;
     try {
-      const t = await api.agentSetup();
-      setSetup(t);
+      t = await api.agentSetup(a.slug, a.name);
+    } catch (e) {
+      setBusy(null);
+      setResult({ ok: false, text: String(e) });
+      return;
+    }
+    setBusy(null);
+    setPicking(false);
+    setSetup(t);
+    void reload();
+    try {
       await navigator.clipboard.writeText(t);
-      setResult({ ok: true, text: "Agent setup copied." });
+      setResult({ ok: true, text: `Setup for ${a.name} copied. Paste it into ${a.name}'s MCP settings.` });
     } catch {
       setResult({ ok: false, text: "Could not copy. Select the command below and copy it." });
     }
   };
+  // The legacy token is not offered: a new setup always carries --app.
+  const yours = apps?.filter((a) => !a.legacy) ?? [];
+  const fresh = apps ? PRESETS.filter((p) => !apps.some((a) => a.slug === p.slug)) : [];
+  const group = (label: string, list: { slug: string; name: string }[]) => list.length > 0 && (
+    <div role="group" aria-label={label}>
+      <p className="note">{label}</p>
+      <div className="acts">
+        {list.map((a) => (
+          <button key={a.slug} type="button" className="btn" disabled={!!busy} onClick={() => void copy(a)}>
+            {busy === a.slug ? `Setting up ${a.name}…` : a.name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
   return (
     <div className="cli">
       <div className="acts">
         <button type="button" className="btn" onClick={() => void install()}>Install command line tool</button>
-        <button type="button" className="btn" onClick={() => void copy()}>Copy agent setup</button>
+        <button type="button" className="btn" aria-expanded={picking} disabled={!!busy} onClick={toggle}>Copy agent setup</button>
       </div>
+      {picking && (
+        <div className="picker" role="group" aria-label="Which app is this for?">
+          <p className="note">Which app is this for?</p>
+          {error && <p className="result bad" role="alert">{error}</p>}
+          {group("Your apps", yours)}
+          {group("Add and set up", fresh)}
+        </div>
+      )}
       {result && <p className={`result ${result.ok ? "ok" : "bad"}`} role="status">{result.text}</p>}
       {setup && <pre className="log mono">{setup}</pre>}
     </div>
+  );
+}
+
+/** The agent apps with a token on this Mac: add, list and revoke. */
+export function AgentApps({ agents }: { agents: AgentAppsState }) {
+  const { apps, error: loadErr, reload: load } = agents;
+  const [adding, setAdding] = useState(false);
+  const [other, setOther] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const add = async (name: string, slug: string | null) => {
+    setBusy(slug ?? "other");
+    setResult(null);
+    try {
+      await api.hubAddAgent(null, name, slug);
+      setResult({ ok: true, text: `${name} added. Copy its setup next.` });
+      setAdding(false);
+      setOther("");
+    } catch (e) {
+      setResult({ ok: false, text: String(e) });
+    }
+    setBusy(null);
+    void load();
+  };
+  const revoke = async (a: AgentApp) => {
+    setBusy(a.slug);
+    setResult(null);
+    try {
+      await api.hubRevokeAgent(null, a.slug);
+      setResult({ ok: true, text: `${a.name} revoked. It can't reach this hub anymore.` });
+    } catch (e) {
+      setResult({ ok: false, text: String(e) });
+    }
+    setConfirm(null);
+    setBusy(null);
+    void load();
+  };
+  const named = apps?.filter((a) => !a.legacy) ?? [];
+  const legacy = apps?.find((a) => a.legacy);
+  return (
+    <section className="agent-apps" aria-labelledby="agent-apps-h">
+      <h2 id="agent-apps-h" className="group-h">Agent apps</h2>
+      <p className="dim hint">Each app gets its own token. Revoke one to cut off only that app.</p>
+      {loadErr ? (
+        <Callout hot acts={<button type="button" className="btn" onClick={() => void load()}>Try again</button>}>Could not load agent apps: {loadErr}</Callout>
+      ) : !apps ? (
+        <p className="empty">Loading agent apps…</p>
+      ) : (
+        <>
+          {named.length === 0 && (
+            <p className="dim hint">
+              {legacy ? "Add an app per agent, then revoke the legacy token." : "No agent apps yet. Add one so its jobs and notifications show which app sent them."}
+            </p>
+          )}
+          {(named.length > 0 || legacy) && (
+            <ul className="a-list">
+              {[...named, ...(legacy ? [legacy] : [])].map((a) => (
+                <li key={a.slug} className="a-item" data-open={confirm === a.slug || undefined}>
+                  <div className="h-row">
+                    <div className="h-main">
+                      <div className="h-title"><b>{a.name}</b></div>
+                      <div className="a-sub"><span>{a.legacy ? "Shared by every agent set up before 0.3.0" : a.created ? `Added ${dateText(a.created)}` : ""}</span></div>
+                    </div>
+                    {confirm === a.slug ? <span /> : (
+                      <button type="button" className="btn danger" disabled={!!busy} aria-label={`Revoke ${a.name}`} onClick={() => { setConfirm(a.slug); setResult(null); }}>Revoke</button>
+                    )}
+                  {confirm === a.slug && (
+                    <div className="confirm">
+                      <p>
+                        {a.legacy
+                          ? <>Revoke the legacy token? Remote hosts set up with <span className="code">lydra token show</span> stop working. So do scripts that run <span className="code">lydra</span> without <span className="code">--app</span>. Set them up again with an app first.</>
+                          : `Revoke ${a.name}? ${a.name} stops reaching this hub at once. Jobs it added keep running.`}
+                      </p>
+                      <div className="acts">
+                        <button type="button" className="btn" disabled={!!busy} onClick={() => setConfirm(null)}>Cancel</button>
+                        <button type="button" className="btn danger" disabled={!!busy} onClick={() => void revoke(a)}>
+                          {busy === a.slug ? "Revoking…" : a.legacy ? "Revoke legacy token" : `Revoke ${a.name}`}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          {adding ? (
+            <div className="picker">
+              <p className="note">Pick an app or type its name.</p>
+              <div className="acts">
+                {PRESETS.map((p) => {
+                  const have = apps.some((a) => a.slug === p.slug);
+                  return (
+                    <button key={p.slug} type="button" className="btn" disabled={have || !!busy} onClick={() => void add(p.name, p.slug)}>
+                      {busy === p.slug ? "Adding…" : have ? `${p.name} · Added` : p.name}
+                    </button>
+                  );
+                })}
+              </div>
+              <form className="field inline" onSubmit={(e) => { e.preventDefault(); if (other.trim()) void add(other.trim(), null); }}>
+                <input type="text" aria-label="Other app name" placeholder="Other app name" maxLength={40} value={other} onChange={(e) => setOther(e.target.value)} />
+                <button type="submit" className="btn" disabled={!other.trim() || !!busy}>{busy === "other" ? "Adding…" : "Add"}</button>
+              </form>
+              <p className="dim hint">Shown on jobs and notifications this app adds.</p>
+              <div className="acts">
+                <button type="button" className="btn" onClick={() => { setAdding(false); setOther(""); setResult(null); }}>Cancel</button>
+              </div>
+            </div>
+          ) : (
+            <div className="acts"><button type="button" className="btn" onClick={() => { setAdding(true); setResult(null); }}>Add app</button></div>
+          )}
+        </>
+      )}
+      {result && <p className={`result ${result.ok ? "ok" : "bad"}`} role="status">{result.text}</p>}
+    </section>
   );
 }
 

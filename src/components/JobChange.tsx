@@ -1,0 +1,271 @@
+// Added by, pending changes and the owner's edit form for a job row (Jobs tab).
+// States and copy: .claude/samples/hub/structure.md (C1).
+import { Fragment, useState, type ReactNode } from "react";
+import * as api from "../api";
+import { scheduleText, timeText } from "../hub";
+import type { HubJob, JobSpec, Machine, Origin } from "../types";
+
+export const Sub = ({ parts }: { parts: ReactNode[] }) => (
+  <div className="a-sub">
+    {parts.filter((p) => p !== false && p != null && p !== "").map((p, i) => <span key={i}>{p}</span>)}
+  </div>
+);
+
+/** The last folder name of a reported path. */
+const lastSeg = (p: string) => {
+  const t = p.replace(/[\\/]+$/, "");
+  return t === "" ? "/" : (t.split(/[\\/]/).pop() ?? t);
+};
+const clip = (s: string, n = 24) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+/** Who added it: the app from the token. */
+const whoName = (o: Origin | null | undefined, createdBy: string) =>
+  !o ? (createdBy === "owner" ? "you" : "an agent · app not recorded") : o.app === "owner" ? "you" : o.appName;
+
+/** Who added it: the app from the token, then the caller's claims, marked as claims. */
+export function addedParts(o: Origin | null | undefined, createdBy: string, verb = "Added by"): ReactNode[] {
+  return [
+    `${verb} ${whoName(o, createdBy)}`,
+    o && o.app !== "owner" && o.model && <span title={o.model}>says {clip(o.model)}</span>,
+    o && o.app !== "owner" && o.cwd && <span title={o.cwd}>in {clip(lastSeg(o.cwd))}</span>,
+  ];
+}
+
+/** Error texts the bridge sends for a stale job or change: shown as is, without a "Could not" prefix. */
+export const PLAIN_ERRORS = new Set(["This job changed. Check it again.", "This change is gone."]);
+
+/** The message for a failed job action. */
+export const actError = (verb: string, e: unknown) => {
+  const t = String(e);
+  return PLAIN_ERRORS.has(t) ? t : `Could not ${verb}: ${t}`;
+};
+
+/** The detail rows for Added by and the claims the caller reported. */
+export function OriginRows({ o, createdBy }: { o: Origin | null | undefined; createdBy: string }) {
+  const claims: [string, string | undefined, boolean][] = [
+    ["Reported model", o?.model, false],
+    ["Reported folder", o?.cwd, true],
+    ["Reported session", o?.session, true],
+    ["Reported client", o?.client, true],
+  ];
+  return (
+    <>
+      <dt>Added by</dt>
+      <dd>{cap(whoName(o, createdBy))}</dd>
+      {claims.map(([k, v, mono]) => v && (
+        <Fragment key={k}><dt>{k}</dt><dd className={mono ? "mono" : ""}>{v}</dd></Fragment>
+      ))}
+    </>
+  );
+}
+
+export const hasClaims = (o: Origin | null | undefined) => !!o && o.app !== "owner" && !!(o.model || o.cwd || o.session || o.client);
+export const CLAIMS_NOTE = "Model, folder, session and client are what the agent reported. Lydra can't check them.";
+
+const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
+
+export const timeoutText = (s: number) => (s % 60 === 0 ? `${s / 60} min` : `${s} s`);
+
+type DiffLine = { label: string; was: string; now: string; long: boolean } | { label: string; text: string };
+
+/** One line per field a pending change alters. Env shows keys only, never values. */
+export function diffOf(a: JobSpec, b: JobSpec): DiffLine[] {
+  const out: DiffLine[] = [];
+  const line = (label: string, was: string, now: string, long = false) => {
+    if (was !== now) out.push({ label, was, now, long });
+  };
+  line("Schedule", scheduleText(a.schedule), scheduleText(b.schedule));
+  const ca = a.cmd.join(" "), cb = b.cmd.join(" ");
+  line("Command", ca, cb, ca.length + cb.length > 60);
+  line("Working folder", a.cwd ?? "Its own folder", b.cwd ?? "Its own folder", true);
+  line("Timeout", timeoutText(a.timeoutSecs), timeoutText(b.timeoutSecs));
+  const added = Object.keys(b.env).filter((k) => !(k in a.env));
+  const removed = Object.keys(a.env).filter((k) => !(k in b.env));
+  const changed = Object.keys(b.env).filter((k) => k in a.env && a.env[k] !== b.env[k]);
+  const env = [
+    added.length > 0 && `added: ${added.join(", ")}`,
+    removed.length > 0 && `removed: ${removed.join(", ")}`,
+    changed.length > 0 && `changed: ${changed.join(", ")}`,
+  ].filter(Boolean);
+  if (env.length) out.push({ label: "Environment", text: env.join(" · ") });
+  return out;
+}
+
+export function ChangeBlock({ m, j, block, onDone }: {
+  m: Machine;
+  j: HubJob;
+  block: string | null;
+  onDone: (note: string | null, err: string | null) => void;
+}) {
+  const [busy, setBusy] = useState<"approve" | "dismiss" | null>(null);
+  const c = j.change!;
+  const lines = diffOf(j.job, c.job);
+  const act = async (a: "approve" | "dismiss") => {
+    setBusy(a);
+    try {
+      await api.hubChangeAct(m.name, j.job.name, a, c.hash);
+      onDone(a === "approve" ? "Change approved. It applies from the next run." : "Change dismissed. The job didn't change.", null);
+    } catch (e) {
+      onDone(null, actError(`${a} the change`, e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <section className="change" aria-label="Change waiting">
+      <p className="change-h"><b>Change waiting</b></p>
+      <Sub parts={[...addedParts(c.addedBy, "agent", "Requested by"), timeText(c.created)]} />
+      {lines.length === 0 ? <p className="dim note">This change matches the current job.</p> : (
+        <dl className="kv diff">
+          {lines.map((l) => (
+            <Fragment key={l.label}>
+              <dt>{l.label}</dt>
+              {"text" in l ? <dd className="mono">{l.text}</dd>
+                : l.long ? <dd className="mono"><span className="was">Was: {l.was}</span><span className="now">Now: {l.now}</span></dd>
+                : <dd>{l.was} → {l.now}</dd>}
+            </Fragment>
+          ))}
+        </dl>
+      )}
+      {hasClaims(c.addedBy) && <p className="dim note">{CLAIMS_NOTE}</p>}
+      <p className="dim note">
+        {j.job.state === "disabled" ? "This job is off. Approving the change keeps it off." : "The approved version keeps running until you approve this change."}
+      </p>
+      <div className="acts">
+        {lines.length > 0 && (
+          <button type="button" className="btn primary" disabled={!!busy || !!block} title={block ?? undefined} onClick={() => void act("approve")}>
+            {busy === "approve" ? "Approving…" : "Approve change"}
+          </button>
+        )}
+        <button type="button" className="btn" disabled={!!busy || !!block} title={block ?? undefined} onClick={() => void act("dismiss")}>
+          {busy === "dismiss" ? "Dismissing…" : "Dismiss"}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/** The owner's edit of a job. Saving applies at once and drops a waiting change. */
+export function EditForm({ m, j, onDone, onCancel }: { m: Machine; j: HubJob; onDone: (note: string) => void; onCancel: () => void }) {
+  const job = j.job;
+  const [mode, setMode] = useState<"every" | "at">(job.schedule.every ? "every" : "at");
+  const [every, setEvery] = useState(job.schedule.every ?? "1h");
+  const [times, setTimes] = useState((job.schedule.at ?? []).join(", "));
+  const [days, setDays] = useState<number[]>(job.schedule.weekdays ?? []);
+  const [cmd, setCmd] = useState(job.cmd.join("\n"));
+  const [cwd, setCwd] = useState(job.cwd ?? "");
+  const [env, setEnv] = useState(Object.entries(job.env).map(([k, v]) => ({ k, v })));
+  const [mins, setMins] = useState(String(job.timeoutSecs / 60));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const at = times.split(/[,\s]+/).filter(Boolean);
+  const schedule = mode === "every" ? { every: every.trim() } : { at, ...(days.length ? { weekdays: [...days].sort() } : {}) };
+  const argv = cmd.split("\n").map((l) => l.trim()).filter(Boolean);
+  const keys = env.map((e) => e.k.trim());
+  const nextEnv = Object.fromEntries(env.map((e) => [e.k.trim(), e.v]));
+  const secs = Math.round(Number(mins) * 60);
+  const twice = keys.find((k, i) => k && keys.indexOf(k) !== i);
+  const problem =
+    argv.length === 0 ? "Add a command."
+    : mode === "at" && at.length === 0 ? "Add at least one time."
+    : mode === "at" && at.some((t) => !/^\d\d:\d\d$/.test(t)) ? "Enter a time as HH:MM, for example 09:00."
+    : !(secs >= 1) ? "Timeout must be at least 1 s."
+    : keys.some((k) => !k) ? "Enter a variable name."
+    : twice ? `${twice} is listed twice. Keep one.`
+    : null;
+
+  // Only fields that differ go out; the hub merges them into job.json.
+  const patch: Record<string, unknown> = {};
+  if (JSON.stringify(schedule) !== JSON.stringify(job.schedule)) patch.schedule = schedule;
+  if (JSON.stringify(argv) !== JSON.stringify(job.cmd)) patch.cmd = argv;
+  if (cwd.trim() !== (job.cwd ?? "")) patch.cwd = cwd.trim();
+  if (JSON.stringify(nextEnv) !== JSON.stringify(job.env)) {
+    patch.env = nextEnv;
+    const gone = Object.keys(job.env).filter((k) => !(k in nextEnv));
+    if (gone.length) patch.envRemove = gone;
+  }
+  if (secs !== job.timeoutSecs) patch.timeoutSecs = secs;
+  const dirty = Object.keys(patch).length > 0;
+
+  const save = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.hubEditJob(m.name, job.name, patch);
+      onDone(patch.schedule && job.state === "enabled" ? "Job updated. The next run counts from now." : "Job updated.");
+    } catch (e) {
+      setErr(`Could not save: ${e}`);
+      setBusy(false);
+    }
+  };
+  const who = j.change ? (j.change.addedBy?.appName ?? "an agent") : null;
+  const setRow = (i: number, p: Partial<{ k: string; v: string }>) => setEnv(env.map((y, k) => (k === i ? { ...y, ...p } : y)));
+
+  return (
+    <form className="edit" onSubmit={(e) => { e.preventDefault(); if (!problem && dirty) void save(); }}>
+      <fieldset disabled={busy}>
+        <div className="field">
+          <span>Schedule</span>
+          <div className="seg" role="radiogroup" aria-label="Schedule kind">
+            <label><input type="radio" name="kind" checked={mode === "every"} onChange={() => setMode("every")} /> Every</label>
+            <label><input type="radio" name="kind" checked={mode === "at"} onChange={() => setMode("at")} /> At times</label>
+          </div>
+          {mode === "every" ? (
+            <input type="text" aria-label="Interval" value={every} onChange={(e) => setEvery(e.target.value)} placeholder="30m, 4h or 1d" />
+          ) : (
+            <>
+              <input type="text" aria-label="Times" value={times} onChange={(e) => setTimes(e.target.value)} placeholder="09:00, 18:00" />
+              <div className="days">
+                {DAYS.map((d, i) => (
+                  <button key={d} type="button" className="btn chip" aria-pressed={days.includes(i + 1)}
+                    onClick={() => setDays(days.includes(i + 1) ? days.filter((x) => x !== i + 1) : [...days, i + 1])}>{d}</button>
+                ))}
+              </div>
+              <span className="dim">No days picked means every day.</span>
+            </>
+          )}
+        </div>
+        <label className="field">
+          <span>Command</span>
+          <textarea className="mono" rows={Math.min(8, Math.max(2, argv.length + 1))} value={cmd} onChange={(e) => setCmd(e.target.value)} />
+          <span className="dim">One argument per line. Lydra runs it without a shell.</span>
+        </label>
+        <label className="field">
+          <span>Working folder</span>
+          <input type="text" className="mono" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="/Users/you/project" />
+          <span className="dim">Leave empty to use the job's own folder in the hub store.</span>
+        </label>
+        <div className="field">
+          <span>Environment</span>
+          {env.length > 0 && (
+            <div className="env-rows">
+              {env.map((e, i) => (
+                <div key={i} className="env-row">
+                  <input type="text" className="mono" aria-label="Name" placeholder="NAME" value={e.k} onChange={(x) => setRow(i, { k: x.target.value })} />
+                  <input type="text" className="mono" aria-label="Value" placeholder="value" value={e.v} onChange={(x) => setRow(i, { v: x.target.value })} />
+                  <button type="button" className="btn" onClick={() => setEnv(env.filter((_, k) => k !== i))}>Remove</button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div><button type="button" className="btn" onClick={() => setEnv([...env, { k: "", v: "" }])}>Add variable</button></div>
+        </div>
+        <label className="field inline">
+          <span>Timeout</span>
+          <input type="number" min={0} step="any" className="mins" value={mins} onChange={(e) => setMins(e.target.value)} />
+          <span>min</span>
+        </label>
+      </fieldset>
+      {job.state === "pending" && <p className="dim note">Saving updates what you approve. Check the job again before approving.</p>}
+      {who && <p className="warn-text note">Saving drops the change {who} asked for.</p>}
+      {(err || (dirty && problem)) && <p className="error">{err ?? problem}</p>}
+      <div className="acts">
+        <button type="submit" className="btn primary" disabled={busy || !dirty || !!problem}>{busy ? "Saving…" : who ? "Save and drop change" : "Save"}</button>
+        <button type="button" className="btn" disabled={busy} onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
+  );
+}

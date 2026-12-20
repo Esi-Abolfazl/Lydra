@@ -67,7 +67,7 @@ pub async fn deliver(
         }
         Kind::Webhook => {
             let url = ch.url.as_deref().ok_or("no-url")?;
-            let body = serde_json::to_string(e).map_err(|_| "body".to_string())?;
+            let body = serde_json::to_string(&Entry { added_by: None, ..e.clone() }).map_err(|_| "body".to_string())?;
             let mut req = http
                 .post(url)
                 .header("content-type", "application/json")

@@ -260,13 +260,6 @@ pub fn install_cli(app: AppHandle) -> Result<String, String> {
     crate::cli_install::install_cli(&home, &exe).map(|p| p.display().to_string())
 }
 
-/// The MCP and AGENTS.md text that connects an agent to the hub.
-#[tauri::command]
-pub fn agent_setup(app: AppHandle) -> Result<String, String> {
-    let home = app.path().home_dir().map_err(|_| "no home folder".to_string())?;
-    Ok(hub::setup::agent_setup(&hub::setup::cli_path(&home)))
-}
-
 /// Whether lydrad is registered and running as a login agent.
 #[tauri::command]
 pub fn daemon_status() -> crate::daemon::DaemonState {

@@ -23,8 +23,18 @@ pub enum Op {
     /// Notifications after `after` (all when unset), newest last.
     History { host: Option<String>, after: Option<String> },
     Jobs { host: Option<String> },
-    /// `approve`, `enable`, `disable`, `run`, `stop` or `remove`.
-    JobAct { host: Option<String>, name: String, act: String },
+    /// `approve`, `enable`, `disable`, `run`, `stop` or `remove`. `approve` carries the spec hash the owner reviewed.
+    JobAct { host: Option<String>, name: String, act: String, spec_hash: Option<String> },
+    /// An owner edit: a `PUT /v1/jobs/{n}` patch. It applies at once and drops a waiting change.
+    EditJob { host: Option<String>, name: String, patch: Value },
+    /// `approve` (with the change hash the owner reviewed) or `dismiss` a pending change.
+    ChangeAct { host: Option<String>, name: String, act: String, change_hash: Option<String> },
+    /// Agent apps with a token on `host`.
+    Agents { host: Option<String> },
+    AddAgent { host: Option<String>, name: String, slug: Option<String> },
+    RevokeAgent { host: Option<String>, slug: String },
+    /// This Mac only: creates the app's token when missing, then returns its MCP setup text.
+    AgentSetup { slug: String, name: String },
     JobLog { host: Option<String>, name: String },
     Config { host: Option<String> },
     SetConfig { host: Option<String>, config: Value },
@@ -114,7 +124,7 @@ mod imp {
 
     fn client(host: &Option<String>) -> Result<Client, String> {
         match host {
-            None => Client::local(&local_store()?, true).map_err(|e| msg(&e)),
+            None => Client::local(&local_store()?, &hub::client::Who::Owner).map_err(|e| msg(&e)),
             Some(name) => {
                 let all = hosts::load()?;
                 let h = all.iter().find(|h| &h.name == name).ok_or_else(|| format!("No machine named {name}."))?;
@@ -130,10 +140,16 @@ mod imp {
             ClientErr::Pin => "The machine presented a different certificate. Lydra stopped talking to it.".into(),
             ClientErr::Status(401, _) => "The machine refused this token.".into(),
             ClientErr::Status(403, _) => "This needs the machine's owner token.".into(),
-            ClientErr::Status(404, _) => "That job no longer exists.".into(),
             ClientErr::Status(409, k) if k == "not-enabled" => "Approve or enable the job first.".into(),
             ClientErr::Status(409, k) if k == "already-running" => "The job is already running.".into(),
             ClientErr::Status(409, k) if k == "not-running" => "The job is not running.".into(),
+            ClientErr::Status(409, k) if k == "changed" => "This job changed. Check it again.".into(),
+            ClientErr::Status(409, k) if k == "pending" => "Approve the job first.".into(),
+            ClientErr::Status(400, k) if k == "invalid-name" => "Use 1 to 40 characters.".into(),
+            ClientErr::Status(400, k) if k == "invalid-slug" => "Use at least one letter or digit in the name.".into(),
+            ClientErr::Status(404, k) if k == "no-change" => "This change is gone.".into(),
+            ClientErr::Status(404, k) if k == "no-such-app" => "That app has no token.".into(),
+            ClientErr::Status(404, _) => "That job no longer exists.".into(),
             ClientErr::Status(c, k) => format!("The machine answered {c} ({k})."),
             ClientErr::Net(k) if k == "timeout" => "The machine did not answer in time.".into(),
             ClientErr::Net(k) => format!("Could not reach the machine ({k})."),
@@ -230,6 +246,12 @@ mod imp {
 
     pub async fn run(app: &AppHandle, op: Op) -> Result<Value, String> {
         let e = |e: ClientErr| msg(&e);
+        // A lydrad older than 0.3.0 has no edit or change routes: 405, or 404 with no error code.
+        let edit = |e: ClientErr| match e {
+            ClientErr::Status(405, _) => "Update lydrad on this machine to 0.3.0 to edit jobs.".to_string(),
+            ClientErr::Status(404, k) if k == "error" => "Update lydrad on this machine to 0.3.0 to edit jobs.".to_string(),
+            e => msg(&e),
+        };
         match op {
             Op::Machines => {
                 let saved = hosts::load().unwrap_or_default();
@@ -245,17 +267,65 @@ mod imp {
             }
             Op::History { host, after } => client(&host)?.history_after(after.as_deref()).await.map_err(e),
             Op::Jobs { host } => client(&host)?.job_list().await.map_err(e),
-            Op::JobAct { host, name, act } => {
+            Op::JobAct { host, name, act, spec_hash } => {
                 let c = client(&host)?;
+                hub::client::seg(&name).map_err(e)?;
                 let path = |a: &str| format!("/v1/jobs/{name}/{a}");
-                if !hub::jobs::valid_name(&name) {
-                    return Err("invalid job name".into());
-                }
                 match act.as_str() {
-                    "approve" | "enable" | "disable" | "run" | "stop" => c.post(&path(&act), json!({})).await.map_err(e),
+                    "approve" => {
+                        let h = spec_hash.ok_or("Update lydrad on this machine to 0.3.0 to approve jobs.")?;
+                        c.post(&path("approve"), json!({ "specHash": h })).await.map_err(e)
+                    }
+                    "enable" | "disable" | "run" | "stop" => c.post(&path(&act), json!({})).await.map_err(e),
                     "remove" => c.job_remove(&name).await.map_err(e),
                     _ => Err("unknown action".into()),
                 }
+            }
+            Op::EditJob { host, name, patch } => {
+                hub::client::seg(&name).map_err(e)?;
+                client(&host)?.put(&format!("/v1/jobs/{name}"), patch).await.map_err(edit)
+            }
+            Op::ChangeAct { host, name, act, change_hash } => {
+                hub::client::seg(&name).map_err(e)?;
+                let c = client(&host)?;
+                match act.as_str() {
+                    "approve" => {
+                        let h = change_hash.ok_or("Reload the job and approve again.")?;
+                        c.post(&format!("/v1/jobs/{name}/change/approve"), json!({ "changeHash": h })).await.map_err(edit)
+                    }
+                    "dismiss" => c.delete(&format!("/v1/jobs/{name}/change")).await.map_err(edit),
+                    _ => Err("unknown action".into()),
+                }
+            }
+            Op::Agents { host } => client(&host)?.get("/v1/agents").await.map_err(e),
+            Op::AddAgent { host, name, slug } => {
+                // The token in the reply is for a remote setup; the window never shows or keeps it.
+                let mut r = client(&host)?.post("/v1/agents", json!({ "name": name, "slug": slug })).await.map_err(|x| match x {
+                    ClientErr::Status(409, k) if k == "exists" => "An app with this name is already on the list.".to_string(),
+                    x => msg(&x),
+                })?;
+                if let Some(o) = r.as_object_mut() {
+                    o.remove("token");
+                }
+                Ok(r)
+            }
+            Op::RevokeAgent { host, slug } => {
+                if !hub::jobs::valid_name(&slug) {
+                    return Err("invalid app".into());
+                }
+                client(&host)?.delete(&format!("/v1/agents/{slug}")).await.map_err(e)
+            }
+            Op::AgentSetup { slug, name } => {
+                if !hub::jobs::valid_name(&slug) {
+                    return Err("invalid app".into());
+                }
+                let c = client(&None)?;
+                match c.post("/v1/agents", json!({ "name": name, "slug": slug })).await {
+                    Ok(_) | Err(ClientErr::Status(409, _)) => {}
+                    Err(x) => return Err(msg(&x)),
+                }
+                let home = app.path().home_dir().map_err(|_| "no home folder")?;
+                Ok(json!(hub::setup::agent_setup(&hub::setup::cli_path(&home), &slug)))
             }
             Op::JobLog { host, name } => client(&host)?.job_log(&name, Some(20)).await.map_err(e),
             Op::Config { host } => client(&host)?.get("/v1/config").await.map_err(e),

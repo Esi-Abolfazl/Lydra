@@ -59,12 +59,14 @@ sudo apt install ./Lydra_*_Linux_x64.deb
 The window has four tabs: Accounts, Notifications, Jobs and Sessions. `lydrad`, a background service, does the work, so notifications and jobs keep going when the window is closed.
 
 - **Notifications**: what your scripts and agents sent, newest first. Click "Show in Finder" on a notification that names a file to reveal it. "Mark all read" clears the count in the menu bar. With more than one machine, a menu at the top picks one machine or all.
-- **Jobs**: commands that run on a schedule. A job an agent adds waits under "Needs approval" until you click "Approve and enable". Open a job to see its command, schedule and the last 20 lines of its log.
+- **Jobs**: commands that run on a schedule. A job an agent adds waits under "Needs approval" until you click "Approve and enable". Open a job to see its command, schedule, who added it and the last 20 lines of its log. "Edit" changes a job at once.
+  - When an agent changes a job you already approved, the job shows "Change waiting" with what would change. The approved version keeps running until you click "Approve change" or "Dismiss".
+  - "Added by" names the agent app from its token. The model, folder and session next to it are what the agent reported; Lydra cannot check them.
 - **Sessions**: the Claude Code sessions running on this Mac. Stop asks first, then sends the session a stop signal.
 - **Settings** (gear) holds the hub pages:
   - Machines: this Mac and the machines you added, with their state. "Add a machine" checks the machine's certificate fingerprint for you.
-  - Channels: where notifications go (desktop, Telegram, webhook). Tokens are stored on the machine and never shown again.
-  - Command line and agents: installs the `lydra` command and copies the agent setup.
+  - Channels: where notifications go (desktop, Telegram, webhook). Tokens are stored on the machine and never shown again. Webhooks do not carry Added by.
+  - Command line and agents: installs the `lydra` command, copies the setup for one agent app, and lists the agent apps. Each app has its own token; "Revoke" cuts off only that app.
   - launchd jobs: pick existing launchd jobs to show under Jobs. Lydra can start and stop them. It never edits, loads or removes them.
 
 The first launch installs lydrad as a login item. If you turn it off in System Settings, Login Items, Lydra leaves it off and says so.
@@ -75,28 +77,34 @@ The `lydra` command sends notifications and adds background jobs. Agents call it
 
 Install it from the Lydra window: Settings, "Command line and agents", "Install command line tool". The action links `~/.local/bin/lydra` to the tool inside the app.
 
-Connect an agent with one of these:
+Connect an agent app: Settings, "Command line and agents", "Copy agent setup", then pick the app. Lydra creates the app's token and copies its MCP command, for example:
 
 ```bash
-claude mcp add --scope user lydra -- ~/.local/bin/lydra mcp
-codex mcp add lydra -- ~/.local/bin/lydra mcp
-cursor --add-mcp "{\"name\":\"lydra\",\"command\":\"$HOME/.local/bin/lydra\",\"args\":[\"mcp\"]}"
+claude mcp add --scope user lydra -- ~/.local/bin/lydra mcp --app claude-cli
+codex mcp add lydra -- ~/.local/bin/lydra mcp --app codex
 ```
 
-Put these lines in an agent's `AGENTS.md`:
+The Claude app and the Claude CLI share one MCP entry, so the last one you add wins.
 
-- Send notifications with `lydra notify --source <project>.<what> TITLE MESSAGE`.
-- Add background jobs with `lydra job add ...`. They stay pending until the owner approves them in the Lydra window.
+The copied text ends with lines for the agent's `AGENTS.md`:
+
+- Send notifications with `lydra --app <app> --by <model> notify --source <project>.<what> TITLE MESSAGE`.
+- Add jobs with `lydra --app <app> job add ...` and change them with `lydra --app <app> job edit ...`. They wait until the owner approves them in the Lydra window.
 - Never read Lydra's token files.
+
+Without `--app`, `lydra` uses `LYDRA_APP`, then the Claude app's token when it runs inside the Claude app, then the legacy agent token (`agent.token`). Scripts set up before 0.3.0 keep working on the legacy token until you revoke it.
 
 Commands:
 
 ```text
-lydra [--host H] notify | job add|list|run|stop|log|remove | status | host add|list|remove | token show | mcp
+lydra [--host H | --app APP] [--by MODEL] notify | job add|edit|list|run|stop|log|remove | status | host add|list|remove | token show | mcp
 ```
 
 - `notify [--source S] [--open PATH] TITLE [MESSAGE]` sends a notification.
 - `job add --name N (--every 30m | --at HH:MM) ... -- CMD` adds a job. The owner approves it before it runs.
+- `job edit N [--every ... | --at ...] [--cwd DIR] [--env K=V] [--unset-env K] [--timeout SECS] [-- CMD]` changes a job. On an approved job the change waits for the owner; the approved version keeps running.
+- `--app APP` uses that agent app's token on this Mac. `--by MODEL` (or `LYDRA_MODEL`) names the model you run as; the owner sees it as a claim.
+- `token show [--app APP]` prints the legacy agent token, or that app's, for `host add` on another machine.
 - `host add NAME URL` saves another machine. It asks for the token (or reads it from stdin). Compare its fingerprint with `lydra token show --fingerprint` on that machine.
 - `--host H` runs a command on a saved machine.
 - `lydra status` shows the hub status. The accounts table stays in `lydra-status`.

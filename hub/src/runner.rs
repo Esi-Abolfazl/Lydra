@@ -105,7 +105,7 @@ async fn run(hub: &Arc<Hub>, job: &Job, mut rx: mpsc::UnboundedReceiver<Reason>)
     let log = |m: &str| {
         let _ = RotatingLog { path: log_path.clone(), max_bytes: LOG_MAX }.line(now_secs(), &format!("[lydrad] {m}"));
     };
-    let started = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let started = crate::auth::now();
     hub.update_state(name, |s| {
         s.last_run_at = Some(started);
         s.interrupted = false;
@@ -129,7 +129,7 @@ async fn run(hub: &Arc<Hub>, job: &Job, mut rx: mpsc::UnboundedReceiver<Reason>)
     });
     if let Some(msg) = fail {
         let _ = hub
-            .notify(&format!("job.{name}"), &format!("{name} failed"), &msg, None)
+            .notify(&format!("job.{name}"), &format!("{name} failed"), &msg, None, None)
             .await;
     }
 }

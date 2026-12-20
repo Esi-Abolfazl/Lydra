@@ -1,16 +1,16 @@
 //! The HTTP API (Contract, `/v1`). One router serves the unix socket and, when enabled,
 //! HTTPS. Every request needs a bearer token, the socket included. Errors carry a fixed
 //! kind; nothing from a request is echoed or logged.
-use crate::auth::{self, Scope};
+use crate::auth::{self, Origin, Scope};
 use crate::config::Config;
 use crate::core::Hub;
 use crate::history;
-use crate::jobs::{self, Job, JobState, RunState, Schedule};
+use crate::jobs::{self, Change, Job, JobState, RunState, Schedule};
 use crate::runner::{self, Reason};
 use crate::scheduler;
 use axum::body::Bytes;
 use axum::extract::{Extension, Path, Query, Request, State};
-use axum::http::{header::AUTHORIZATION, StatusCode};
+use axum::http::{header::AUTHORIZATION, HeaderMap, StatusCode};
 use axum::middleware::{from_fn, from_fn_with_state, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
@@ -53,8 +53,12 @@ fn parse<T: DeserializeOwned>(b: &Bytes) -> Result<T, ApiErr> {
 
 pub fn router(hub: Arc<Hub>) -> Router {
     let owner = Router::new()
-        .route("/v1/jobs/{n}/approve", post(enable))
+        .route("/v1/jobs/{n}/approve", post(approve))
         .route("/v1/jobs/{n}/enable", post(enable))
+        .route("/v1/jobs/{n}/change/approve", post(approve_change))
+        .route("/v1/jobs/{n}/change", delete(dismiss_change))
+        .route("/v1/agents", get(list_agents).post(add_agent))
+        .route("/v1/agents/{slug}", delete(revoke_agent))
         .route("/v1/jobs/{n}/disable", post(disable))
         .route("/v1/jobs/{n}", delete(remove))
         .route("/v1/config", get(get_config).put(put_config))
@@ -66,6 +70,7 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .route("/v1/notify", post(notify))
         .route("/v1/history", get(history_after))
         .route("/v1/jobs", get(list_jobs).post(add_job))
+        .route("/v1/jobs/{n}", put(edit_job))
         .route("/v1/jobs/{n}/log", get(job_log))
         .route("/v1/jobs/{n}/run", post(run_job))
         .route("/v1/jobs/{n}/stop", post(stop_job))
@@ -81,18 +86,53 @@ async fn authenticate(State(hub): State<Arc<Hub>>, mut req: Request, next: Next)
         .get(AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
-    let scope = tok.and_then(|t| auth::scope_of(&hub.secrets.read().unwrap(), t));
-    match scope {
-        Some(s) => {
+    let found = tok.and_then(|t| {
+        let sec = hub.secrets.read().unwrap();
+        let scope = auth::scope_of(&sec, t)?;
+        let o = origin(req.headers(), &scope, &sec);
+        Some((scope, o))
+    });
+    match found {
+        Some((s, o)) => {
             req.extensions_mut().insert(s);
+            req.extensions_mut().insert(o);
             next.run(req).await
         }
         None => ApiErr::new(StatusCode::UNAUTHORIZED, "unauthorized").into_response(),
     }
 }
 
+fn is_uuid(v: &str) -> bool {
+    v.len() == 36
+        && v.char_indices().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == '-' } else { c.is_ascii_hexdigit() })
+}
+
+/// Added by for this request. The app comes from the token only; every reported part that
+/// fails its check is dropped (ADR 0002). Header values that are not visible ASCII are dropped too.
+fn origin(h: &HeaderMap, scope: &Scope, sec: &crate::secrets::Secrets) -> Origin {
+    let get = |k: &str, max: usize, ok: &dyn Fn(&str) -> bool| {
+        h.get(k)
+            .and_then(|v| v.to_str().ok())
+            .filter(|v| !v.is_empty() && v.chars().count() <= max && v.chars().all(|c| !c.is_control()) && ok(v))
+            .map(String::from)
+    };
+    let (app, app_name) = match scope {
+        Scope::Owner => ("owner".to_string(), "Owner".to_string()),
+        Scope::Agent { app } => (app.clone(), auth::app_name(sec, app)),
+    };
+    Origin {
+        app,
+        app_name,
+        session: get("lydra-session", 36, &is_uuid),
+        entrypoint: get("lydra-entrypoint", 32, &|_| true),
+        cwd: get("lydra-cwd", 512, &|v| v.starts_with('/')),
+        model: get("lydra-model", 40, &|_| true),
+        client: get("lydra-client", 64, &|_| true),
+    }
+}
+
 async fn require_owner(Extension(s): Extension<Scope>, req: Request, next: Next) -> Response {
-    if s == Scope::Owner {
+    if s.is_owner() {
         next.run(req).await
     } else {
         ApiErr::new(StatusCode::FORBIDDEN, "owner-only").into_response()
@@ -103,7 +143,7 @@ async fn status(State(hub): State<Arc<Hub>>, Extension(scope): Extension<Scope>)
     Ok(Json(json!({
         "host": hub.host,
         // The window shows owner actions only when its token can do them.
-        "scope": if scope == Scope::Owner { "owner" } else { "agent" },
+        "scope": if scope.is_owner() { "owner" } else { "agent" },
         "version": crate::VERSION,
         "apiVersion": 1,
         "uptime": hub.started.elapsed().as_secs(),
@@ -126,7 +166,7 @@ pub fn valid_source(s: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-'))
 }
 
-async fn notify(State(hub): State<Arc<Hub>>, body: Bytes) -> Res {
+async fn notify(State(hub): State<Arc<Hub>>, Extension(o): Extension<Origin>, body: Bytes) -> Res {
     let r: NotifyReq = parse(&body)?;
     let max = |s: &str, n: usize| s.chars().count() <= n;
     if !valid_source(&r.source)
@@ -137,7 +177,7 @@ async fn notify(State(hub): State<Arc<Hub>>, body: Bytes) -> Res {
         return Err(bad("invalid-notification"));
     }
     let e = hub
-        .notify(&r.source, &r.title, &r.message, r.open_path)
+        .notify(&r.source, &r.title, &r.message, r.open_path, Some(o))
         .await
         .map_err(|_| internal())?;
     Ok(Json(serde_json::to_value(e).map_err(|_| internal())?))
@@ -154,9 +194,9 @@ async fn history_after(State(hub): State<Arc<Hub>>, Query(q): Query<HistQ>) -> R
 }
 
 /// A job as JSON. The agent token sees env keys only: values can hold secrets.
-fn job_json(j: &Job, scope: Scope) -> Value {
+fn job_json(j: &Job, scope: &Scope) -> Value {
     let mut v = json!(j);
-    if scope == Scope::Agent {
+    if !scope.is_owner() {
         if let Some(env) = v["env"].as_object_mut() {
             env.values_mut().for_each(|x| *x = json!("***"));
         }
@@ -167,10 +207,13 @@ fn job_json(j: &Job, scope: Scope) -> Value {
 async fn list_jobs(State(hub): State<Arc<Hub>>, Extension(scope): Extension<Scope>) -> Res {
     let v: Vec<Value> = Job::list(&hub.store)
         .into_iter()
-        .map(|j| {
+        .map(|(j, spec_hash)| {
             let run = RunState::load(&hub.store, &j.name);
             let running = hub.runs.running(&j.name);
-            json!({ "job": job_json(&j, scope), "run": run, "running": running })
+            let change = Change::load(&hub.store, &j.name).map(|(c, hash)| {
+                json!({ "job": job_json(&c.job, &scope), "addedBy": c.added_by, "created": c.created, "hash": hash })
+            });
+            json!({ "job": job_json(&j, &scope), "specHash": spec_hash, "change": change, "run": run, "running": running })
         })
         .collect();
     Ok(Json(json!(v)))
@@ -193,10 +236,11 @@ struct NewJob {
 async fn add_job(
     State(hub): State<Arc<Hub>>,
     Extension(scope): Extension<Scope>,
+    Extension(origin): Extension<Origin>,
     body: Bytes,
 ) -> Res {
     let b: NewJob = parse(&body)?;
-    let owner = scope == Scope::Owner;
+    let owner = scope.is_owner();
     let job = Job {
         v: 1,
         name: b.name,
@@ -208,6 +252,7 @@ async fn add_job(
         // The gate (ADR 0002): only an owner token may create a job that can run.
         state: if owner { b.state.unwrap_or(JobState::Pending) } else { JobState::Pending },
         created_by: if owner { "owner" } else { "agent" }.into(),
+        added_by: Some(origin),
     };
     job.validate().map_err(|m| ApiErr(StatusCode::BAD_REQUEST, m))?;
     std::fs::create_dir_all(hub.store.jobs_dir()).map_err(|_| internal())?;
@@ -218,7 +263,10 @@ async fn add_job(
         let dir = hub.store.job_dir(&job.name);
         match std::fs::create_dir(&dir) {
             Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && !dir.join("job.json").exists() => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && !dir.join("job.json").exists() => {
+                // A change left in the folder belongs to the old job, never to this one.
+                Change::remove(&hub.store, &job.name).map_err(|_| internal())?;
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 return Err(ApiErr::new(StatusCode::CONFLICT, "exists"))
             }
@@ -236,12 +284,12 @@ async fn add_job(
         let msg = format!("{} added {}. Open Jobs in Lydra to review it.", if owner { "A client" } else { "An agent" }, job.name);
         let h = hub.clone();
         tokio::spawn(async move {
-            let _ = h.notify("lydrad", "New job waiting for approval", &msg, None).await;
+            let _ = h.notify("lydrad", "New job waiting for approval", &msg, None, None).await;
         });
     }
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
     let warning = jobs::protected_warning(&job, &home);
-    let mut out = json!({ "job": job_json(&job, scope) });
+    let mut out = json!({ "job": job_json(&job, &scope) });
     if let Some(w) = warning {
         out["warning"] = json!(w);
     }
@@ -289,14 +337,249 @@ async fn stop_job(State(hub): State<Arc<Hub>>, Path(n): Path<String>) -> Res {
     Ok(Json(json!({ "stopping": true })))
 }
 
+fn conflict(kind: &str) -> ApiErr {
+    ApiErr::new(StatusCode::CONFLICT, kind)
+}
+
+/// Turns a disabled job back on. A pending job goes through `approve`, which binds to the spec
+/// the owner reviewed.
 async fn enable(State(hub): State<Arc<Hub>>, Path(n): Path<String>) -> Res {
     let _g = hub.jobs.lock().unwrap();
-    let mut job = load(&hub, &n)?;
+    let job = load(&hub, &n)?;
+    if job.state == JobState::Pending {
+        return Err(conflict("pending"));
+    }
+    turn_on(&hub, job)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApproveReq {
+    spec_hash: String,
+}
+
+/// Approves the spec the owner reviewed: the hash is checked under the same lock as every
+/// job write, so an edit between review and approve gets a 409 (ADR 0002).
+async fn approve(State(hub): State<Arc<Hub>>, Path(n): Path<String>, body: Bytes) -> Res {
+    let r: ApproveReq = parse(&body)?;
+    let _g = hub.jobs.lock().unwrap();
+    let (job, hash) = Job::load_hashed(&hub.store, &n).ok_or_else(|| ApiErr::new(StatusCode::NOT_FOUND, "no-such-job"))?;
+    if hash != r.spec_hash {
+        return Err(conflict("changed"));
+    }
+    turn_on(&hub, job)
+}
+
+/// A timeout or env edit keeps `nextRunAt`; only a new schedule counts from now.
+/// Call with `hub.jobs` held.
+fn rearm_if_moved(hub: &Hub, cur: &Job, next: &Job) {
+    if next.state == JobState::Enabled && next.schedule != cur.schedule {
+        scheduler::arm(hub, next);
+    }
+}
+
+/// Call with `hub.jobs` held.
+fn turn_on(hub: &Hub, mut job: Job) -> Res {
     job.state = JobState::Enabled;
     job.save(&hub.store).map_err(|_| internal())?;
     // Count from now, so a job off for a week does not fire the moment it is enabled.
-    scheduler::arm(&hub, &job);
+    scheduler::arm(hub, &job);
     Ok(Json(json!({ "job": job })))
+}
+
+/// `PUT /v1/jobs/{n}`: a patch. Agents never see env values, so the server merges.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct JobPatch {
+    schedule: Option<Schedule>,
+    cmd: Option<Vec<String>>,
+    /// An empty string clears it.
+    cwd: Option<String>,
+    env: Option<BTreeMap<String, String>>,
+    env_remove: Option<Vec<String>>,
+    timeout_secs: Option<u64>,
+}
+
+impl JobPatch {
+    fn is_empty(&self) -> bool {
+        self.schedule.is_none()
+            && self.cmd.is_none()
+            && self.cwd.is_none()
+            && self.env.is_none()
+            && self.env_remove.is_none()
+            && self.timeout_secs.is_none()
+    }
+
+    fn apply(self, cur: &Job) -> Job {
+        let mut j = cur.clone();
+        if let Some(s) = self.schedule {
+            j.schedule = s;
+        }
+        if let Some(c) = self.cmd {
+            j.cmd = c;
+        }
+        if let Some(c) = self.cwd {
+            j.cwd = (!c.is_empty()).then_some(c);
+        }
+        for k in self.env_remove.unwrap_or_default() {
+            j.env.remove(&k);
+        }
+        j.env.extend(self.env.unwrap_or_default());
+        if let Some(t) = self.timeout_secs {
+            j.timeout_secs = t;
+        }
+        j
+    }
+}
+
+/// An owner edit, or an agent edit on a pending job, writes `job.json`. An agent edit on an
+/// approved job writes only `change.json`; the approved spec keeps running (ADR 0002).
+async fn edit_job(
+    State(hub): State<Arc<Hub>>,
+    Extension(scope): Extension<Scope>,
+    Extension(origin): Extension<Origin>,
+    Path(n): Path<String>,
+    body: Bytes,
+) -> Res {
+    let p: JobPatch = parse(&body)?;
+    if p.is_empty() {
+        return Err(bad("empty-edit"));
+    }
+    let (applied, job) = {
+        // Load, state check and write under one guard: an approve cannot slip in between.
+        let _g = hub.jobs.lock().unwrap();
+        let (cur, base) = Job::load_hashed(&hub.store, &n).ok_or_else(|| ApiErr::new(StatusCode::NOT_FOUND, "no-such-job"))?;
+        let next = p.apply(&cur);
+        next.validate().map_err(|m| ApiErr(StatusCode::BAD_REQUEST, m))?;
+        if scope.is_owner() || cur.state == JobState::Pending {
+            let mut next = next;
+            if !scope.is_owner() {
+                next.added_by = Some(origin.clone());
+            }
+            next.save(&hub.store).map_err(|_| internal())?;
+            if scope.is_owner() {
+                // The change was built on the old spec.
+                Change::remove(&hub.store, &n).map_err(|_| internal())?;
+            }
+            rearm_if_moved(&hub, &cur, &next);
+            (true, next)
+        } else {
+            let c = Change { v: 1, job: next, added_by: Some(origin.clone()), base_hash: base, created: auth::now() };
+            c.save(&hub.store).map_err(|_| internal())?;
+            (false, c.job)
+        }
+    };
+    if !applied {
+        let msg = format!("{} asks to change {}. Open Jobs in Lydra to review it.", origin.app_name, job.name);
+        let h = hub.clone();
+        tokio::spawn(async move {
+            let _ = h.notify("lydrad", "Change waiting for approval", &msg, None, None).await;
+        });
+    }
+    let result = match (applied, job.state) {
+        (false, _) => "waiting",
+        (true, JobState::Pending) => "pending",
+        (true, _) => "applied",
+    };
+    Ok(Json(json!({ "result": result, "job": job_json(&job, &scope) })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChangeReq {
+    change_hash: String,
+}
+
+/// Copies the reviewed change into `job.json`, keeping the job's state. Both the change and
+/// the spec it was made from must still be the ones the owner saw.
+async fn approve_change(State(hub): State<Arc<Hub>>, Path(n): Path<String>, body: Bytes) -> Res {
+    let r: ChangeReq = parse(&body)?;
+    let job = {
+        let _g = hub.jobs.lock().unwrap();
+        let (cur, spec) = Job::load_hashed(&hub.store, &n).ok_or_else(|| ApiErr::new(StatusCode::NOT_FOUND, "no-such-job"))?;
+        let (c, hash) = Change::load(&hub.store, &n).ok_or_else(|| ApiErr::new(StatusCode::NOT_FOUND, "no-change"))?;
+        if hash != r.change_hash || spec != c.base_hash {
+            return Err(conflict("changed"));
+        }
+        let job = Job { name: cur.name.clone(), state: cur.state, created_by: cur.created_by.clone(), added_by: cur.added_by.clone(), ..c.job };
+        job.save(&hub.store).map_err(|_| internal())?;
+        Change::remove(&hub.store, &n).map_err(|_| internal())?;
+        rearm_if_moved(&hub, &cur, &job);
+        job
+    };
+    Ok(Json(json!({ "job": job })))
+}
+
+async fn dismiss_change(State(hub): State<Arc<Hub>>, Path(n): Path<String>) -> Res {
+    let _g = hub.jobs.lock().unwrap();
+    load(&hub, &n)?;
+    if !Change::remove(&hub.store, &n).map_err(|_| internal())? {
+        return Err(ApiErr::new(StatusCode::NOT_FOUND, "no-change"));
+    }
+    Ok(Json(json!({ "dismissed": true })))
+}
+
+/// The agent apps with a token. No hashes.
+async fn list_agents(State(hub): State<Arc<Hub>>) -> Res {
+    let s = hub.secrets.read().unwrap();
+    let mut v: Vec<Value> = s
+        .tokens
+        .agents
+        .iter()
+        .map(|(slug, t)| json!({ "slug": slug, "name": t.name, "created": t.created }))
+        .collect();
+    if s.tokens.agent.is_some() {
+        v.push(json!({ "slug": auth::LEGACY, "name": auth::LEGACY_NAME, "legacy": true }));
+    }
+    Ok(Json(json!(v)))
+}
+
+#[derive(Deserialize)]
+struct NewAgent {
+    name: String,
+    #[serde(default)]
+    slug: Option<String>,
+}
+
+/// A slug from a display name: lowercase letters and digits, other runs become one `-`.
+fn slug_of(name: &str) -> String {
+    let mut s = String::new();
+    for c in name.trim().to_lowercase().chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            s.push(c);
+        } else if !s.is_empty() && !s.ends_with('-') {
+            s.push('-');
+        }
+    }
+    s.trim_end_matches('-').chars().take(40).collect::<String>().trim_end_matches('-').to_string()
+}
+
+/// Issues a token for a new agent app. The token comes back once, for a remote setup.
+async fn add_agent(State(hub): State<Arc<Hub>>, body: Bytes) -> Res {
+    let b: NewAgent = parse(&body)?;
+    let name = b.name.trim().to_string();
+    let slug = b.slug.unwrap_or_else(|| slug_of(&name));
+    if name.is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
+        return Err(bad("invalid-name"));
+    }
+    if !jobs::valid_name(&slug) || slug == auth::LEGACY || slug == "owner" {
+        return Err(bad("invalid-slug"));
+    }
+    let mut s = hub.secrets.write().unwrap();
+    if s.tokens.agents.contains_key(&slug) {
+        return Err(conflict("exists"));
+    }
+    let token = auth::issue(&hub.store, &mut s, &slug, &name).map_err(|_| internal())?;
+    Ok(Json(json!({ "slug": slug, "name": name, "token": token })))
+}
+
+/// Stops an app's token at once. Revoking `legacy` deletes `agent.token`; the owner token stays.
+async fn revoke_agent(State(hub): State<Arc<Hub>>, Path(slug): Path<String>) -> Res {
+    let mut s = hub.secrets.write().unwrap();
+    if !auth::revoke(&hub.store, &mut s, &slug).map_err(|_| internal())? {
+        return Err(ApiErr::new(StatusCode::NOT_FOUND, "no-such-app"));
+    }
+    Ok(Json(json!({ "revoked": slug })))
 }
 
 async fn disable(State(hub): State<Arc<Hub>>, Path(n): Path<String>) -> Res {
@@ -373,8 +656,8 @@ async fn put_secret(State(hub): State<Arc<Hub>>, Path(key): Path<String>, body: 
 
 async fn rotate(State(hub): State<Arc<Hub>>) -> Res {
     let mut s = hub.secrets.write().unwrap();
-    let (agent, owner) = auth::rotate(&hub.store, &mut s).map_err(|_| internal())?;
-    Ok(Json(json!({ "agent": agent, "owner": owner })))
+    let r = auth::rotate(&hub.store, &mut s).map_err(|_| internal())?;
+    Ok(Json(json!({ "owner": r.owner, "agent": r.agent, "apps": r.apps })))
 }
 
 /// Serves the router on the unix socket (mode 600; the store folder is 700 too).
@@ -463,5 +746,40 @@ mod tests {
         assert_eq!(code(None).await, StatusCode::UNAUTHORIZED);
         assert_eq!(code(Some("wrong")).await, StatusCode::UNAUTHORIZED);
         assert_eq!(code(Some(&agent)).await, StatusCode::FORBIDDEN);
+
+        let owner = std::fs::read_to_string(d.path().join("owner.token")).unwrap();
+        let call = |m: &str, path: &str, tok: &str, body: Value| {
+            let req = Request::builder()
+                .method(m)
+                .uri(path)
+                .header(AUTHORIZATION, format!("Bearer {tok}"))
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let app = app.clone();
+            async move { app.oneshot(req).await.unwrap().status() }
+        };
+        // The owner-only routes this release adds.
+        for (m, p) in [
+            ("GET", "/v1/agents"),
+            ("POST", "/v1/agents"),
+            ("DELETE", "/v1/agents/legacy"),
+            ("POST", "/v1/jobs/j/change/approve"),
+            ("DELETE", "/v1/jobs/j/change"),
+        ] {
+            assert_eq!(call(m, p, &agent, json!({})).await, StatusCode::FORBIDDEN, "{m} {p}");
+        }
+        // An agent edit on an approved job leaves job.json alone and writes change.json.
+        let job = json!({ "name": "j", "schedule": { "every": "1h" }, "cmd": ["/bin/true"], "state": "enabled" });
+        assert_eq!(call("POST", "/v1/jobs", &owner, job).await, StatusCode::OK);
+        let spec = std::fs::read(d.path().join("jobs/j/job.json")).unwrap();
+        let edit = json!({ "timeoutSecs": 18000 });
+        assert_eq!(call("PUT", "/v1/jobs/j", &agent, edit).await, StatusCode::OK);
+        assert_eq!(std::fs::read(d.path().join("jobs/j/job.json")).unwrap(), spec);
+        assert!(d.path().join("jobs/j/change.json").exists());
+        // An approve with a hash the owner did not review is refused.
+        let stale = json!({ "specHash": "0".repeat(64) });
+        assert_eq!(call("POST", "/v1/jobs/j/approve", &owner, stale).await, StatusCode::CONFLICT);
+        let stale = json!({ "changeHash": "0".repeat(64) });
+        assert_eq!(call("POST", "/v1/jobs/j/change/approve", &owner, stale).await, StatusCode::CONFLICT);
     }
 }

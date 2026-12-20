@@ -22,6 +22,9 @@ pub struct Entry {
     pub open_path: Option<String>,
     /// Channel name to `ok` or `error:<kind>`; `fallback` to `desktop:ok` or `desktop:error:<kind>`.
     pub delivered: BTreeMap<String, String>,
+    /// Who sent it; `None` for lydrad's own notices and entries from before 0.3.0.
+    #[serde(default, rename = "addedBy", skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<crate::auth::Origin>,
 }
 
 /// Parses `YYYYMMDDTHHMMSSZ-xxxx` into its second and 4-hex suffix.
@@ -74,6 +77,7 @@ pub fn new_entry(
         message: message.to_string(),
         open_path,
         delivered: BTreeMap::new(),
+        added_by: None,
     }
 }
 

@@ -96,7 +96,7 @@ pub fn arm(hub: &Hub, job: &Job) {
 
 pub fn tick(hub: &Arc<Hub>, now: Timestamp) {
     let tz = zone(hub.config.read().unwrap().tz.as_deref());
-    for job in Job::list(&hub.store).into_iter().filter(|j| j.state == JobState::Enabled) {
+    for job in Job::list(&hub.store).into_iter().map(|(j, _)| j).filter(|j| j.state == JobState::Enabled) {
         // Load, plan and store under one lock: `arm` may set `nextRunAt` between a separate load and save.
         let mut run = false;
         let saved = hub.update_state(&job.name, |st| match plan(&job.schedule, parse_ts(&st.next_run_at), now, &tz) {

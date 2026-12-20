@@ -6,15 +6,18 @@ use crate::{hosts, tls};
 use serde_json::Value;
 use std::io::Write;
 
-const USAGE: &str = "usage: lydra [--host H] <command>
+const USAGE: &str = "usage: lydra [--host H | --app APP] [--by MODEL] <command>
   notify [--source S] [--open PATH] TITLE [MESSAGE]
   job add --name N (--every 30m | --at HH:MM [--at ...] [--weekdays 1,2,3]) [--cwd DIR] [--env K=V ...] [--timeout SECS] -- CMD [ARGS...]
+  job edit N [--every 30m | --at HH:MM ...] [--weekdays 1,2,3] [--cwd DIR] [--env K=V ...] [--unset-env K ...] [--timeout SECS] [-- CMD [ARGS...]]
   job list | job run N | job stop N | job log N [--tail N] | job remove N
   status
   history [--after ID]
   host add NAME URL [--fingerprint FP]   (token from a prompt or stdin) | host list | host remove NAME
-  token show [--fingerprint]
-  mcp";
+  token show [--app APP | --fingerprint]
+  mcp [--app APP]
+--app picks this machine's agent app token (else LYDRA_APP, else the legacy agent token).
+--by names the model you run as (else LYDRA_MODEL); the owner sees it as a claim.";
 
 enum E {
     Usage,
@@ -59,18 +62,37 @@ fn take_flag(a: &mut Vec<String>, name: &str) -> bool {
     a.len() != n
 }
 
-/// Leading global options only: `--host H`. Stops at the first word that is not an option,
-/// so nothing after the subcommand is global. Returns the host and the rest.
-fn global(mut a: Vec<String>) -> Result<(Option<String>, Vec<String>), E> {
-    let mut host = None;
+/// Leading global options only. Stops at the first word that is not an option, so nothing
+/// after the subcommand is global.
+#[derive(Default)]
+struct Global {
+    host: Option<String>,
+    app: Option<String>,
+    by: Option<String>,
+}
+
+fn global(mut a: Vec<String>) -> Result<(Global, Vec<String>), E> {
+    let mut g = Global::default();
     while a.first().is_some_and(|x| x.starts_with('-')) {
-        if a[0] != "--host" || host.is_some() || a.len() < 2 {
+        if a.len() < 2 {
             return Err(E::Usage);
         }
-        host = Some(a.remove(1));
+        let slot = match a[0].as_str() {
+            "--host" => &mut g.host,
+            "--app" => &mut g.app,
+            "--by" => &mut g.by,
+            _ => return Err(E::Usage),
+        };
+        if slot.is_some() {
+            return Err(E::Usage);
+        }
+        *slot = Some(a.remove(1));
         a.remove(0);
     }
-    Ok((host, a))
+    if g.host.is_some() && g.app.is_some() {
+        return fail("--app is for this machine only; a saved host uses its own token");
+    }
+    Ok((g, a))
 }
 
 fn print(v: &Value) {
@@ -98,7 +120,7 @@ pub fn main() {
 }
 
 fn run(a: Vec<String>) -> Result<(), E> {
-    let (host, a) = global(a)?;
+    let (g, a) = global(a)?;
     let root = store::root(std::env::consts::OS, &|k| std::env::var(k).ok()).map_err(E::Fail)?;
     let store = Store::new(root).map_err(E::Fail)?;
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -108,11 +130,24 @@ fn run(a: Vec<String>) -> Result<(), E> {
     let mut it = a.into_iter();
     let cmd = it.next().ok_or(E::Usage)?;
     let rest: Vec<String> = it.collect();
-    rt.block_on(dispatch(&store, host, &cmd, rest))
+    rt.block_on(dispatch(&store, g, &cmd, rest))
 }
 
-async fn dispatch(store: &Store, host: Option<String>, cmd: &str, mut a: Vec<String>) -> Result<(), E> {
-    let api = || client::resolve(store, host.as_deref()).map_err(E::Fail);
+async fn dispatch(store: &Store, g: Global, cmd: &str, mut a: Vec<String>) -> Result<(), E> {
+    // `mcp` and `token show` also take `--app` after the command.
+    let mut app = g.app;
+    if matches!(cmd, "mcp" | "token") {
+        if let Some(x) = take(&mut a, "--app")? {
+            if app.replace(x).is_some() {
+                return Err(E::Usage);
+            }
+        }
+    }
+    let host = g.host;
+    let explicit = app.is_some();
+    let who = || client::local_app(store, app.clone(), &|k| std::env::var(k).ok());
+    let ctx = client::Context::from_env(g.by);
+    let api = || client::resolve(store, host.as_deref(), &who()?, &ctx).map_err(E::Fail);
     match cmd {
         "status" if a.is_empty() => print(&api()?.status().await?),
         "history" => {
@@ -132,8 +167,8 @@ async fn dispatch(store: &Store, host: Option<String>, cmd: &str, mut a: Vec<Str
             };
             // The local case keeps the typed error: a missing agent.token is Down too.
             let r = match &host {
-                None => match client::Client::local(store, false) {
-                    Ok(c) => c.notify(&source, title, message, open.as_deref()).await,
+                None => match client::Client::local(store, &who()?) {
+                    Ok(c) => c.with_context(&ctx).notify(&source, title, message, open.as_deref()).await,
                     Err(e) => Err(e),
                 },
                 Some(_) => api()?.notify(&source, title, message, open.as_deref()).await,
@@ -151,8 +186,11 @@ async fn dispatch(store: &Store, host: Option<String>, cmd: &str, mut a: Vec<Str
         }
         "job" => job(api, a).await?,
         "host" => hosts_cmd(a).await?,
-        "token" => token(store, a)?,
-        "mcp" if a.is_empty() => crate::mcp::run(store.clone()).await.map_err(E::Fail)?,
+        "token" => {
+            let w = if explicit { Some(who()?) } else { None };
+            token(store, w.as_ref(), a)?
+        }
+        "mcp" if a.is_empty() => crate::mcp::run(store.clone(), who()?).await.map_err(E::Fail)?,
         _ => return Err(E::Usage),
     }
     Ok(())
@@ -175,6 +213,13 @@ async fn job(api: impl Fn() -> Result<client::Client, E>, mut a: Vec<String>) ->
         }
         print(&r);
         eprintln!("The job is pending until the owner approves it in the Lydra window.");
+        return Ok(());
+    }
+    if sub == "edit" {
+        let name = if a.first().is_some_and(|x| !x.starts_with('-')) { a.remove(0) } else { return Err(E::Usage) };
+        let r = api()?.job_edit(&name, &job_patch(a)?).await?;
+        print(&r);
+        eprintln!("{}", edit_note(&r));
         return Ok(());
     }
     let tail = if sub == "log" { take(&mut a, "--tail")? } else { None };
@@ -220,6 +265,44 @@ fn job_spec(mut a: Vec<String>) -> Result<client::JobSpec, E> {
     let spec = client::JobSpec { name, every, at, weekdays, cmd, cwd, env, timeout_secs };
     spec.validate().map_err(|e| E::Fail(e.to_string()))?;
     Ok(spec)
+}
+
+/// What happened to an edit, in one line, from the hub's `result`.
+pub fn edit_note(r: &Value) -> &'static str {
+    match r["result"].as_str() {
+        Some("applied") => "The change is applied. It takes effect from the next run.",
+        Some("pending") => "The job is still pending: the owner approves it with this change in the Lydra window.",
+        _ => "The approved version keeps running. The change waits for the owner's approval in the Lydra window.",
+    }
+}
+
+/// The edit from `job edit` args. Every flag is optional; the server checks the merged job.
+fn job_patch(mut a: Vec<String>) -> Result<client::JobPatch, E> {
+    let cmd: Vec<String> = match a.iter().position(|x| x == "--") {
+        Some(i) => a.split_off(i).into_iter().skip(1).collect(),
+        None => vec![],
+    };
+    let every = take(&mut a, "--every")?;
+    let at = take_all(&mut a, "--at")?;
+    let weekdays = match take(&mut a, "--weekdays")? {
+        Some(w) => w.split(',').map(|d| d.trim().parse::<u8>()).collect::<Result<Vec<u8>, _>>().map_err(|_| E::Usage)?,
+        None => vec![],
+    };
+    if every.is_some() && !at.is_empty() || !weekdays.is_empty() && at.is_empty() {
+        return Err(E::Usage);
+    }
+    let cwd = take(&mut a, "--cwd")?;
+    let timeout_secs = take(&mut a, "--timeout")?.map(|t| t.parse::<u64>().map_err(|_| E::Usage)).transpose()?;
+    let mut env = std::collections::BTreeMap::new();
+    for kv in take_all(&mut a, "--env")? {
+        let (k, v) = kv.split_once('=').ok_or(E::Usage)?;
+        env.insert(k.to_string(), v.to_string());
+    }
+    let env_remove = take_all(&mut a, "--unset-env")?;
+    if !a.is_empty() {
+        return Err(E::Usage);
+    }
+    Ok(client::JobPatch { every, at, weekdays, cmd, cwd, env, env_remove, timeout_secs })
 }
 
 /// The terminal settings to put back, for the SIGINT handler (a signal handler cannot reach a local).
@@ -355,19 +438,24 @@ async fn hosts_cmd(mut a: Vec<String>) -> Result<(), E> {
     Ok(())
 }
 
-fn token(store: &Store, mut a: Vec<String>) -> Result<(), E> {
+/// `token show`: the legacy agent token, or `--app`'s. A remote setup pastes it into `host add`.
+fn token(store: &Store, app: Option<&client::Who>, mut a: Vec<String>) -> Result<(), E> {
     if a.first().map(String::as_str) != Some("show") {
         return Err(E::Usage);
     }
     a.remove(0);
     let fp = take_flag(&mut a, "--fingerprint");
-    if !a.is_empty() {
+    if !a.is_empty() || fp && app.is_some() {
         return Err(E::Usage);
     }
+    let file = match app {
+        Some(client::Who::App(slug)) => store.app_token(slug),
+        _ => store.agent_token(),
+    };
     let out = if fp {
         tls::existing_fingerprint(&store.tls_dir()).map_err(|_| E::Fail("HTTPS was never enabled on this host: no certificate yet".into()))
     } else {
-        std::fs::read_to_string(store.agent_token()).map(|t| t.trim().to_string()).map_err(|_| E::Fail(ClientErr::Down.to_string()))
+        std::fs::read_to_string(file).map(|t| t.trim().to_string()).map_err(|_| E::Fail(ClientErr::Down.to_string()))
     }?;
     println!("{out}");
     Ok(())

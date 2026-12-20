@@ -90,6 +90,7 @@ impl Hub {
         title: &str,
         message: &str,
         open_path: Option<String>,
+        added_by: Option<crate::auth::Origin>,
     ) -> std::io::Result<Entry> {
         let (cfg, sec) = (
             self.config.read().unwrap().clone(),
@@ -98,7 +99,8 @@ impl Hub {
         let path = self.store.history();
         let (mut e, _pending) = {
             let mut ids = self.ids.lock().unwrap();
-            let e = history::new_entry(ids.last.as_deref(), chrono::Utc::now(), &self.host, source, title, message, open_path);
+            let mut e = history::new_entry(ids.last.as_deref(), chrono::Utc::now(), &self.host, source, title, message, open_path);
+            e.added_by = added_by;
             ids.last = Some(e.id.clone());
             ids.in_flight.insert(e.id.clone());
             let id = e.id.clone();

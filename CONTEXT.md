@@ -75,8 +75,20 @@ A launchd label the Mac viewer lists and controls read-only. Lydra never writes,
 _Avoid_: external job, watched job
 
 **Agent token**:
-The token scripts and agents use. It can notify, read and add pending jobs, but cannot approve, enable or configure.
+A token one agent app uses, named for that app. It can notify, read, add pending jobs and propose changes, but cannot approve, enable or configure. The owner issues and revokes each one.
 _Avoid_: API key, client token
+
+**Agent app**:
+The program an agent runs in (Claude app, Claude CLI, Codex, Cursor, OpenCode), known from the agent token it presents.
+_Avoid_: client, agent (for the program), integration
+
+**Pending change**:
+An edit an agent asks for on an approved job. The approved version keeps running until the owner approves or dismisses the change.
+_Avoid_: proposal (bare), draft, edit request
+
+**Added by**:
+Who created a job, notification or pending change: the agent app from its token, plus the session, folder and model the caller reports. The reported parts are claims.
+_Avoid_: author, owner (for agents), creator
 
 **Owner token**:
 The token only the Lydra window holds. It approves and enables jobs and changes channels, routes and remote access.

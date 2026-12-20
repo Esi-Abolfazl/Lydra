@@ -78,6 +78,13 @@ impl Store {
     pub fn agent_token(&self) -> PathBuf {
         self.at("agent.token")
     }
+    pub fn agents_dir(&self) -> PathBuf {
+        self.at("agents")
+    }
+    /// One agent app's token file. `slug` follows the job-name rule, so it never leaves the folder.
+    pub fn app_token(&self, slug: &str) -> PathBuf {
+        self.agents_dir().join(format!("{slug}.token"))
+    }
     pub fn log(&self) -> PathBuf {
         self.at("lydrad.log")
     }
