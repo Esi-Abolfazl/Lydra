@@ -121,6 +121,7 @@ async fn run(hub: &Arc<Hub>, job: &Job, mut rx: mpsc::UnboundedReceiver<Reason>,
         s.interrupted = false;
     });
     log("run start");
+    let began = std::time::Instant::now();
     let outcome = exec(job, &dir, &mut rx).await;
     let (exit, fail) = match &outcome {
         Outcome::Exit(0) => ("0".to_string(), None),
@@ -140,9 +141,36 @@ async fn run(hub: &Arc<Hub>, job: &Job, mut rx: mpsc::UnboundedReceiver<Reason>,
     });
     if let Some(msg) = fail {
         let _ = hub
-            .notify(&format!("job.{name}"), &format!("{name} failed"), &msg, None, None, None)
+            .notify(&format!("job.{name}"), &format!("{name} failed"), &msg, None, Some(failure_details(job, &log_path, began.elapsed())), None)
             .await;
     }
+}
+
+/// How many output lines of the failed run a failure notice carries.
+const TAIL_LINES: usize = 40;
+
+/// The failure notice's details: the command, how long it ran and the end of this run's output.
+fn failure_details(job: &Job, log_path: &Path, took: std::time::Duration) -> String {
+    let text = std::fs::read_to_string(log_path).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.iter().rposition(|l| l.ends_with(" [lydrad] run start")).map_or(0, |i| i + 1);
+    // Drop the UTC stamp each line starts with and lydrad's own lines.
+    let out: Vec<&str> = lines[start..]
+        .iter()
+        .map(|l| l.split_once(' ').map_or(*l, |(_, rest)| rest))
+        .filter(|l| !l.starts_with("[lydrad] "))
+        .collect();
+    let tail = &out[out.len().saturating_sub(TAIL_LINES)..];
+    let mut d = format!("Command: {}\nRan for {} s\n", job.cmd.join(" "), took.as_secs());
+    if tail.is_empty() {
+        d.push_str("\nThe run printed nothing.");
+    } else {
+        let cut = if out.len() > tail.len() { format!(" (last {} of {} lines)", tail.len(), out.len()) } else { String::new() };
+        d.push_str(&format!("\nOutput{cut}:\n{}", tail.join("\n")));
+    }
+    // The API caps details at 20000 characters; keep the end, where the error usually is.
+    let n = d.chars().count();
+    if n > 20000 { d.chars().skip(n - 20000).collect() } else { d }
 }
 
 async fn exec(job: &Job, dir: &Path, rx: &mut mpsc::UnboundedReceiver<Reason>) -> Outcome {

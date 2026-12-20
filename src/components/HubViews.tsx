@@ -304,7 +304,7 @@ function NoteRow({ n, m, unread, multi, local, onRefresh, onDropped }: {
             <dt>Sent</dt>
             <dd>{timeText(n.ts)}</dd>
             {channels.map(([ch, v]) => (
-              <Fragment key={ch}><dt>{ch === "fallback" ? "Fallback" : ch}</dt><dd className={v.includes("error") ? "warn-text" : ""}>{deliveryText(v)}</dd></Fragment>
+              <Fragment key={ch}><dt>{ch.charAt(0).toUpperCase() + ch.slice(1)}</dt><dd className={v.includes("error") ? "warn-text" : ""}>{deliveryText(v)}</dd></Fragment>
             ))}
             {n.open_path && <><dt>Path</dt><dd className="mono">{n.open_path}</dd></>}
           </dl>

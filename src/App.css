@@ -385,7 +385,7 @@ section > .a-list { margin-top: 0; }
 .note-details { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; padding: var(--s2) 10px; border-radius: 6px; background: color-mix(in srgb, var(--btn-hover) 55%, transparent); }
 .toolbar-acts { display: flex; align-items: center; gap: var(--s2); }
 .note-acts { position: absolute; right: 8px; bottom: 6px; display: flex; gap: 2px; opacity: 0; transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1); }
-.a-item.note:hover .note-acts, .note-acts:focus-within { opacity: 1; }
+.a-item.note:hover .note-acts, .a-item.note[data-open] .note-acts, .note-acts:focus-within { opacity: 1; }
 /* Touch screens have no hover: keep the actions visible. */
 @media (hover: none) { .note-acts { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .note-acts { transition: none; } }

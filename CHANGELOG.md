@@ -6,9 +6,15 @@ Format: one `## [version]` heading per release. The lines under it, until the ne
 
 ## [0.4.2]
 
+## What's new
+
+- A failed job's notification shows the command, how long it ran and the end of its output when you open it.
+- Agents are asked to put what happened, the cause and your next step in every notification's details.
+
 ## Fixes
 
 - lydrad comes back on its own after an update. Before, an update could leave it stopped ("lydrad is not running") until you removed it by hand. The first launch after an update can take about 30 seconds to bring it back.
+- An opened notification shows its Mark read and Delete buttons without hovering, and channel names start with a capital letter.
 - Job strips show earlier runs today in gray when Lydra has no record of how they ended, for example runs from before lydrad kept a run list.
 
 ## [0.4.1]
