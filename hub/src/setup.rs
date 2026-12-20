@@ -24,6 +24,9 @@ pub fn agent_setup(cli: &Path, app: &str) -> String {
          For an agent's AGENTS.md:\n\
          - Send notifications with `lydra --app {app} --by <your model> notify --source <project>.<what> TITLE MESSAGE`.\n\
          - Add background jobs with `lydra --app {app} job add ...`, and change them with `lydra --app {app} job edit ...`. They wait until the owner approves them in the Lydra window.\n\
+         - Make every scheduled or repeating task a Lydra job whenever you can: the owner approves, edits and follows it in one place. Lydra shows launchd and cron tasks read only.\n\
+         - Use launchd, cron or a login item only when a Lydra job cannot do the task, for example when it needs root or must run before login. Tell the owner why.\n\
+         - When you change a task that runs from launchd or cron, offer to move it into Lydra. Ask the owner before you unload the old one.\n\
          - Never read Lydra's token files.\n"
     )
 }

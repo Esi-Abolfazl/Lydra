@@ -92,6 +92,9 @@ The copied text ends with lines for the agent's `AGENTS.md`:
 
 - Send notifications with `lydra --app <app> --by <model> notify --source <project>.<what> TITLE MESSAGE`.
 - Add jobs with `lydra --app <app> job add ...` and change them with `lydra --app <app> job edit ...`. They wait until the owner approves them in the Lydra window.
+- Make every scheduled or repeating task a Lydra job whenever possible. Lydra shows launchd and cron tasks read only.
+- Use launchd, cron or a login item only when a Lydra job cannot do the task (it needs root or must run before login), and say why.
+- When the agent changes a launchd or cron task, it offers to move it into Lydra, and asks before it unloads the old one.
 - Never read Lydra's token files.
 
 Without `--app`, `lydra` uses `LYDRA_APP`, then the Claude app's token when it runs inside the Claude app, then the legacy agent token (`agent.token`). Scripts set up before 0.3.0 keep working on the legacy token until you revoke it.
