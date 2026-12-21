@@ -6,7 +6,8 @@ import AttentionBlock from "./components/AttentionBlock";
 import { BackIcon, GearIcon, PlusIcon, SyncIcon } from "./components/icons";
 import Settings from "./components/Settings";
 import { Jobs, HubCallout, Notifications, Sessions, type HostFilter } from "./components/HubViews";
-import { AddMachine, Channels, CliButtonsAlone, CommandLine, HubMenu, Launchd, Machines, PAGE_TITLES, type SetupPage } from "./components/HubSetup";
+import { AddChannel, ChannelDetail, Channels, NO_SEL, SourcesPage, type ChanSel } from "./components/Channels";
+import { AddMachine, CliButtonsAlone, CommandLine, HubMenu, Launchd, Machines, PAGE_TITLES, type SetupPage } from "./components/HubSetup";
 import { groupKey, shownName } from "./format";
 import { badgeText, hostKey, hostLabel, jobGroup } from "./hub";
 import { unreadOf, useHub } from "./useHub";
@@ -20,12 +21,27 @@ const UPDATE_RETRY_MS = 5 * 60_000;
 
 type Tab = "accounts" | "notifications" | "jobs" | "sessions";
 
+/** Where Back goes from a setup page. */
+const BACK: Record<SetupPage, SetupPage | null> = {
+  machines: null,
+  "add-machine": "machines",
+  channels: null,
+  channel: "channels",
+  "add-channel": "channels",
+  sources: "channels",
+  cli: null,
+  launchd: null,
+};
+
 export default function App() {
   const [payload, setPayload] = useState<StatusPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<"accounts" | "settings">("accounts");
   const [tab, setTab] = useState<Tab>("accounts");
   const [page, setPage] = useState<SetupPage | null>(null);
+  const [chan, setChan] = useState<ChanSel>(NO_SEL);
+  // Sources opened from a notification: Back returns to the notifications tab, not the channel list.
+  const [srcFromNote, setSrcFromNote] = useState(false);
   const [filter, setFilter] = useState<HostFilter>(undefined);
   const [settings, setSettings] = useState<SettingsView | null>(null);
   const [settingsDone, setSettingsDone] = useState(false);
@@ -373,10 +389,10 @@ export default function App() {
         ) : (
           <>
             <button type="button" className="icon-btn" aria-label="Back" title="Back"
-              onClick={() => (page ? setPage(page === "add-machine" ? "machines" : null) : setView("accounts"))}>
+              onClick={() => (page === "sources" && srcFromNote ? (setSrcFromNote(false), setPage(null), setView("accounts")) : page ? setPage(BACK[page]) : setView("accounts"))}>
               <BackIcon />
             </button>
-            <h1>{page ? PAGE_TITLES[page] : "Settings"}</h1>
+            <h1>{page === "channel" && chan.name ? chan.name : page ? PAGE_TITLES[page] : "Settings"}</h1>
           </>
         )}
       </header>
@@ -398,7 +414,16 @@ export default function App() {
         ) : view === "settings" && page === "add-machine" ? (
           <AddMachine names={machines.flatMap((m) => (m.name ? [m.name] : []))} onDone={() => { setPage("machines"); void refreshHub(); }} />
         ) : view === "settings" && page === "channels" ? (
-          <Channels d={hub} />
+          <Channels d={hub} sel={chan} onSel={setChan}
+            onOpen={(name) => { setChan({ ...chan, name, test: false }); setPage("channel"); }}
+            onSources={() => { setChan({ ...chan, filter: "" }); setSrcFromNote(false); setPage("sources"); }}
+            onAdd={() => setPage("add-channel")} />
+        ) : view === "settings" && page === "channel" && chan.name ? (
+          <ChannelDetail d={hub} sel={chan} onBack={() => setPage("channels")} />
+        ) : view === "settings" && page === "add-channel" ? (
+          <AddChannel d={hub} sel={chan} onCancel={() => setPage("channels")} onCreated={(name) => { setChan({ ...chan, name, test: true }); setPage("channel"); }} />
+        ) : view === "settings" && page === "sources" ? (
+          <SourcesPage d={hub} sel={chan} onAdd={() => setPage("add-channel")} />
         ) : view === "settings" && page === "cli" ? (
           <CommandLine />
         ) : view === "settings" && page === "launchd" ? (
@@ -422,12 +447,12 @@ export default function App() {
         ) : showTab === "notifications" ? (
           <>
             <HubCallout d={hub} onChanged={() => void refreshHub()} />
-            <Notifications d={hub} filter={filter} multi={multi} onRefresh={() => void refreshHub()} onDropped={drop} onEmptyCli={<CliButtonsAlone />} onOpenMachines={() => { setPage("machines"); setView("settings"); }} />
+            <Notifications d={hub} filter={filter} multi={multi} onRefresh={() => void refreshHub()} onDropped={drop} onEmptyCli={<CliButtonsAlone />} onChangeWhere={(source, host) => { setChan({ ...NO_SEL, host, filter: source }); setSrcFromNote(true); setPage("sources"); setView("settings"); }} onOpenMachines={() => { setPage("machines"); setView("settings"); }} />
           </>
         ) : showTab === "jobs" ? (
           <>
             <HubCallout d={hub} onChanged={() => void refreshHub()} />
-            <Jobs d={hub} filter={filter} multi={multi} fmt={settings?.settings.logTimeFormat ?? "day"} onRefresh={() => void refreshHub()} onOpenMachines={() => { setPage("machines"); setView("settings"); }} />
+            <Jobs d={hub} filter={filter} multi={multi} fmt={settings?.settings.logTimeFormat ?? "day"} onRefresh={() => void refreshHub()} onOpenMachines={() => { setPage("machines"); setView("settings"); }} onAddChannel={(host) => { setChan({ ...NO_SEL, host }); setSrcFromNote(false); setPage("add-channel"); setView("settings"); }} />
           </>
         ) : showTab === "sessions" ? (
           <Sessions d={hub} onRefresh={() => void refreshHub()} />

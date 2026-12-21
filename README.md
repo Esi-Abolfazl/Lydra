@@ -68,7 +68,7 @@ The window has four tabs: Accounts, Notifications, Jobs and Sessions. `lydrad`, 
 - **Sessions**: the Claude Code sessions running on this Mac. Stop asks first, then sends the session a stop signal.
 - **Settings** (gear) holds the hub pages:
   - Machines: this Mac and the machines you added, with their state. "Add a machine" checks the machine's certificate fingerprint for you.
-  - Channels: where notifications go (desktop, Telegram, webhook). Tokens are stored on the machine and never shown again. Webhooks do not carry Added by.
+  - Channels: where notifications go (desktop, Telegram, webhook). Each channel sends every source or only the sources you turn on, at a level you pick. Open a channel to send a test, see its recent deliveries and turn single sources off or on. The Sources page lists every source with one switch per channel; a job's own settings are in its row under Jobs. Tokens are stored on the machine and never shown again. Webhooks do not carry Added by.
   - Command line and agents: installs the `lydra` command, copies the setup for one agent app, and lists the agent apps. Each app has its own token; "Revoke" cuts off only that app.
   - launchd jobs: pick existing launchd jobs to show under Jobs. Lydra can start and stop them. It never edits, loads or removes them.
 

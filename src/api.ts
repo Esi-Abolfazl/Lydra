@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AgentApp,
-  AdoptedJob, DaemonState, HubConfig, HubJob, HubNote, LiveSession, MachinesView, Settings, SettingsPatch, SettingsView, StatusPayload,
+  AdoptedJob, ChannelBody, ChannelResult, ChannelsView, DaemonState, HubChannel, HubConfig, HubSource, HubJob, HubNote, LiveSession, MachinesView, Settings, SettingsPatch, SettingsView, StatusPayload,
 } from "./types";
 
 export const getStatus = () => invoke<StatusPayload>("get_status");
@@ -63,9 +63,20 @@ export const hubRevokeAgent = (host: Host, slug: string) => hub<unknown>({ op: "
 export const agentSetup = (slug: string, name: string) => hub<string>({ op: "agentSetup", slug, name });
 export const hubJobLog = (host: Host, name: string) => hub<{ lines: string[] }>({ op: "jobLog", host, name });
 export const hubConfig = (host: Host) => hub<HubConfig>({ op: "config", host });
-export const hubSetConfig = (host: Host, config: HubConfig) => hub<HubConfig>({ op: "setConfig", host, config });
-/** Write-only; an empty value removes it. */
-export const hubSetSecret = (host: Host, key: string, value: string) => hub<unknown>({ op: "setSecret", host, key, value });
+export const hubChannels = (host: Host) => hub<ChannelsView>({ op: "channels", host });
+/** Creates a channel or updates the fields sent. The body may carry the write-only `secret`. */
+/** Fired on `window` after a channel is added, changed or removed, so views that cache channel names refetch. */
+export const CHANNELS_CHANGED = "lydra:channels-changed";
+const changed = <T,>(p: Promise<T>) => p.then((v) => { window.dispatchEvent(new Event(CHANNELS_CHANGED)); return v; });
+export const hubPutChannel = (host: Host, name: string, body: ChannelBody) => changed(hub<HubChannel>({ op: "putChannel", host, name, body }));
+/** Removes the channel, its secret and every source exception for it. */
+export const hubDeleteChannel = (host: Host, name: string) => changed(hub<unknown>({ op: "deleteChannel", host, name }));
+/** One test to this channel, ignoring rules and level. Resolves with the outcome, failed or not. */
+export const hubTestChannel = (host: Host, name: string) => hub<ChannelResult>({ op: "testChannel", host, name });
+export const hubSources = (host: Host) => hub<HubSource[]>({ op: "sources", host });
+/** `default` removes the exception. */
+export const hubSetSource = (host: Host, source: string, channel: string, state: "on" | "off" | "default") =>
+  hub<unknown>({ op: "setSource", host, source, channel, state });
 /** Reads the certificate fingerprint of a new machine. Sends no token. */
 export const hubProbeHost = (url: string) => hub<{ fingerprint: string; host: string | null }>({ op: "probeHost", url });
 export const hubAddHost = (name: string, url: string, token: string, fingerprint: string) =>

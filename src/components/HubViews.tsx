@@ -1,10 +1,11 @@
 // The hub tabs: Notifications, Jobs and Sessions (option A of .claude/samples/hub/structure.md).
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { CLAIMS_NOTE, ChangeBlock, EditForm, OriginRows, Sub, actError, addedParts, hasClaims, timeoutText } from "./JobChange";
 import * as api from "../api";
 import { badgeText, dayStrip, dayText, exitText, failedChannels, hostKey, hostLabel, isStderrLine, jobGroup, lastResultShort, lastRunText, logLineText, machineLine, nextRunText, scheduleShort, scheduleText, timeText, type JobGroup } from "../hub";
 import { unreadOf, type HubData } from "../useHub";
-import type { AdoptedJob, HubJob, HubNote, LiveSession, LogTimeFormat, Machine, NoteLevel } from "../types";
+import { JobNotifications, REACH_TEXT, lcFirst, outcomeText, skipReason } from "./ChannelParts";
+import type { AdoptedJob, HubChannel, HubJob, HubNote, LiveSession, LogTimeFormat, Machine, NoteLevel } from "../types";
 import { BellIcon, CheckIcon, CircleCheckIcon, CircleXIcon, TrashIcon, TriangleAlertIcon, WarnIcon } from "./icons";
 
 /** `undefined` is every machine; `null` is this Mac. */
@@ -107,7 +108,7 @@ function HostProblems({ d, filter, onOpenMachines }: { d: HubData; filter: HostF
 
 // ---------------------------------------------------------------- Notifications
 
-export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onDropped, onOpenMachines }: {
+export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onDropped, onChangeWhere, onOpenMachines }: {
   d: HubData;
   filter: HostFilter;
   multi: boolean;
@@ -115,6 +116,8 @@ export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onDropp
   onRefresh: () => void;
   /** Deleted notifications leave the cache of their machine. */
   onDropped: (key: string, ids: string[]) => void;
+  /** Opens Sources on a rule key of a machine. */
+  onChangeWhere: (rule: string, host: string | null) => void;
   onOpenMachines: () => void;
 }) {
   const hosts = hostsOf(d, filter);
@@ -142,6 +145,19 @@ export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onDropp
       onRefresh();
     }
   };
+  // Channel names and levels come from the machine: once per machine here, not once per open row. A token that cannot read them loses the "(removed)" and level hints.
+  // Refetched when the set of online owner machines changes, or when a channel changes (api.ts fires CHANNELS_CHANGED).
+  const [chansBy, setChansBy] = useState<Record<string, HubChannel[]>>({});
+  const [chanTick, setChanTick] = useState(0);
+  const ownerHosts = hosts.filter((m) => m.owner && m.state === "online").map((m) => m.name);
+  useEffect(() => {
+    const bump = () => setChanTick((t) => t + 1);
+    window.addEventListener(api.CHANNELS_CHANGED, bump);
+    return () => window.removeEventListener(api.CHANNELS_CHANGED, bump);
+  }, []);
+  useEffect(() => {
+    for (const h of ownerHosts) api.hubChannels(h).then((v) => setChansBy((p) => ({ ...p, [hostKey(h)]: v.channels })), () => {});
+  }, [ownerHosts.map(hostKey).join("|"), chanTick]);
   const readNotes = notes.filter((n) => !unread.has(n));
   const [confirmClear, setConfirmClear] = useState(false);
   const clearRead = async () => {
@@ -218,7 +234,7 @@ export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onDropp
               <p className="group-h">{day}</p>
               <ul className="a-list">
                 {list.map((n) => (
-                  <NoteRow key={`${hostKey(from.get(n)!.name)}/${n.id}`} n={n} m={from.get(n)!} unread={unread.has(n)} multi={multi && filter === undefined} local={localNotes.has(n)} onRefresh={onRefresh} onDropped={onDropped} />
+                  <NoteRow key={`${hostKey(from.get(n)!.name)}/${n.id}`} n={n} m={from.get(n)!} chans={chansBy[hostKey(from.get(n)!.name)] ?? null} unread={unread.has(n)} multi={multi && filter === undefined} local={localNotes.has(n)} onRefresh={onRefresh} onDropped={onDropped} onChangeWhere={onChangeWhere} />
                 ))}
               </ul>
             </section>
@@ -231,8 +247,6 @@ export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onDropp
 
 // The day header already names the day: rows show the time only.
 const clock = (iso: string) => timeText(iso, new Date(iso));
-
-const deliveryText = (v: string) => (v === "ok" ? "Delivered" : v.startsWith("error:") ? `Failed (${v.slice(6)})` : v.replace(/^desktop:/, "Desktop: "));
 
 const LEVEL_ICON: Record<NoteLevel, () => ReactNode> = { error: CircleXIcon, success: CircleCheckIcon, warning: TriangleAlertIcon, info: BellIcon };
 
@@ -253,14 +267,56 @@ function RunBoxes({ run }: { run: NonNullable<HubNote["run"]> }) {
   );
 }
 
-function NoteRow({ n, m, unread, multi, local, onRefresh, onDropped }: {
+/** Where a notice went, one row per channel: the outcome and why the channel was picked or skipped. */
+function DeliveredTo({ n, m, chans, onChangeWhere }: { n: HubNote; m: Machine; chans: HubChannel[] | null; onChangeWhere: (rule: string, host: string | null) => void }) {
+  const rows = Object.entries(n.delivered).filter(([k]) => k !== "fallback");
+  const fb = n.delivered.fallback;
+  const [fbName, fbOut] = fb ? [fb.slice(0, fb.indexOf(":")), fb.slice(fb.indexOf(":") + 1)] : ["", ""];
+  const out = (v: string) => <span className={v === "ok" ? "ok" : v.startsWith("error:") ? "hot" : ""}>{outcomeText(v)}</span>;
+  const rule = n.rule ?? n.source;
+  return (
+    <div className="sec">
+      <b>Delivered to</b>
+      {rows.length === 0 && !fb ? <p className="dim hint">History only. No channel got it.</p> : (
+        <ul className="a-list">
+          {rows.map(([k, v]) => {
+            const c = chans?.find((x) => x.name === k);
+            const why = v.startsWith("skipped:level") ? skipReason(v) : n.routed?.[k] === "on" ? "on for this source" : n.routed?.[k] === "default" ? (c ? lcFirst(REACH_TEXT[c.default]) : "default") : null;
+            return (
+              <li key={k} className="a-item">
+                <div className="h-row"><div className="h-main">
+                  <div className="h-title"><b>{chans && !c ? `${k} (removed)` : k}</b></div>
+                  <Sub parts={[out(v), why]} />
+                </div></div>
+              </li>
+            );
+          })}
+          {fb && (
+            <li className="a-item">
+              <div className="h-row"><div className="h-main">
+                <div className="h-title"><b>{fbName}</b></div>
+                <Sub parts={[out(fbOut), "fallback"]} />
+              </div></div>
+            </li>
+          )}
+        </ul>
+      )}
+      {m.owner && m.state === "online" && <button type="button" className="lnk" onClick={() => onChangeWhere(rule, m.name)}>Change where {rule} goes ›</button>}
+    </div>
+  );
+}
+
+function NoteRow({ n, m, chans, unread, multi, local, onRefresh, onDropped, onChangeWhere }: {
   n: HubNote;
   m: Machine;
+  /** The machine's channels, read once by the list; null when its token cannot read them. */
+  chans: HubChannel[] | null;
   unread: boolean;
   multi: boolean;
   local: boolean;
   onRefresh: () => void;
   onDropped: (key: string, ids: string[]) => void;
+  onChangeWhere: (rule: string, host: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -288,7 +344,6 @@ function NoteRow({ n, m, unread, multi, local, onRefresh, onDropped }: {
     if (!open && unread) void markRead();
     setOpen(!open);
   };
-  const channels = Object.entries(n.delivered);
   // A level from a newer hub falls back to info instead of breaking the list.
   const level: NoteLevel = n.level && n.level in LEVEL_ICON ? n.level : "info";
   const LevelIcon = LEVEL_ICON[level];
@@ -344,12 +399,10 @@ function NoteRow({ n, m, unread, multi, local, onRefresh, onDropped }: {
             {multi && <><dt>Machine</dt><dd>{hostLabel(m.name)}</dd></>}
             <dt>Sent</dt>
             <dd>{timeText(n.ts)}</dd>
-            {channels.map(([ch, v]) => (
-              <Fragment key={ch}><dt>{ch.charAt(0).toUpperCase() + ch.slice(1)}</dt><dd className={v.includes("error") ? "warn-text" : ""}>{deliveryText(v)}</dd></Fragment>
-            ))}
             {n.open_path && <><dt>Path</dt><dd className="mono">{n.open_path}</dd></>}
             <dd className="kv-acts">{acts}</dd>
           </dl>
+          <DeliveredTo n={n} m={m} chans={chans} onChangeWhere={onChangeWhere} />
           {hasClaims(n.addedBy) && <p className="dim note">{CLAIMS_NOTE}</p>}
           {n.open_path && local && (
             <div className="detail-actions">
@@ -373,7 +426,7 @@ const GROUPS: [JobGroup, string][] = [
   ["off", "Off"],
 ];
 
-export function Jobs({ d, filter, multi, fmt, onRefresh, onOpenMachines }: { d: HubData; filter: HostFilter; multi: boolean; fmt: LogTimeFormat; onRefresh: () => void; onOpenMachines: () => void }) {
+export function Jobs({ d, filter, multi, fmt, onRefresh, onOpenMachines, onAddChannel }: { d: HubData; filter: HostFilter; multi: boolean; fmt: LogTimeFormat; onRefresh: () => void; onOpenMachines: () => void; onAddChannel: (host: string | null) => void }) {
   const hosts = hostsOf(d, filter);
   const rows = hosts.flatMap((m) => {
     const j = d.jobs[hostKey(m.name)];
@@ -401,7 +454,7 @@ export function Jobs({ d, filter, multi, fmt, onRefresh, onOpenMachines }: { d: 
           <section key={g} aria-label={title}>
             <p className="group-h">{title}</p>
             <ul className="a-list">
-              {list.map(({ m, job }) => <JobRow key={`${hostKey(m.name)}/${job.job.name}`} m={m} j={job} multi={multi && filter === undefined} fmt={fmt} onRefresh={onRefresh} />)}
+              {list.map(({ m, job }) => <JobRow key={`${hostKey(m.name)}/${job.job.name}`} m={m} j={job} multi={multi && filter === undefined} fmt={fmt} onRefresh={onRefresh} onAddChannel={onAddChannel} />)}
             </ul>
           </section>
         );
@@ -462,7 +515,7 @@ function DayStrip({ j }: { j: HubJob }) {
   );
 }
 
-function JobRow({ m, j, multi, fmt, onRefresh }: { m: Machine; j: HubJob; multi: boolean; fmt: LogTimeFormat; onRefresh: () => void }) {
+function JobRow({ m, j, multi, fmt, onRefresh, onAddChannel }: { m: Machine; j: HubJob; multi: boolean; fmt: LogTimeFormat; onRefresh: () => void; onAddChannel: (host: string | null) => void }) {
   const [open, setOpen] = useState(j.job.state === "pending");
   const [busy, setBusy] = useState<api.JobAct | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -559,6 +612,7 @@ function JobRow({ m, j, multi, fmt, onRefresh }: { m: Machine; j: HubJob; multi:
               </>
             )}
           </dl>
+          {m.owner && <JobNotifications host={m.name} name={name} online={m.state === "online"} onAdd={() => onAddChannel(m.name)} />}
           {g !== "pending" && <DayStrip j={j} />}
           {hasClaims(j.job.addedBy) && <p className="dim note">{CLAIMS_NOTE}</p>}
           {g === "pending" && <p className="dim note">It runs as you, with your files. Approve only a command you recognise.</p>}

@@ -63,6 +63,10 @@ impl Store {
     pub fn config(&self) -> PathBuf {
         self.at("config.json")
     }
+    /// The last test result per channel (`channel-tests.json`).
+    pub fn channel_tests(&self) -> PathBuf {
+        self.at("channel-tests.json")
+    }
     pub fn secrets(&self) -> PathBuf {
         self.at("secrets.json")
     }

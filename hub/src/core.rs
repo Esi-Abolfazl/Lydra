@@ -32,6 +32,8 @@ pub struct Hub {
     pub jobs: Mutex<()>,
     /// The `remote` config; the HTTPS listener task follows it.
     pub remote: tokio::sync::watch::Sender<crate::config::Remote>,
+    /// Serializes writes of `channel-tests.json`.
+    pub tests: Mutex<()>,
     /// The scheduler tick and a finishing run both write `state.json`.
     state: Mutex<()>,
     /// Token hash to job name for each live run (ADR 0002: a job token only notifies and dies with its run).
@@ -74,6 +76,7 @@ impl Hub {
             secrets: RwLock::new(secrets),
             started: Instant::now(),
             runs: Runs::default(),
+            tests: Mutex::new(()),
             state: Mutex::new(()),
             job_tokens: Mutex::default(),
         })

@@ -81,12 +81,13 @@ pub async fn deliver(
 }
 
 /// Must match `identifier` in `src-tauri/tauri.conf.json`: macOS shows the banner as that app.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(test)))]
 const BUNDLE_ID: &str = "io.github.esi-abolfazl.lydra";
 
 /// Desktop banner as the Lydra app, also used by the CLI when lydrad is down.
 /// The text goes straight to the notification API, so nothing is parsed as script.
-#[cfg(target_os = "macos")]
+/// Unit tests get the unsupported stub below, so they never show a banner.
+#[cfg(all(target_os = "macos", not(test)))]
 pub async fn banner(title: &str, message: &str) -> Result<(), String> {
     static SET: std::sync::Once = std::sync::Once::new();
     let (title, message) = (title.to_string(), message.to_string());
@@ -104,7 +105,7 @@ pub async fn banner(title: &str, message: &str) -> Result<(), String> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(not(target_os = "macos"), test))]
 pub async fn banner(_title: &str, _message: &str) -> Result<(), String> {
     Err("unsupported".into())
 }

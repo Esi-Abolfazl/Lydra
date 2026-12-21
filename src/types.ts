@@ -169,8 +169,12 @@ export interface HubNote {
   /** The failed job run, for a failure notice from lydrad. */
   run?: JobRun;
   open_path: string | null;
-  /** Channel to `ok` or `error:<kind>`; `fallback` to `desktop:ok` or `desktop:error:<kind>`. */
+  /** Channel to `ok`, `error:<kind>` or `skipped:level:<warn|error>` (older entries: `skipped:level`); `fallback` to `desktop:ok` or `desktop:error:<kind>`. */
   delivered: Record<string, string>;
+  /** Channel to why it was picked: `default` or `on`. Missing on entries from before channel defaults. */
+  routed?: Record<string, string>;
+  /** The key the channel exceptions matched. Missing on entries from before channel defaults. */
+  rule?: string;
   addedBy?: Origin;
 }
 
@@ -247,16 +251,63 @@ export interface LiveSession {
   cwd: string | null;
 }
 
+export type ChannelKind = "desktop" | "telegram" | "webhook";
+export type ChannelReach = "all" | "none";
+export type ChannelLevel = "all" | "warn" | "error";
+export type Toggle = "on" | "off";
+
+/** The outcome of one delivery or test: `error` is a short kind such as `timeout` or `status:401`. */
+export interface ChannelResult {
+  at: string;
+  ok: boolean;
+  error: string | null;
+}
+
 export interface HubChannel {
-  kind: "desktop" | "telegram" | "webhook";
+  name: string;
+  kind: ChannelKind;
+  default: ChannelReach;
+  level: ChannelLevel;
   chatId?: string;
   url?: string;
+  /** A secret is saved for it. Its value never comes back. */
+  secret: boolean;
+  lastTest: ChannelResult | null;
+  lastDelivery: ChannelResult | null;
+  /** Every source with a stored exception for it, inactive ones too. */
+  storedFor: string[];
+}
+
+export interface ChannelsView {
+  channels: HubChannel[];
+  /** The kinds this machine can send. */
+  kinds: ChannelKind[];
+}
+
+/** What `PUT /v1/channels/{name}` takes. Absent fields keep their value; an empty string clears. */
+export interface ChannelBody {
+  kind: ChannelKind;
+  default?: ChannelReach;
+  level?: ChannelLevel;
+  chatId?: string;
+  url?: string;
+  secret?: string;
+}
+
+/** One rule key (`job.<name>` or a declared source) and what it does now. */
+export interface HubSource {
+  source: string;
+  /** The job's name when this key is a job's; null otherwise. */
+  job: string | null;
+  pending: boolean;
+  /** A `job.` key with no job that still has stored settings (removable). */
+  orphan: boolean;
+  /** Active exceptions only: the ones that differ from the channel's current default. */
+  exceptions: Record<string, Toggle>;
+  channels: { name: string; sends: boolean; reason: "default" | "on" | "off"; level: ChannelLevel; default: ChannelReach }[];
 }
 
 export interface HubConfig {
-  channels: Record<string, HubChannel>;
-  routes: { source: string; channels: string[] }[];
-  defaultRoute: string[];
   remote: { enabled: boolean; port: number };
   tz: string | null;
 }

@@ -2,7 +2,7 @@
 //! HTTPS. Every request needs a bearer token, the socket included. Errors carry a fixed
 //! kind; nothing from a request is echoed or logged.
 use crate::auth::{self, Origin, Scope};
-use crate::config::Config;
+use crate::channels_api;
 use crate::core::Hub;
 use crate::history;
 use crate::jobs::{self, Change, Job, JobState, RunState, Schedule};
@@ -22,10 +22,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub struct ApiErr(StatusCode, String);
+pub struct ApiErr(pub(crate) StatusCode, pub(crate) String);
 
 impl ApiErr {
-    fn new(c: StatusCode, kind: &str) -> ApiErr {
+    pub(crate) fn new(c: StatusCode, kind: &str) -> ApiErr {
         ApiErr(c, kind.to_string())
     }
 }
@@ -36,18 +36,18 @@ impl IntoResponse for ApiErr {
     }
 }
 
-type Res = Result<Json<Value>, ApiErr>;
+pub(crate) type Res = Result<Json<Value>, ApiErr>;
 
-fn bad(kind: &str) -> ApiErr {
+pub(crate) fn bad(kind: &str) -> ApiErr {
     ApiErr::new(StatusCode::BAD_REQUEST, kind)
 }
 
-fn internal() -> ApiErr {
+pub(crate) fn internal() -> ApiErr {
     ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
 }
 
 /// Every body goes through here, so a malformed one is always a 400 of the same shape.
-fn parse<T: DeserializeOwned>(b: &Bytes) -> Result<T, ApiErr> {
+pub(crate) fn parse<T: DeserializeOwned>(b: &Bytes) -> Result<T, ApiErr> {
     serde_json::from_slice(b).map_err(|_| bad("invalid-body"))
 }
 
@@ -68,6 +68,11 @@ pub fn router(hub: Arc<Hub>, local: bool) -> Router {
         .route("/v1/jobs/{n}", delete(remove))
         .route("/v1/config", get(get_config).put(put_config))
         .route("/v1/secrets/{key}", put(put_secret))
+        .route("/v1/channels", get(channels_api::list))
+        .route("/v1/channels/{name}", put(channels_api::put).delete(channels_api::remove))
+        .route("/v1/channels/{name}/test", post(channels_api::test))
+        .route("/v1/sources", get(channels_api::sources))
+        .route("/v1/sources/{source}/{channel}", put(channels_api::set_source))
         .route("/v1/tokens/rotate", post(rotate))
         .route_layer(from_fn(require_owner));
     Router::new()
@@ -186,8 +191,13 @@ pub fn valid_source(s: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-'))
 }
 
-async fn notify(State(hub): State<Arc<Hub>>, Extension(o): Extension<Origin>, body: Bytes) -> Res {
+async fn notify(State(hub): State<Arc<Hub>>, Extension(scope): Extension<Scope>, Extension(o): Extension<Origin>, body: Bytes) -> Res {
     let r: NotifyReq = parse(&body)?;
+    // `job.<name>` keys hold a job's channel settings (ADR 0004): only that job may declare its own.
+    let own_job = matches!(&scope, Scope::Job { name } if r.source == format!("job.{name}"));
+    if r.source.starts_with("job.") && !own_job {
+        return Err(bad("job-source-needs-job-token"));
+    }
     let max = |s: &str, n: usize| s.chars().count() <= n;
     if !valid_source(&r.source)
         || !max(&r.title, 200)
@@ -644,7 +654,13 @@ async fn remove(State(hub): State<Arc<Hub>>, Path(n): Path<String>) -> Res {
     if hub.runs.running(&n) {
         return Err(ApiErr::new(StatusCode::CONFLICT, "still-running"));
     }
+    // The folder goes first. A failed config save then leaves only settings for a job that no longer exists,
+    // which the Sources page lists as orphans and can remove. The reverse order could leave a job with no settings.
     std::fs::remove_dir_all(hub.store.job_dir(&n)).map_err(|_| internal())?;
+    crate::channels_api::write_config(&hub, |c| {
+        c.sources.remove(&format!("job.{n}"));
+        Ok(())
+    })?;
     Ok(Json(json!({ "removed": true })))
 }
 
@@ -653,16 +669,27 @@ async fn get_config(State(hub): State<Arc<Hub>>) -> Res {
     Ok(Json(serde_json::to_value(c).map_err(|_| internal())?))
 }
 
+/// `PUT /v1/config` writes `remote` and `tz` only. Channels and sources have their own
+/// endpoints, so one view cannot overwrite another's edits.
+#[derive(Deserialize)]
+struct ConfigPatch {
+    remote: crate::config::Remote,
+    tz: Option<String>,
+}
+
 async fn put_config(State(hub): State<Arc<Hub>>, body: Bytes) -> Res {
-    let c: Config = parse(&body)?;
-    if c.remote.port == 0 || !c.channels.keys().all(|k| valid_source(k)) {
+    let p: ConfigPatch = parse(&body)?;
+    if p.remote.port == 0 {
         return Err(bad("invalid-config"));
     }
-    {
+    let c = {
         let mut cur = hub.config.write().unwrap();
+        let mut c = cur.clone();
+        (c.remote, c.tz) = (p.remote, p.tz);
         c.save(&hub.store.config()).map_err(|_| internal())?;
         *cur = c.clone();
-    }
+        c
+    };
     hub.remote.send_if_modified(|r| {
         let changed = *r != c.remote;
         if changed {
@@ -761,6 +788,7 @@ pub async fn serve_tls(hub: Arc<Hub>, port: u16) -> std::io::Result<()> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::config::Config;
     use crate::secrets::Secrets;
     use crate::store::Store;
     use axum::body::Body;

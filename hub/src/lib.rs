@@ -18,6 +18,8 @@ pub mod tls;
 #[cfg(unix)]
 pub mod api;
 #[cfg(unix)]
+pub mod channels_api;
+#[cfg(unix)]
 pub mod core;
 #[cfg(unix)]
 pub mod daemon;

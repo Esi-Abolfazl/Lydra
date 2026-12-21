@@ -40,6 +40,9 @@ impl fmt::Display for ClientErr {
             ClientErr::Status(409, k) if k == "not-enabled" => {
                 write!(f, "the job is pending approval or disabled: approve it in the Lydra window")
             }
+            ClientErr::Status(400, k) if k == "job-source-needs-job-token" => {
+                write!(f, "a job. source needs the job's own token: run this inside the job, or pick another --source")
+            }
             ClientErr::Status(c, k) => write!(f, "{c} {k}"),
             ClientErr::Net(k) => write!(f, "network error: {k}"),
             ClientErr::Invalid(m) => write!(f, "{m}"),

@@ -137,6 +137,8 @@ button, input, select { font: inherit; color: inherit; }
 .remove.asking { flex-basis: 100%; margin-left: 0; align-items: stretch; }
 .remove.asking p { text-align: left; }
 .remove.asking .actions { justify-content: flex-end; }
+/* In a list row the confirm keeps the row's inset. */
+.a-item > .remove.asking { margin: 0 var(--s3) var(--s2); }
 .detail-actions:has(.remove.asking) > .edit-btn { display: none; }
 .group-meta { text-transform: none; letter-spacing: 0; font-weight: 400; }
 
@@ -330,10 +332,11 @@ section > .a-list { margin-top: 0; }
 .field textarea.bad { border-color: var(--hot); }
 .field input, .field select { height: 26px; padding: 0 8px; background: var(--btn-bg); border: 1px solid var(--btn-edge); border-radius: var(--btn-radius); width: 100%; min-width: 0; }
 .field.inline select { width: auto; }
-.field input.bad { border-color: var(--hot); }
+.field input.bad, .field input[aria-invalid="true"] { border-color: var(--hot); }
 .result { font-size: var(--fs-small); margin: 0; overflow-wrap: anywhere; }
 .result.ok { color: light-dark(#17803d, #4ade80); }
 .result.bad { color: var(--hot-text); }
+.result.lines { white-space: pre-line; }
 .code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; background: color-mix(in srgb, var(--btn-hover) 80%, transparent); border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere; }
 .code.nowrap { white-space: nowrap; }
 .cli { display: grid; gap: var(--s2); justify-items: center; }
@@ -372,7 +375,8 @@ section > .a-list { margin-top: 0; }
 .seg label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
 .field .seg input[type="radio"] { width: auto; height: auto; margin: 0; accent-color: var(--focus); }
 .days { display: flex; flex-wrap: wrap; gap: 4px; }
-.btn.chip { min-width: 40px; justify-content: center; }
+/* `.chip` (the account badge) sets white text: an unpressed weekday chip needs the normal button text. */
+.btn.chip { min-width: 40px; justify-content: center; color: var(--text); }
 .btn.chip[aria-pressed="true"] { background: var(--focus); border-color: transparent; color: light-dark(#fff, #10142a); }
 .env-rows { display: grid; gap: 4px; max-height: 240px; overflow-y: auto; }
 .env-row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto; gap: 4px; }
@@ -408,7 +412,7 @@ section > .a-list { margin-top: 0; }
 .note-detail .kv { grid-template-columns: 96px minmax(0, 1fr) auto; }
 .note-detail .kv dd { grid-column: 2 / 4; }
 .note-detail .kv dd:nth-last-child(2) { grid-column: 2; }
-.note-detail .kv .kv-acts { grid-column: 3; display: flex; gap: 2px; align-self: end; margin-top: -10px; } /* bottom on the last text line; the 26px buttons rise into the space above instead of stretching the row */
+.note-detail .kv .kv-acts { grid-column: 3; display: flex; gap: 2px; align-self: center; } /* own row space: a long value above wraps before the icons and never runs under them */
 .note-details { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; padding: var(--s2) 10px; border-radius: 6px; background: color-mix(in srgb, var(--btn-hover) 55%, transparent); }
 .toolbar-acts { display: flex; align-items: center; gap: var(--s2); }
 .note-acts { position: absolute; right: 8px; bottom: 6px; display: flex; gap: 2px; opacity: 0; transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1); }
@@ -437,3 +441,38 @@ section > .a-list { margin-top: 0; }
 .strip-bar .unknown { background: var(--dim); opacity: 0.8; }
 .strip-bar .snow { top: -2px; width: 2px; height: 16px; margin-left: -1px; background: var(--focus); }
 .strip-ax { display: flex; justify-content: space-between; font-size: var(--fs-tag); color: var(--dim); }
+
+/* Notification channels (ADR 0004) */
+.sec { display: grid; gap: var(--s2); }
+.sp { display: flex; justify-content: space-between; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.sw-row { display: flex; justify-content: space-between; align-items: center; gap: var(--s2); padding: 6px var(--s3); }
+.sw-row .h-main { flex: 1; }
+.pick { display: grid; gap: var(--s2); }
+.pick-list { display: grid; gap: 6px; max-height: 220px; overflow-y: auto; list-style: none; margin: 0; padding: 0; }
+.ck { display: flex; gap: 6px; align-items: center; overflow-wrap: anywhere; min-width: 0; }
+.pick input[type="checkbox"], .opt input { accent-color: var(--focus); }
+.opt { display: flex; gap: var(--s2); align-items: flex-start; padding: 6px 0; }
+.opt.dis { opacity: 0.5; }
+.field > .opt input { width: auto; height: auto; margin-top: 3px; }
+.lnk { all: unset; cursor: pointer; justify-self: start; font-size: var(--fs-small); color: var(--focus); border-radius: 3px; overflow-wrap: anywhere; }
+.lnk:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Notifications block of a job or source: summary, exceptions only, picker. */
+.nb-lines { display: grid; gap: 2px; }
+.nb-lines p { margin: 0; }
+.nb-sum.warn { color: var(--warn-text); }
+.nb-exc { display: grid; gap: 0; }
+.nb-exc .sw-row { padding: 6px 0; border-top: 1px solid var(--title-rule); }
+.nb-exc .sw-row:first-child { border-top: 0; }
+.nb-acts { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
+.nb-acts.end { justify-content: flex-end; }
+.nb-pick { padding: var(--s2) var(--s3); background: var(--tile-bg); border: 1px solid var(--tile-edge); border-radius: var(--tile-radius); }
+.nb-pick .pick-list { max-height: 240px; }
+/* Fade at the bottom edge while more rows wait below. */
+.pick-list[data-more] { mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
+.nb-more { margin: 0; font-size: var(--fs-small); text-align: center; }
+.nb-pick .ck { align-items: flex-start; }
+.nb-pick .ck > span { display: grid; min-width: 0; }
+.remove p.refs, .refs { overflow-wrap: break-word; }
+/* A disabled radio stays legible in the light theme. */
+.seg label:has(input:disabled) { opacity: 0.75; }

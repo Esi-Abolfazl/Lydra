@@ -43,7 +43,7 @@ One message a script or agent hands to Lydra: a source, a title, a message and a
 _Avoid_: alert, event, notice
 
 **Source**:
-The dotted id of the script, job or agent that sent a notification, such as `resume.job-scan`. Routes match on it.
+The dotted id of the script, job or agent that sent a notification, such as `resume.job-scan`. Exceptions are stored under its rule key.
 _Avoid_: app, sender name, origin
 
 **History**:
@@ -51,12 +51,16 @@ The append-only file of every notification Lydra handled, with the delivery resu
 _Avoid_: log, inbox, feed
 
 **Channel**:
-One named place a notification can go: the desktop, a Telegram chat or a webhook. The user configures it once and routes refer to it by name.
+One named place a notification can go: the desktop, a Telegram chat or a webhook. The user configures it once. It has a default (every source, or only sources turned on) and a level.
 _Avoid_: backend, provider, target
 
-**Route**:
-The rule that maps a source pattern to a list of channels. The first match wins, and `default` applies when nothing else matches.
-_Avoid_: rule, subscription, filter
+**Source exception**:
+A source's `on` or `off` for one channel, against that channel's default. Setting one equal to the default removes it. A default change keeps a stored one that now equals the default: it is inactive and ignored until the default changes back.
+_Avoid_: route, rule, subscription, filter
+
+**Rule key**:
+The key exceptions are stored under: `job.<name>` for a job's notices, else the declared source.
+_Avoid_: route key, source id
 
 **lydrad**:
 The headless daemon on one machine that records notifications, delivers them and runs jobs. It is the only writer of the hub store. On a Mac it starts at login; on a NAS or server it runs in Docker.
@@ -95,7 +99,7 @@ Who created a job, notification or pending change: the agent app from its token,
 _Avoid_: author, owner (for agents), creator
 
 **Owner token**:
-The token only the Lydra window holds. It approves and enables jobs and changes channels, routes and remote access.
+The token only the Lydra window holds. It approves and enables jobs and changes channels, source exceptions and remote access.
 _Avoid_: admin token, master key
 
 **Live session**:

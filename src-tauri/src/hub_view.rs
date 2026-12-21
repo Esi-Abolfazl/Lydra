@@ -37,9 +37,14 @@ pub enum Op {
     AgentSetup { slug: String, name: String },
     JobLog { host: Option<String>, name: String },
     Config { host: Option<String> },
-    SetConfig { host: Option<String>, config: Value },
-    /// Write-only. An empty value removes the secret.
-    SetSecret { host: Option<String>, key: String, value: String },
+    Channels { host: Option<String> },
+    /// Creates or updates one channel. `body` may carry a write-only `secret`.
+    PutChannel { host: Option<String>, name: String, body: Value },
+    DeleteChannel { host: Option<String>, name: String },
+    TestChannel { host: Option<String>, name: String },
+    Sources { host: Option<String> },
+    /// `state` is `on`, `off` or `default`.
+    SetSource { host: Option<String>, source: String, channel: String, state: String },
     /// Reads a new host's certificate fingerprint. Sends no token.
     ProbeHost { url: String },
     AddHost { name: String, url: String, token: String, fingerprint: String },
@@ -254,6 +259,19 @@ mod imp {
 
     pub async fn run(app: &AppHandle, op: Op) -> Result<Value, String> {
         let e = |e: ClientErr| msg(&e);
+        // lydrad older than the channel endpoints answers 404 with no error code.
+        // Channel names and source ids use `valid_source`, which allows dots and underscores.
+        let key = |k: &str| {
+            if hub::api::valid_source(k) && k != "." && k != ".." { Ok(()) } else { Err("invalid name".to_string()) }
+        };
+        let chan = |x: ClientErr| match x {
+            ClientErr::Status(404, k) if k == "no-such-channel" => "That channel no longer exists.".to_string(),
+            ClientErr::Status(404, k) if k == "error" => "Update lydrad on this machine to manage channels.".to_string(),
+            ClientErr::Status(400, k) if k == "kind-fixed" => "A channel's kind cannot change.".to_string(),
+            ClientErr::Status(400, k) if k == "unsupported-kind" => "This machine cannot send that kind of channel.".to_string(),
+            ClientErr::Status(400, k) if k == "invalid-url" => "Use an http:// or https:// address.".to_string(),
+            x => msg(&x),
+        };
         // A lydrad older than 0.3.0 has no edit or change routes: 405, or 404 with no error code.
         let edit = |e: ClientErr| match e {
             ClientErr::Status(405, _) => "Update lydrad on this machine to 0.3.0 to edit jobs.".to_string(),
@@ -340,12 +358,24 @@ mod imp {
             }
             Op::JobLog { host, name } => client(&host)?.job_log(&name, Some(20)).await.map_err(e),
             Op::Config { host } => client(&host)?.get("/v1/config").await.map_err(e),
-            Op::SetConfig { host, config } => client(&host)?.put("/v1/config", config).await.map_err(e),
-            Op::SetSecret { host, key, value } => {
-                if !hub::api::valid_source(&key) || key == "." || key == ".." {
-                    return Err("invalid key".into());
-                }
-                client(&host)?.put(&format!("/v1/secrets/{key}"), json!({ "value": value })).await.map_err(e)
+            Op::Channels { host } => client(&host)?.get("/v1/channels").await.map_err(chan),
+            Op::PutChannel { host, name, body } => {
+                key(&name)?;
+                client(&host)?.put(&format!("/v1/channels/{name}"), body).await.map_err(chan)
+            }
+            Op::DeleteChannel { host, name } => {
+                key(&name)?;
+                client(&host)?.delete(&format!("/v1/channels/{name}")).await.map_err(chan)
+            }
+            Op::TestChannel { host, name } => {
+                key(&name)?;
+                client(&host)?.post(&format!("/v1/channels/{name}/test"), json!({})).await.map_err(chan)
+            }
+            Op::Sources { host } => client(&host)?.get("/v1/sources").await.map_err(chan),
+            Op::SetSource { host, source, channel, state } => {
+                key(&source)?;
+                key(&channel)?;
+                client(&host)?.put(&format!("/v1/sources/{source}/{channel}"), json!({ "state": state })).await.map_err(chan)
             }
             Op::ProbeHost { url } => {
                 if !url.starts_with("https://") {

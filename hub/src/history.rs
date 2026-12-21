@@ -29,8 +29,15 @@ pub struct Entry {
     /// The failed job run this notice reports, for the app to lay out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<JobRun>,
-    /// Channel name to `ok` or `error:<kind>`; `fallback` to `desktop:ok` or `desktop:error:<kind>`.
+    /// Channel name to `ok` or `error:<kind>`; `fallback` to `desktop:ok` or `desktop:error:<kind>`; `skipped:level:<warn|error>` when the channel's level filter held it back (older entries: `skipped:level`).
     pub delivered: BTreeMap<String, String>,
+    /// The rule key the channel exceptions matched (`job.<name>` for a job's notices), so
+    /// the window never re-derives it. Absent on entries from before channel defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
+    /// Channel name to why it was picked: `default` or `on`. Absent on entries from before channel defaults (ADR 0004).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub routed: BTreeMap<String, String>,
     /// Who sent it; `None` for lydrad's own notices and entries from before 0.3.0.
     #[serde(default, rename = "addedBy", skip_serializing_if = "Option::is_none")]
     pub added_by: Option<crate::auth::Origin>,
@@ -111,6 +118,8 @@ pub fn new_entry(
         level: None,
         run: None,
         delivered: BTreeMap::new(),
+        routed: BTreeMap::new(),
+        rule: None,
         added_by: None,
     }
 }

@@ -199,9 +199,11 @@ async fn dispatch(store: &Store, g: Global, cmd: &str, mut a: Vec<String>) -> Re
                 a.pop();
                 t
             });
+            // `job.<name>` is the default only when the job token is the one used; any other sender would be refused.
+            let local_who = host.is_none().then(|| notify_who(&who, explicit));
             let default = std::env::var("LYDRA_JOB")
                 .ok()
-                .filter(|j| crate::jobs::valid_name(j))
+                .filter(|j| crate::jobs::valid_name(j) && matches!(local_who, Some(Ok(client::Who::Job(_)))))
                 .map_or_else(|| "cli".into(), |j| format!("job.{j}"));
             let source = take(&mut a, "--source")?.unwrap_or(default);
             let open = take(&mut a, "--open")?;
@@ -223,7 +225,7 @@ async fn dispatch(store: &Store, g: Global, cmd: &str, mut a: Vec<String>) -> Re
             };
             // The local case keeps the typed error: only a failed socket connection is Down.
             let r = match &host {
-                None => match client::Client::local(store, &notify_who(&who, explicit)?) {
+                None => match local_who.unwrap_or(Err(ClientErr::Down)).and_then(|w| client::Client::local(store, &w)) {
                     Ok(c) => c.with_context(&ctx).notify(&source, title, message, open.as_deref(), details.as_deref(), level.as_deref()).await,
                     Err(e) => Err(e),
                 },

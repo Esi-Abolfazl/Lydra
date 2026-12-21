@@ -52,10 +52,10 @@ export function uptimeText(secs: number): string {
   return `up ${Math.max(1, Math.floor(secs / 60))} min`;
 }
 
-/** A delivery that did not reach any channel it was routed to. Returns the failed channel names. */
+/** A delivery that did not reach a channel it was tried on. A level skip is a choice, not a failure. Returns the failed channel names. */
 export function failedChannels(n: HubNote): string[] {
   return Object.entries(n.delivered)
-    .filter(([k, v]) => k !== "fallback" && v !== "ok")
+    .filter(([k, v]) => k !== "fallback" && v !== "ok" && !v.startsWith("skipped:level"))
     .map(([k]) => k);
 }
 
