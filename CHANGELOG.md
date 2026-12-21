@@ -4,6 +4,22 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.5.0]
+
+## What's new
+
+- Open a channel to see its settings, its recent deliveries and a Send test button.
+- Each channel has a default. "Every source" sends from every job and script, new ones included. "Only sources I turn on" sends only from the ones you add.
+- Each channel has a level: Everything, Warnings and errors, or Errors only.
+- Turn a channel off for one job, or on for one job, from the channel page, the job's Notifications block or the new Sources page. Only these exceptions are listed, so a job page stays short however many channels you have.
+- An opened notification shows where it was delivered and why, with a link to change where its source goes.
+- Jobs notify as themselves: `lydra notify` inside a Lydra job needs no `--app`, and the notice follows that job's channel settings.
+- `lydra notify` accepts `--` before the title.
+
+## Upgrade notes
+
+- Your "Every notification goes to" list moves to the new model on the first start. Channels in it get "Every source". Others get "Only sources I turn on".
+
 ## [0.4.4]
 
 ## What's new
