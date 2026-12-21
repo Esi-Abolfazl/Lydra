@@ -66,9 +66,12 @@ impl Runs {
 }
 
 /// Removes the job from `Runs` however the run task ends.
-struct Guard(Arc<Hub>, String);
+struct Guard(Arc<Hub>, String, Option<String>);
 impl Drop for Guard {
     fn drop(&mut self) {
+        if let Some(h) = &self.2 {
+            self.0.job_tokens.lock().unwrap().remove(h);
+        }
         self.0.runs.0.lock().unwrap().remove(&self.1);
     }
 }
@@ -83,11 +86,17 @@ pub fn start(hub: &Arc<Hub>, job: Job, manual: bool) -> bool {
     let Some(rx) = hub.runs.begin(&job.name) else {
         return false;
     };
-    let guard = Guard(hub.clone(), job.name.clone());
+    // The token lives exactly as long as the guard, so a panic or early return also revokes it.
+    let token = crate::auth::generate().map_err(|_| hub.log("job token: random failed")).ok();
+    let hash = token.as_ref().map(|t| crate::auth::hash(t));
+    if let Some(h) = &hash {
+        hub.job_tokens.lock().unwrap().insert(h.clone(), job.name.clone());
+    }
+    let guard = Guard(hub.clone(), job.name.clone(), hash);
     let hub = hub.clone();
     tokio::spawn(async move {
         let _guard = guard;
-        run(&hub, &job, rx, manual).await;
+        run(&hub, &job, rx, manual, token).await;
     });
     true
 }
@@ -111,7 +120,7 @@ enum Outcome {
     Spawn(String),
 }
 
-async fn run(hub: &Arc<Hub>, job: &Job, mut rx: mpsc::UnboundedReceiver<Reason>, manual: bool) {
+async fn run(hub: &Arc<Hub>, job: &Job, mut rx: mpsc::UnboundedReceiver<Reason>, manual: bool, token: Option<String>) {
     let name = &job.name;
     let dir = hub.store.job_dir(name);
     let log_path = dir.join("run.log");
@@ -125,7 +134,7 @@ async fn run(hub: &Arc<Hub>, job: &Job, mut rx: mpsc::UnboundedReceiver<Reason>,
     });
     log("run start");
     let began = std::time::Instant::now();
-    let outcome = exec(job, &dir, &mut rx).await;
+    let outcome = exec(job, &dir, &mut rx, token.as_deref()).await;
     let (exit, fail) = match &outcome {
         Outcome::Exit(0) => ("0".to_string(), None),
         Outcome::Exit(n) => (n.to_string(), Some(format!("exit {n}"))),
@@ -186,7 +195,7 @@ fn job_run(job: &Job, log_path: &Path, exit: &str, took: std::time::Duration) ->
     JobRun { job: job.name.clone(), command: job.cmd.join(" "), exit: exit.into(), ran_secs: took.as_secs(), output }
 }
 
-async fn exec(job: &Job, dir: &Path, rx: &mut mpsc::UnboundedReceiver<Reason>) -> Outcome {
+async fn exec(job: &Job, dir: &Path, rx: &mut mpsc::UnboundedReceiver<Reason>, token: Option<&str>) -> Outcome {
     let work = match &job.cwd {
         Some(c) => PathBuf::from(c),
         None => dir.join("work"),
@@ -196,14 +205,15 @@ async fn exec(job: &Job, dir: &Path, rx: &mut mpsc::UnboundedReceiver<Reason>) -
             return Outcome::Spawn(format!("{:?}", e.kind()));
         }
     }
-    let sp = match spawn(job, &work) {
+    let secret = token.map(String::from);
+    let sp = match spawn(job, &work, token) {
         Ok(s) => s,
         Err(e) => return Outcome::Spawn(format!("{:?}", e.kind())),
     };
     let pgid = sp.pid;
     let log_file = dir.join("run.log");
     let mut pump = tokio::spawn(async move {
-        pump(sp.out, sp.err, log_file).await;
+        pump(sp.out, sp.err, log_file, secret).await;
     });
     let mut wait = sp.wait;
     let far = Duration::from_secs(86400 * 365);
@@ -255,11 +265,15 @@ fn killpg(pgid: i32, sig: i32) {
 /// Limit (accepted): two pipes have no shared order; when both hold data at once, stdout is drained first,
 /// so a stderr line printed between stdout lines of one burst can land after them. A pty would
 /// keep the exact order but loses the stderr mark.
-async fn pump(mut out: pipe::Receiver, mut err: pipe::Receiver, path: PathBuf) {
+async fn pump(mut out: pipe::Receiver, mut err: pipe::Receiver, path: PathBuf, secret: Option<String>) {
     let log = RotatingLog { path, max_bytes: LOG_MAX };
     let flush = |mark: &str, l: &[u8]| {
-        let _ = log.line(now_secs(), &format!("{mark}{}", String::from_utf8_lossy(l)));
+        let text = String::from_utf8_lossy(l);
+        // The run token never reaches run.log, the notice tail or `job log`.
+        let text = secret.as_ref().map_or(text.to_string(), |s| text.replace(s.as_str(), "***"));
+        let _ = log.line(now_secs(), &format!("{mark}{text}"));
     };
+    // shortcut: a token split by the LINE_MAX (8192 byte) cut is not masked; mask before the split if a job prints its env in lines over 8 KB.
     let feed = |mark: &str, line: &mut Vec<u8>, bytes: &[u8]| {
         for &b in bytes {
             if b == b'\n' {
@@ -329,7 +343,7 @@ fn make_pipe() -> io::Result<(pipe::Receiver, OwnedFd)> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn spawn(job: &Job, cwd: &Path) -> io::Result<Spawned> {
+fn spawn(job: &Job, cwd: &Path, token: Option<&str>) -> io::Result<Spawned> {
     use std::os::unix::process::ExitStatusExt;
     use std::process::Stdio;
     let (out, w) = make_pipe()?;
@@ -337,11 +351,16 @@ fn spawn(job: &Job, cwd: &Path) -> io::Result<Spawned> {
     let mut cmd = tokio::process::Command::new(&job.cmd[0]);
     cmd.args(&job.cmd[1..])
         .current_dir(cwd)
+        .env_remove("LYDRA_JOB_TOKEN")
+        .env_remove("LYDRA_JOB")
         .envs(&job.env)
         .stdin(Stdio::null())
         .stdout(Stdio::from(w))
         .stderr(Stdio::from(we))
         .process_group(0);
+    if let Some(t) = token {
+        cmd.env("LYDRA_JOB_TOKEN", t).env("LYDRA_JOB", &job.name);
+    }
     let mut child = cmd.spawn()?;
     drop(cmd); // closes lydrad's copies of the write end, so the pipe sees EOF
     let pid = child.id().ok_or_else(|| io::Error::other("pid"))? as i32;
@@ -383,8 +402,8 @@ pub fn disclaim_available() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn spawn(job: &Job, cwd: &Path) -> io::Result<Spawned> {
-    use std::ffi::{CString, OsString};
+fn spawn(job: &Job, cwd: &Path, token: Option<&str>) -> io::Result<Spawned> {
+    use std::ffi::{CString, OsStr, OsString};
     use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
     let (out, w) = make_pipe()?;
@@ -394,7 +413,13 @@ fn spawn(job: &Job, cwd: &Path) -> io::Result<Spawned> {
     let mut ptrs: Vec<*mut libc::c_char> = argv.iter().map(|a| a.as_ptr() as *mut _).collect();
     ptrs.push(std::ptr::null_mut());
     let mut env: std::collections::BTreeMap<OsString, OsString> = std::env::vars_os().collect();
+    env.remove(OsStr::new("LYDRA_JOB_TOKEN"));
+    env.remove(OsStr::new("LYDRA_JOB"));
     env.extend(job.env.iter().map(|(k, v)| (k.into(), v.into())));
+    if let Some(t) = token {
+        env.insert("LYDRA_JOB_TOKEN".into(), t.into());
+        env.insert("LYDRA_JOB".into(), job.name.clone().into());
+    }
     let envs: Vec<CString> = env
         .iter()
         .filter_map(|(k, v)| c(&[k.as_bytes(), b"=", v.as_bytes()].concat()).ok())
@@ -489,7 +514,7 @@ mod tests {
         }))
         .unwrap();
         let (tx, mut rx) = mpsc::unbounded_channel();
-        assert!(matches!(exec(&job, d.path(), &mut rx).await, Outcome::Exit(3)));
+        assert!(matches!(exec(&job, d.path(), &mut rx, None).await, Outcome::Exit(3)));
         drop(tx);
         let run = job_run(&job, &d.path().join("run.log"), "3", Duration::ZERO);
         let got: Vec<(&str, bool)> = run.output.iter().map(|l| (l.text.as_str(), l.err)).collect();

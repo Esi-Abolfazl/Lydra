@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::io::Write;
 
 const USAGE: &str = "usage: lydra [--host H | --app APP] [--by MODEL] <command>
-  notify [--source S] [--open PATH] [--details TEXT] [--level L] TITLE [MESSAGE]
+  notify [--source S] [--open PATH] [--details TEXT] [--level L] [--] TITLE [MESSAGE]
   job add --name N (--every 30m | --at HH:MM [--at ...] [--weekdays 1,2,3]) [--cwd DIR] [--env K=V ...] [--timeout SECS] -- CMD [ARGS...]
   job edit N [--every 30m | --at HH:MM ...] [--weekdays 1,2,3] [--cwd DIR] [--env K=V ...] [--unset-env K ...] [--timeout SECS] [-- CMD [ARGS...]]
   job list | job run N | job stop N | job log N [--tail N] | job remove N
@@ -99,9 +99,34 @@ fn print(v: &Value) {
     println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
 }
 
+const VALUE_FLAGS: &[&str] = &[
+    "--host", "--app", "--by", "--source", "--open", "--details", "--level", "--after", "--tail", "--name", "--every", "--at",
+    "--weekdays", "--cwd", "--env", "--unset-env", "--timeout",
+];
+
+/// The flag words of `a`: its index of the first `--` that ends the options (None when there is
+/// none) and whether `-h`/`--help` stands in a flag position. A word right after a value-taking
+/// option is that option's value, so it is neither.
+fn scan(a: &[String]) -> (Option<usize>, bool) {
+    let host_add = a.iter().any(|x| x == "host");
+    let mut i = 0;
+    let mut help = false;
+    while i < a.len() {
+        match a[i].as_str() {
+            "--" => return (Some(i), help),
+            "-h" | "--help" => help = true,
+            f if VALUE_FLAGS.contains(&f) || (f == "--fingerprint" && host_add) => i += 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    (None, help)
+}
+
 pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if matches!(args.as_slice(), [h] if h == "--help" || h == "-h") {
+    // Past a `--`, the words belong to a command (`job add ... -- CMD`) or to TITLE, never to lydra.
+    if scan(&args).1 {
         println!("{USAGE}");
         std::process::exit(0);
     }
@@ -133,6 +158,16 @@ fn run(a: Vec<String>) -> Result<(), E> {
     rt.block_on(dispatch(&store, g, &cmd, rest))
 }
 
+/// Inside a job, notify uses the run token unless `--app` or `LYDRA_APP` names an app. Other
+/// commands keep their usual token.
+fn notify_who(who: &dyn Fn() -> Result<client::Who, ClientErr>, explicit: bool) -> Result<client::Who, ClientErr> {
+    let named = explicit || std::env::var("LYDRA_APP").is_ok_and(|v| !v.is_empty());
+    match std::env::var("LYDRA_JOB_TOKEN") {
+        Ok(t) if !named && !t.is_empty() => Ok(client::Who::Job(t)),
+        _ => who(),
+    }
+}
+
 async fn dispatch(store: &Store, g: Global, cmd: &str, mut a: Vec<String>) -> Result<(), E> {
     // `mcp` and `token show` also take `--app` after the command.
     let mut app = g.app;
@@ -158,18 +193,37 @@ async fn dispatch(store: &Store, g: Global, cmd: &str, mut a: Vec<String>) -> Re
             print(&api()?.history_after(after.as_deref()).await?);
         }
         "notify" => {
-            let source = take(&mut a, "--source")?.unwrap_or_else(|| "cli".into());
+            // Everything after `--` is text, even when it starts with `-`.
+            let tail = scan(&a).0.map(|i| {
+                let t = a.split_off(i + 1);
+                a.pop();
+                t
+            });
+            let default = std::env::var("LYDRA_JOB")
+                .ok()
+                .filter(|j| crate::jobs::valid_name(j))
+                .map_or_else(|| "cli".into(), |j| format!("job.{j}"));
+            let source = take(&mut a, "--source")?.unwrap_or(default);
             let open = take(&mut a, "--open")?;
             let details = take(&mut a, "--details")?;
             let level = take(&mut a, "--level")?;
+            // Only words that look like flags (`--x`, `-x`) are errors; `-5C` or `- item` is text.
+            let flag = |x: &String| {
+                let b = x.as_bytes();
+                (b.len() >= 3 && x.starts_with("--") && b[2].is_ascii_alphabetic()) || (b.len() == 2 && b[0] == b'-' && b[1].is_ascii_alphabetic())
+            };
+            if a.iter().any(flag) {
+                return Err(E::Usage);
+            }
+            a.extend(tail.unwrap_or_default());
             let (title, message) = match a.as_slice() {
                 [t] => (t.as_str(), ""),
                 [t, m] => (t.as_str(), m.as_str()),
                 _ => return Err(E::Usage),
             };
-            // The local case keeps the typed error: a missing agent.token is Down too.
+            // The local case keeps the typed error: only a failed socket connection is Down.
             let r = match &host {
-                None => match client::Client::local(store, &who()?) {
+                None => match client::Client::local(store, &notify_who(&who, explicit)?) {
                     Ok(c) => c.with_context(&ctx).notify(&source, title, message, open.as_deref(), details.as_deref(), level.as_deref()).await,
                     Err(e) => Err(e),
                 },

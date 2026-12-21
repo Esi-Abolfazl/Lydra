@@ -51,7 +51,11 @@ fn parse<T: DeserializeOwned>(b: &Bytes) -> Result<T, ApiErr> {
     serde_json::from_slice(b).map_err(|_| bad("invalid-body"))
 }
 
-pub fn router(hub: Arc<Hub>) -> Router {
+/// Set by the listener: only the local socket accepts a job token (ADR 0002).
+#[derive(Clone, Copy)]
+struct Local(bool);
+
+pub fn router(hub: Arc<Hub>, local: bool) -> Router {
     let owner = Router::new()
         .route("/v1/history/delete", post(history_delete))
         .route("/v1/jobs/{n}/approve", post(approve))
@@ -78,10 +82,11 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .merge(owner)
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024))
         .layer(from_fn_with_state(hub.clone(), authenticate))
+        .layer(Extension(Local(local)))
         .with_state(hub)
 }
 
-async fn authenticate(State(hub): State<Arc<Hub>>, mut req: Request, next: Next) -> Response {
+async fn authenticate(State(hub): State<Arc<Hub>>, Extension(Local(local)): Extension<Local>, mut req: Request, next: Next) -> Response {
     let tok = req
         .headers()
         .get(AUTHORIZATION)
@@ -89,12 +94,21 @@ async fn authenticate(State(hub): State<Arc<Hub>>, mut req: Request, next: Next)
         .and_then(|v| v.strip_prefix("Bearer "));
     let found = tok.and_then(|t| {
         let sec = hub.secrets.read().unwrap();
-        let scope = auth::scope_of(&sec, t)?;
+        let scope = auth::scope_of(&sec, t).or_else(|| {
+            if !local {
+                return None;
+            }
+            let name = hub.job_tokens.lock().unwrap().get(&auth::hash(t)).cloned()?;
+            Some(Scope::Job { name })
+        })?;
         let o = origin(req.headers(), &scope, &sec);
         Some((scope, o))
     });
     match found {
         Some((s, o)) => {
+            if matches!(s, Scope::Job { .. }) && !(req.method() == axum::http::Method::POST && req.uri().path() == "/v1/notify") {
+                return ApiErr::new(StatusCode::FORBIDDEN, "forbidden").into_response();
+            }
             req.extensions_mut().insert(s);
             req.extensions_mut().insert(o);
             next.run(req).await
@@ -120,6 +134,7 @@ fn origin(h: &HeaderMap, scope: &Scope, sec: &crate::secrets::Secrets) -> Origin
     let (app, app_name) = match scope {
         Scope::Owner => ("owner".to_string(), "Owner".to_string()),
         Scope::Agent { app } => (app.clone(), auth::app_name(sec, app)),
+        Scope::Job { name } => (format!("job.{name}"), format!("Job {name}")),
     };
     Origin {
         app,
@@ -693,7 +708,7 @@ pub async fn serve_unix(hub: Arc<Hub>, mut stop: tokio::sync::watch::Receiver<bo
     let _ = std::fs::remove_file(&path);
     let l = tokio::net::UnixListener::bind(&path)?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    axum::serve(l, router(hub))
+    axum::serve(l, router(hub, true))
         .with_graceful_shutdown(async move {
             let _ = stop.wait_for(|v| *v).await;
         })
@@ -712,7 +727,7 @@ pub async fn serve_tls(hub: Arc<Hub>, port: u16) -> std::io::Result<()> {
         .map_err(|_| std::io::Error::other("tls config"))?;
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
     let l = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
-    let app = router(hub);
+    let app = router(hub, false);
     let slots = Arc::new(tokio::sync::Semaphore::new(256));
     // Dropped with this future: aborts the open connections.
     let mut conns = tokio::task::JoinSet::new();
@@ -758,7 +773,8 @@ mod tests {
         let mut sec = Secrets::default();
         auth::ensure(&store, &mut sec).unwrap();
         let agent = std::fs::read_to_string(store.agent_token()).unwrap();
-        let app = router(Hub::new(store, "t".into(), Config::default(), sec));
+        let hub = Hub::new(store, "t".into(), Config::default(), sec);
+        let app = router(hub.clone(), true);
         let code = |tok: Option<&str>| {
             let mut r = Request::post("/v1/tokens/rotate");
             if let Some(t) = tok {
@@ -806,5 +822,16 @@ mod tests {
         assert_eq!(call("POST", "/v1/jobs/j/approve", &owner, stale).await, StatusCode::CONFLICT);
         let stale = json!({ "changeHash": "0".repeat(64) });
         assert_eq!(call("POST", "/v1/jobs/j/change/approve", &owner, stale).await, StatusCode::CONFLICT);
+        // A job token reaches notify (an empty body is a 400 after auth), nothing else, and dies with its run.
+        let jt = "job-token";
+        hub.job_tokens.lock().unwrap().insert(auth::hash(jt), "j".into());
+        assert_eq!(call("POST", "/v1/notify", jt, json!({})).await, StatusCode::BAD_REQUEST);
+        assert_eq!(call("GET", "/v1/jobs", jt, json!({})).await, StatusCode::FORBIDDEN);
+        // The remote listener never accepts it.
+        let remote = router(hub.clone(), false);
+        let req = Request::post("/v1/notify").header(AUTHORIZATION, format!("Bearer {jt}")).body(Body::from("{}")).unwrap();
+        assert_eq!(remote.oneshot(req).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        hub.job_tokens.lock().unwrap().clear();
+        assert_eq!(call("POST", "/v1/notify", jt, json!({})).await, StatusCode::UNAUTHORIZED);
     }
 }

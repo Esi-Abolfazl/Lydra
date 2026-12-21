@@ -137,6 +137,8 @@ pub enum Who {
     Legacy,
     /// `agents/<slug>.token`.
     App(String),
+    /// A Lydra job run: the per-run token from `LYDRA_JOB_TOKEN` (never printed or logged).
+    Job(String),
 }
 
 /// What the caller reports about itself (Added by). Each part is a claim.
@@ -202,8 +204,12 @@ fn kind_of(e: reqwest::Error) -> &'static str {
 impl Client {
     pub fn local(store: &Store, who: &Who) -> Result<Client, ClientErr> {
         let token = match who {
+            Who::Job(t) => t.clone(),
             Who::Owner => read_token(&store.owner_token())?,
-            Who::Legacy => read_token(&store.agent_token())?,
+            // A missing agent.token is "no identity", not "lydrad is down": the socket may be fine.
+            Who::Legacy => std::fs::read_to_string(store.agent_token())
+                .map(|t| t.trim().to_string())
+                .map_err(|_| ClientErr::Invalid("no Lydra identity: run it as a Lydra job, or pass --app <app>"))?,
             // A named app never falls back to another token.
             Who::App(slug) => std::fs::read_to_string(store.app_token(slug))
                 .map(|t| t.trim().to_string())

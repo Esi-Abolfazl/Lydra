@@ -34,6 +34,8 @@ pub struct Hub {
     pub remote: tokio::sync::watch::Sender<crate::config::Remote>,
     /// The scheduler tick and a finishing run both write `state.json`.
     state: Mutex<()>,
+    /// Token hash to job name for each live run (ADR 0002: a job token only notifies and dies with its run).
+    pub job_tokens: Mutex<std::collections::HashMap<String, String>>,
 }
 
 #[derive(Default)]
@@ -73,6 +75,7 @@ impl Hub {
             started: Instant::now(),
             runs: Runs::default(),
             state: Mutex::new(()),
+            job_tokens: Mutex::default(),
         })
     }
 

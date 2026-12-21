@@ -16,6 +16,8 @@ pub const LEGACY_NAME: &str = "Agent (legacy)";
 pub enum Scope {
     /// An agent app, named by the token it presented.
     Agent { app: String },
+    /// A live job run. Only `POST /v1/notify` accepts it (ADR 0002).
+    Job { name: String },
     Owner,
 }
 
