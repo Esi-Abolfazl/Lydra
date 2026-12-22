@@ -4,6 +4,25 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.5.1]
+
+## What's new
+
+- Session sync skips sessions that did not change, so it uses far less CPU.
+- The app download is about half the size.
+- Lydra keeps the newest 10 backups of each session per account, for up to 30 days.
+
+## Fixes
+
+- A notification you delete during a refresh no longer comes back.
+- Sync checks for open Claude windows again right before it changes a session.
+- A power cut during a sync no longer leaves a partial session file.
+- The notification history stays under 1 MB, even with long notifications.
+
+## Upgrade notes
+
+- The first sync permanently deletes session backups beyond the newest 10 per session and account.
+
 ## [0.5.0]
 
 ## What's new
