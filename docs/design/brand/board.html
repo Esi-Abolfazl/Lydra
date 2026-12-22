@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Lydra · icon concepts</title>
+<style>
+body{font:14px/1.5 -apple-system,system-ui,sans-serif;max-width:980px;margin:32px auto;padding:0 24px;color:#1d1d1f;background:#f4f4f5}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:28px 0 8px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.card{background:#fff;border:1px solid #e1e1e4;border-radius:10px;padding:16px}
+.card.pick{outline:2px solid #7444f0}
+.card img.big{width:100%;display:block}
+.small{display:flex;gap:12px;align-items:center;margin-top:8px}
+.small .dark{background:#262624;padding:6px;border-radius:6px;display:flex;gap:10px}
+.tag{font-size:11px;color:#6e6e73}
+ul{margin:4px 0;padding-left:18px}
+</style></head><body>
+<h1>Lydra · icon concepts</h1>
+<p class="tag">Samples for review. Nothing in the app changes until a concept is picked.</p>
+
+<h2>Brief</h2>
+<ul>
+<li>Name: Lydra. No tagline.</li>
+<li>Does: runs several Claude desktop accounts side by side, keeps their sessions in sync, shows each account's limits, hosts notifications and jobs.</li>
+<li>Users: people with more than one Claude account (assumed: developers and heavy users).</li>
+<li>Keywords: calm, precise, several-in-one (assumed).</li>
+<li>Family: Qanary uses a dark squircle with one bright figure. Lydra follows it (assumed).</li>
+<li>Must not look like Claude or Anthropic: no orange starburst, no Claude type.</li>
+</ul>
+
+<h2>Positioning</h2>
+<p>For people who run more than one Claude account, Lydra is the tray app that keeps those accounts in step and shows how much each one has left.</p>
+
+<h2>Landscape</h2>
+<ul>
+<li>Menu bar and sync tools use circular sync arrows, gauges and clouds.</li>
+<li>Clichés here: sync arrows, a gauge, a grid of rounded squares, the AI sparkle.</li>
+<li>Call: differentiate. Show "several, side by side, in step" without arrows or a gauge.</li>
+</ul>
+
+<h2>Concepts</h2>
+<div class="row">
+<div class="card"><img class="big" src="concepts/a-three-heads.svg" alt="Concept A">
+<b>A · Three heads</b><div>Several heads on one body: the name read as Hydra, drawn as three stems from one base.</div>
+<div class="small"><img src="concepts/a-three-heads.svg" width="32"><img src="concepts/a-three-heads.svg" width="16"><span class="dark"><img src="concepts/a-three-heads.svg" width="32"><img src="concepts/a-three-heads.svg" width="16"></span></div></div>
+<div class="card"><img class="big" src="concepts/b-shared-rings.svg" alt="Concept B">
+<b>B · Shared rings</b><div>One ring per account, each filled to its usage. Extends the tray ring.</div>
+<div class="small"><img src="concepts/b-shared-rings.svg" width="32"><img src="concepts/b-shared-rings.svg" width="16"><span class="dark"><img src="concepts/b-shared-rings.svg" width="32"><img src="concepts/b-shared-rings.svg" width="16"></span></div></div>
+<div class="card pick"><img class="big" src="concepts/c-strings.svg" alt="Concept C">
+<b>C · Strings in step (recommended)</b><div>Three parallel lines that turn together form an L. Accounts side by side, moving in sync.</div>
+<div class="small"><img src="concepts/c-strings.svg" width="32"><img src="concepts/c-strings.svg" width="16"><span class="dark"><img src="concepts/c-strings.svg" width="32"><img src="concepts/c-strings.svg" width="16"></span></div></div>
+</div>
+
+<h2>Recommendation: C</h2>
+<ul>
+<li>It draws the positioning directly: several accounts, side by side, turning together.</li>
+<li>It avoids every cliché in the landscape list.</li>
+<li>It carries the initial L, so the current placeholder's one bit of recognition stays.</li>
+<li>It reads at 16 px: three stripes stay apart.</li>
+<li>Runner-up A: memorable, but reads as a trident or the Greek letter psi.</li>
+<li>Runner-up B: close to Apple's Activity rings, and it doubles the live tray ring.</li>
+</ul>
+
+<h2>After the pick</h2>
+<ul>
+<li>Build the masters as outlined paths: app icon, single-color and reverse versions, a wordmark lockup.</li>
+<li>Regenerate every file in src-tauri/icons from the master with <code>pnpm tauri icon</code>.</li>
+<li>The tray keeps its live usage ring. Only the app icon, the About window and the README change.</li>
+</ul>
+</body></html>
