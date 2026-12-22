@@ -9,4 +9,6 @@ The first build of 0.6.0 wrote saved environments to `ccd-session-presets.json`.
 
 **Why:** the fixture tests proved what Lydra wrote, not what Claude reads.
 
-**How to apply:** before a release that writes a new Claude file or key, read in Claude's own code who loads it and when. Then ask the owner to try it in a real window: open, look, quit, open again. Back up first.
+The second build then nearly overwrote the model and effort picks of one account: Claude changes them by itself when a window opens.
+
+**How to apply:** compare the lists before and after a real start, field by field. Before a release that writes a new Claude file or key, read in Claude's own code who loads it and when. Then ask the owner to try it in a real window: open, look, quit, open again. Back up first.

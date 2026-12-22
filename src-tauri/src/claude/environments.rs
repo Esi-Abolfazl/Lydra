@@ -11,7 +11,8 @@
 //!
 //! Only `local` environments sync: cloud and Remote Control ones belong to a login, SSH ones need a connection
 //! saved in that window. Environment variables live in another, encrypted file that Lydra never opens.
-//! Each account keeps its own order and `lastUsedAt`.
+//! Each account keeps its own order, `lastUsedAt`, and model choice: Claude sets the model and effort of a list to what
+//! suits the login when its window opens, so a synced choice would undo the one of another account.
 //! Claude refuses to save a list over its limits, so what does not fit waits in the shared list until there is room.
 use super::accounts::group_key;
 use super::local_storage::{self, Item};
@@ -25,6 +26,8 @@ use std::path::{Path, PathBuf};
 
 pub const FILE: &str = "ccd-session-presets.json";
 const OWN_KEY: &str = "lastUsedAt";
+/// The parts of an environment's `settings` that stay with the account.
+const OWN_SETTINGS: [&str; 5] = ["modelId", "modelPickedAt", "modelPicked", "effort", "fastMode"];
 /// Claude's limits for one login: every kind of environment counts, and the bytes are those of its whole entry.
 const MAX_ENVIRONMENTS: usize = 200;
 const MAX_BYTES: usize = 512 * 1024;
@@ -147,6 +150,36 @@ fn synced_id(v: &Value) -> Option<&str> {
     (v["target"]["kind"] == "local").then(|| v["id"].as_str())?
 }
 
+/// `e` without what stays with the account.
+fn common(e: &Environment) -> Environment {
+    let mut e = e.clone();
+    e.remove(OWN_KEY);
+    if let Some(s) = e.get_mut("settings").and_then(Value::as_object_mut) {
+        s.retain(|k, _| !OWN_SETTINGS.contains(&k.as_str()));
+        if s.is_empty() {
+            e.remove("settings");
+        }
+    }
+    e
+}
+
+/// `e` with what stays with the account taken from `own`.
+fn with_own(e: &Environment, own: &Environment) -> Environment {
+    let mut e = common(e);
+    if let Some(t) = own.get(OWN_KEY) {
+        e.insert(OWN_KEY.into(), t.clone());
+    }
+    if let Some(from) = own.get("settings").and_then(Value::as_object) {
+        let to = e.entry("settings").or_insert_with(|| Map::new().into());
+        for k in OWN_SETTINGS {
+            if let Some(v) = from.get(k) {
+                to[k] = v.clone();
+            }
+        }
+    }
+    e
+}
+
 fn catalog_of(list: &[Value]) -> Catalog {
     list.iter()
         .filter_map(|v| Some((synced_id(v)?.to_string(), v.as_object()?.clone())))
@@ -223,7 +256,7 @@ fn json_len(v: &impl Serialize) -> usize {
     serde_json::to_vec(v).map_or(usize::MAX / 4, |b| b.len())
 }
 
-/// Brings the synced environments of `entry` to `shared`: own order, own `lastUsedAt`, new ones last.
+/// Brings the synced environments of `entry` to `shared`: own order, own `lastUsedAt` and model, new ones last.
 /// Stays within Claude's limits and returns how many changes wait for room. What the account has is never cut.
 fn apply(shared: &Catalog, entry: &mut Value) -> usize {
     let list = entry["presets"].as_array().cloned().unwrap_or_default();
@@ -240,11 +273,7 @@ fn apply(shared: &Catalog, entry: &mut Value) -> usize {
             size -= was;
             continue;
         };
-        let mut e = e.clone();
-        match v.get(OWN_KEY) {
-            Some(t) => e.insert(OWN_KEY.into(), t.clone()),
-            None => e.remove(OWN_KEY),
-        };
+        let e = v.as_object().map_or_else(|| e.clone(), |own| with_own(e, own));
         let now = json_len(&e);
         if now > was && size - was + now > MAX_BYTES {
             waiting += 1;
@@ -284,21 +313,24 @@ fn collect(g: &mut Group, sides: &mut [Side]) {
         let held = g.held.get(&s.key).unwrap_or(&nothing);
         for (id, new) in &s.catalog {
             let Some(old) = held.get(id) else { continue };
-            let changed: Vec<&String> = new
+            let (was, now) = (common(old), common(new));
+            let changed: Vec<&String> = now
                 .keys()
-                .chain(old.keys().filter(|k| !new.contains_key(*k)))
-                .filter(|k| *k != OWN_KEY && new.get(*k) != old.get(*k))
+                .chain(was.keys().filter(|k| !now.contains_key(*k)))
+                .filter(|k| now.get(*k) != was.get(*k))
                 .collect();
             if changed.is_empty() {
                 continue;
             }
             let to = g.shared.entry(id.clone()).or_insert_with(|| new.clone());
+            let mut e = common(to);
             for k in changed {
-                match new.get(k) {
-                    Some(v) => to.insert(k.clone(), v.clone()),
-                    None => to.remove(k),
+                match now.get(k) {
+                    Some(v) => e.insert(k.clone(), v.clone()),
+                    None => e.remove(k),
                 };
             }
+            *to = with_own(&e, to);
         }
     }
     // Newest file first: the first one to add an id wins, and an id already shared stays as it is.
@@ -510,6 +542,26 @@ mod tests {
         put(&rb, "acctB", json!(full));
         assert_eq!(pass(&[]), (1, 0));
         assert_eq!(names(&rb, "acctB"), ["TWO", "five", "four", "three"]);
+
+        // Claude sets its own model for each login when a window opens. Only the rest of the settings is shared.
+        let set = |r: &Path, acct: &str, settings: Value| {
+            let mut doc = read(&r.join(FILE));
+            let list = doc["byAccount"][acct]["presets"].as_array_mut().unwrap();
+            list.iter_mut().find(|e| e["id"] == "2").unwrap()["settings"] = settings;
+            fs::write(r.join(FILE), doc.to_string()).unwrap();
+        };
+        let get = |r: &Path, acct: &str| {
+            let doc = read(&r.join(FILE));
+            let list = doc["byAccount"][acct]["presets"].as_array().unwrap().clone();
+            list.iter().find(|e| e["id"] == "2").unwrap()["settings"].clone()
+        };
+        set(&ra, "acctA", json!({"modelId": "big", "effort": "high", "modelPicked": true, "worktree": false}));
+        set(&rb, "acctB", json!({"modelId": "small", "effort": "medium", "worktree": false}));
+        assert_eq!(pass(&[]), (0, 0));
+        set(&ra, "acctA", json!({"modelId": "big", "effort": "high", "modelPicked": true, "worktree": true}));
+        assert_eq!(pass(&[]), (1, 0));
+        assert_eq!(get(&ra, "acctA"), json!({"modelId": "big", "effort": "high", "modelPicked": true, "worktree": true}));
+        assert_eq!(get(&rb, "acctB"), json!({"modelId": "small", "effort": "medium", "worktree": true}));
     }
 
     // The storage is one that Chrome wrote (fake data): "three" for acctB, in a compressed table, and a log behind it.

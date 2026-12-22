@@ -22,6 +22,7 @@ Sync copied sessions between every account. The owner wants accounts that only s
   - Claude saves the file at once and its browser storage some seconds later. An environment that only the file has survives, so a crash of Claude is no delete. A list that did not arrive because a window opened is no delete either.
   - Lydra writes only while that window is closed, and backs up the list first. Claude saves its whole list at once, so an open window would undo the write.
   - A write to the browser storage adds one record to the end of LevelDB's log. No other entry is decoded beyond the data blocks and log that can hold this key, and none is kept or logged. Any part Lydra does not know (format, version, a half-written log) stops the write.
+  - Model, effort and fast mode stay with the account. Claude sets them to what suits the login when its window opens, so a shared choice would undo the pick of another account. A new environment arrives with the choice it was made with.
   - An edit in one account beats a delete in another. The newest file wins a key that two accounts changed.
   - A list that lost every known environment at once (2 or more) counts as a reset by Claude. Lydra restores it and deletes nothing in the other accounts.
   - An account that leaves a group is forgotten, and turning the switch off forgets every account of that group. After that the lists are joined and nothing is deleted.
