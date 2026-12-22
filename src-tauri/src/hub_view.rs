@@ -510,7 +510,7 @@ mod imp {
                 let known = tauri::async_runtime::spawn_blocking(move || crate::adopt::candidates(&dir))
                     .await
                     .map_err(|e| e.to_string())?;
-                if let Some(bad) = labels.iter().find(|l| !known.contains(l)) {
+                if let Some(bad) = crate::adopt::refused(&labels, &adopted_labels(app), &known) {
                     return Err(format!("{bad} is not a launchd job Lydra can adopt."));
                 }
                 let state = app.state::<AppState>();

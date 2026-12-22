@@ -42,6 +42,13 @@ pub fn candidates(agents_dir: &Path) -> Vec<String> {
     v
 }
 
+/// The first label in `labels` the owner may not pick. An adopted label stays allowed without its plist,
+/// so a deleted plist never blocks a change to the other labels.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn refused<'a>(labels: &'a [String], adopted: &[String], candidates: &[String]) -> Option<&'a String> {
+    labels.iter().find(|l| !candidates.contains(l) && !adopted.contains(l))
+}
+
 /// `(state, pid, last exit code, runs)` from the top-level lines (one leading tab) of `launchctl print`.
 /// Every other line may hold environment values and is dropped unread.
 pub fn parse_print(text: &str) -> (Option<String>, Option<u32>, Option<i32>, Option<u64>) {
@@ -270,4 +277,19 @@ pub fn run(_: &str, _: &[String]) -> Result<(), String> {
 #[cfg(not(target_os = "macos"))]
 pub fn stop(_: &str, _: &[String]) -> Result<(), String> {
     Err("not supported".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_adopted_label_without_a_plist_blocks_nothing_and_an_unknown_one_is_refused() {
+        let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (adopted, candidates) = (v(&["gone", "a"]), v(&["a", "b"]));
+        for ok in [&["a"][..], &["gone"], &["gone", "a", "b"]] {
+            assert_eq!(refused(&v(ok), &adopted, &candidates), None);
+        }
+        assert_eq!(refused(&v(&["gone", "x"]), &adopted, &candidates), Some(&"x".to_string()));
+    }
 }

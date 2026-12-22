@@ -448,10 +448,14 @@ export function Launchd({ d, onChanged }: { d: HubData; onChanged: () => void })
   const [err, setErr] = useState<string | null>(null);
   if (!d.adopted) return <p className="empty">Loading launchd jobs…</p>;
   const picked = new Set(d.adopted.items.map((a) => a.label));
+  const usable = new Set(d.adopted.candidates);
+  // An adopted job whose plist is gone is no candidate, but it needs a row to be unticked.
+  const labels = [...new Set([...usable, ...picked])].sort();
   const toggle = async (label: string, on: boolean) => {
     const next = on ? [...picked, label] : [...picked].filter((l) => l !== label);
     try {
       await api.hubSetAdopted(next.sort());
+      setErr(null);
       onChanged();
     } catch (e) {
       setErr(String(e));
@@ -461,15 +465,18 @@ export function Launchd({ d, onChanged }: { d: HubData; onChanged: () => void })
     <>
       <p className="dim hint">Picked jobs show under Jobs, read only. Lydra can start and stop them; it never edits, loads or removes them.</p>
       {err && <p className="error">{err}</p>}
-      {d.adopted.candidates.length === 0 ? (
+      {labels.length === 0 ? (
         <p className="empty">No launchd jobs in ~/Library/LaunchAgents.</p>
       ) : (
         <ul className="a-list">
-          {d.adopted.candidates.map((l) => (
+          {labels.map((l) => (
             <li key={l} className="a-item">
               <label className="check-row">
                 <input type="checkbox" checked={picked.has(l)} onChange={(e) => void toggle(l, e.target.checked)} />
-                <span className="mono">{l}</span>
+                <span>
+                  <span className="mono">{l}</span>
+                  {!usable.has(l) && <><br /><span className="warn-text hint">No valid plist. Untick to remove it from Jobs.</span></>}
+                </span>
               </label>
             </li>
           ))}
