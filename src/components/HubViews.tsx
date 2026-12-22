@@ -42,7 +42,7 @@ export function HubCallout({ d, onChanged }: { d: HubData; onChanged: () => void
         notFound: "macOS did not find it in the app. Try again, or reinstall Lydra if it fails again",
         notRegistered: "macOS did not register it",
       };
-      if (st !== "enabled") setFailed(why[st] ?? "macOS did not start it");
+      if (st !== "enabled" && st !== "starting") setFailed(why[st] ?? "macOS did not start it");
     } catch (e) {
       setFailed(String(e));
     } finally {
@@ -50,18 +50,21 @@ export function HubCallout({ d, onChanged }: { d: HubData; onChanged: () => void
       onChanged();
     }
   };
+  // Lydra registers the hub itself at each start, and again after an update.
+  if (d.view.daemon === "starting")
+    return <p className="dim hint" role="status">Starting the background hub… After an update this can take a minute.</p>;
   if (failed)
     return (
       <Callout hot acts={<button type="button" className="btn" onClick={() => void install()}>Try again</button>}>
-        Could not start lydrad: {failed}.
+        Could not start the background hub: {failed}.
       </Callout>
     );
   switch (d.view.daemon) {
     case "notRegistered":
     case "notFound":
       return (
-        <Callout acts={<button type="button" className="btn primary" disabled={busy} onClick={() => void install()}>{busy ? "Installing…" : "Install background hub"}</button>}>
-          Background hub is not installed. Scripts and agents send notifications and jobs through it.
+        <Callout acts={<button type="button" className="btn primary" disabled={busy} onClick={() => void install()}>{busy ? "Starting…" : "Start background hub"}</button>}>
+          The background hub is not running. Scripts and agents send notifications and jobs through it.
         </Callout>
       );
     case "turnedOff":

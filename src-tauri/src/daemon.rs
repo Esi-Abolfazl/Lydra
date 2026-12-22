@@ -1,5 +1,7 @@
 //! Registers `lydrad` as a login agent (SMAppService) and restarts it after an app update.
 use serde::Serialize;
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const LABEL: &str = "io.github.esi-abolfazl.lydra.daemon";
@@ -13,10 +15,34 @@ pub enum DaemonState {
     TurnedOff,
     NotRegistered,
     NotFound,
+    /// `restart_if_stale` runs. It takes the login item out for up to a minute or two, and that is no missing hub.
+    Starting,
     /// Not macOS, or a debug build (no bundle in `tauri dev`).
     Unsupported,
     /// The app runs from a quarantine path; nothing is registered until it is moved.
     Translocated,
+}
+
+#[cfg(target_os = "macos")]
+static STARTING: AtomicBool = AtomicBool::new(false);
+
+/// Holds `STARTING` and clears it on every way out.
+#[cfg(target_os = "macos")]
+struct Starting;
+
+#[cfg(target_os = "macos")]
+impl Starting {
+    fn begin() -> Starting {
+        STARTING.store(true, Ordering::SeqCst);
+        Starting
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Starting {
+    fn drop(&mut self) {
+        STARTING.store(false, Ordering::SeqCst);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -75,13 +101,17 @@ pub fn status() -> DaemonState {
         if exe.to_string_lossy().contains("/AppTranslocation/") {
             return DaemonState::Translocated;
         }
+        if STARTING.load(Ordering::SeqCst) {
+            return DaemonState::Starting;
+        }
         mac::status()
     }
     #[cfg(not(target_os = "macos"))]
     DaemonState::Unsupported
 }
 
-/// Registers the daemon when it is not registered. A turned-off daemon stays off: the user's choice wins.
+/// Registers the daemon when it is not registered. It leaves a running `restart_if_stale` alone: a register in the
+/// middle of that renews the old pin. A turned-off daemon stays off: the user's choice wins.
 pub fn ensure(log: &dyn Fn(&str)) -> DaemonState {
     if cfg!(debug_assertions) {
         return DaemonState::Unsupported;
@@ -111,6 +141,7 @@ pub fn ensure(log: &dyn Fn(&str)) -> DaemonState {
 #[cfg(target_os = "macos")]
 pub async fn restart_if_stale(log: impl Fn(&str)) {
     use std::time::Duration;
+    let _starting = Starting::begin();
     // Parses `x.y.z` as numbers; None when it is not that shape.
     fn parse(v: &str) -> Option<(u64, u64, u64)> {
         let mut p = v.split('.').map(|n| n.parse::<u64>().ok());

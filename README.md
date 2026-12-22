@@ -72,7 +72,7 @@ The window has four tabs: Accounts, Notifications, Jobs and Sessions. `lydrad`, 
   - Command line and agents: installs the `lydra` command, copies the setup for one agent app, and lists the agent apps. Each app has its own token; "Revoke" cuts off only that app.
   - launchd jobs: pick existing launchd jobs to show under Jobs. Lydra can start and stop them. It never edits, loads or removes them.
 
-The first launch installs lydrad as a login item. If you turn it off in System Settings, Login Items, Lydra leaves it off and says so.
+The first launch installs lydrad as a login item. After an update Lydra registers it again, which can take a minute; the window says "Starting the background hub" until it is back. If you turn it off in System Settings, Login Items, Lydra leaves it off and says so.
 
 ## Use with agents
 
