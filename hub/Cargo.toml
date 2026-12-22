@@ -1,6 +1,6 @@
 [package]
 name = "hub"
-version = "0.5.1"
+version = "0.5.2"
 description = "Lydra hub: store, history, channels and routes. No Tauri dependency."
 edition = "2021"
 license = "MIT"

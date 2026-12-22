@@ -4,6 +4,12 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.5.2]
+
+## Fixes
+
+- Lydra connects to your other machines directly. A system proxy no longer blocks them.
+
 ## [0.5.1]
 
 ## What's new
