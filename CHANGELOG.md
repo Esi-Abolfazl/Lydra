@@ -8,12 +8,16 @@ Format: one `## [version]` heading per release. The lines under it, until the ne
 
 ## What's new
 
+- Notifications from your other machines go through this Mac's channels. A machine that only runs jobs needs no channel of its own.
+- An open job of another machine shows this Mac's channels, and you can turn each one on or off for that job.
+- `LYDRA_HOSTNAME` in the Docker compose file sets the machine name in notifications.
 - Session sync skips sessions that did not change, so it uses far less CPU.
 - The app download is about half the size.
 - Lydra keeps the newest 10 backups of each session per account, for up to 30 days.
 
 ## Fixes
 
+- The approval note of a job on another machine says that it runs there, not on this Mac.
 - A notification you delete during a refresh no longer comes back.
 - Sync checks for open Claude windows again right before it changes a session.
 - A power cut during a sync no longer leaves a partial session file.
@@ -21,6 +25,7 @@ Format: one `## [version]` heading per release. The lines under it, until the ne
 
 ## Upgrade notes
 
+- If a machine and this Mac both have a channel to the same chat, you get its notifications twice. Remove one of the two channels.
 - The first sync permanently deletes session backups beyond the newest 10 per session and account.
 
 ## [0.5.0]
