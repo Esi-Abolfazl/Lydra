@@ -67,6 +67,10 @@ impl Store {
     pub fn channel_tests(&self) -> PathBuf {
         self.at("channel-tests.json")
     }
+    /// How far each other machine's notifications were relayed.
+    pub fn relay(&self) -> PathBuf {
+        self.at("relay.json")
+    }
     pub fn secrets(&self) -> PathBuf {
         self.at("secrets.json")
     }

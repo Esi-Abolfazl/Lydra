@@ -48,14 +48,19 @@ pub async fn deliver(
     secret: Option<&str>,
     e: &Entry,
 ) -> Result<(), String> {
+    // On a phone, "scan failed" alone does not say which machine.
+    let title = match &e.via {
+        Some(v) => format!("{} · {}", e.title, v.host),
+        None => e.title.clone(),
+    };
     match ch.kind {
-        Kind::Desktop => banner(&e.title, &e.message).await,
+        Kind::Desktop => banner(&title, &e.message).await,
         Kind::Telegram => {
             let token = secret.ok_or("no-secret")?;
             let chat = ch.chat_id.as_deref().ok_or("no-chat")?;
             let body = serde_json::json!({
                 "chat_id": chat,
-                "text": format!("{}\n{}", e.title, e.message),
+                "text": format!("{title}\n{}", e.message),
             });
             let url = format!("https://api.telegram.org/bot{token}/sendMessage");
             send(

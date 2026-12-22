@@ -42,7 +42,8 @@ pub enum Op {
     PutChannel { host: Option<String>, name: String, body: Value },
     DeleteChannel { host: Option<String>, name: String },
     TestChannel { host: Option<String>, name: String },
-    Sources { host: Option<String> },
+    /// `key` is listed even when that machine has not seen it yet.
+    Sources { host: Option<String>, key: Option<String> },
     /// `state` is `on`, `off` or `default`.
     SetSource { host: Option<String>, source: String, channel: String, state: String },
     /// Reads a new host's certificate fingerprint. Sends no token.
@@ -232,10 +233,11 @@ mod imp {
         };
         let Ok(c) = client(&h) else { return base };
         let Ok(Ok(v)) = tokio::time::timeout(STATUS_WAIT, c.history_after(seen.as_deref())).await else { return base };
-        let ids: Vec<&str> = v.as_array().map(|a| a.iter().filter_map(|e| e["id"].as_str()).collect()).unwrap_or_default();
-        let n = base + ids.iter().filter(|i| !read.contains(&i.to_string())).count();
+        // The bool marks a relayed copy: it is counted on its own machine.
+        let ids: Vec<(&str, bool)> = v.as_array().map(|a| a.iter().filter_map(|e| Some((e["id"].as_str()?, !e["via"].is_null()))).collect()).unwrap_or_default();
+        let n = base + ids.iter().filter(|(i, copy)| !copy && !read.contains(&i.to_string())).count();
         // Ids sort by time, so the largest is the newest.
-        let newest = ids.iter().max().map(|s| s.to_string()).or(seen);
+        let newest = ids.iter().map(|(i, _)| i).max().map(|s| s.to_string()).or(seen);
         UNREAD.lock().unwrap().get_or_insert_default().insert(key, (mark, newest, n));
         n
     }
@@ -264,6 +266,7 @@ mod imp {
         let key = |k: &str| {
             if hub::api::valid_source(k) && k != "." && k != ".." { Ok(()) } else { Err("invalid name".to_string()) }
         };
+        let rule = |k: &str| if hub::routes::valid_key(k) && k != "." && k != ".." { Ok(()) } else { Err("invalid name".to_string()) };
         let chan = |x: ClientErr| match x {
             ClientErr::Status(404, k) if k == "no-such-channel" => "That channel no longer exists.".to_string(),
             ClientErr::Status(404, k) if k == "error" => "Update lydrad on this machine to manage channels.".to_string(),
@@ -371,9 +374,15 @@ mod imp {
                 key(&name)?;
                 client(&host)?.post(&format!("/v1/channels/{name}/test"), json!({})).await.map_err(chan)
             }
-            Op::Sources { host } => client(&host)?.get("/v1/sources").await.map_err(chan),
+            Op::Sources { host, key: k } => {
+                let q = match k {
+                    Some(k) => { rule(&k)?; format!("?key={k}") }
+                    None => String::new(),
+                };
+                client(&host)?.get(&format!("/v1/sources{q}")).await.map_err(chan)
+            }
             Op::SetSource { host, source, channel, state } => {
-                key(&source)?;
+                rule(&source)?;
                 key(&channel)?;
                 client(&host)?.put(&format!("/v1/sources/{source}/{channel}"), json!({ "state": state })).await.map_err(chan)
             }
@@ -461,6 +470,17 @@ mod imp {
                     ClientErr::Status(404, _) => "Update Lydra on that machine to delete notifications.".to_string(),
                     x => msg(&x),
                 })?;
+                if let (Some(name), Ok(here)) = (&host, client(&None)) {
+                    // The copies this Mac relayed go too. Best effort: the notification itself is gone, and the window never lists a copy.
+                    let all = here.history_after(None).await.unwrap_or_default();
+                    let copies: Vec<String> = all.as_array().into_iter().flatten()
+                        .filter(|e| e["via"]["host"] == name.as_str() && ids.iter().any(|i| e["via"]["id"] == i.as_str()))
+                        .filter_map(|e| Some(e["id"].as_str()?.to_string()))
+                        .collect();
+                    if !copies.is_empty() {
+                        let _ = here.delete_notes(&copies).await;
+                    }
+                }
                 let k = settings_key(&host);
                 let state = app.state::<AppState>();
                 edit_settings(&state, |s| {

@@ -24,6 +24,8 @@ pub mod core;
 #[cfg(unix)]
 pub mod daemon;
 #[cfg(unix)]
+pub mod relay;
+#[cfg(unix)]
 pub mod runner;
 #[cfg(unix)]
 pub mod scheduler;

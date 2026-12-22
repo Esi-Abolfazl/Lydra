@@ -40,7 +40,7 @@ export function errorText(kind: string | null): string {
 }
 
 /** The channels and the sources of one machine. A newer load wins, so a slow old read never overwrites fresh data. */
-export function useChannelData(host: string | null, enabled = true) {
+export function useChannelData(host: string | null, enabled = true, key?: string) {
   const [view, setView] = useState<ChannelsView | null>(null);
   const [sources, setSources] = useState<HubSource[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +48,7 @@ export function useChannelData(host: string | null, enabled = true) {
   const reload = useCallback(async () => {
     const mine = ++latest.current;
     try {
-      const [v, s] = await Promise.all([api.hubChannels(host), api.hubSources(host)]);
+      const [v, s] = await Promise.all([api.hubChannels(host), api.hubSources(host, key)]);
       if (mine !== latest.current) return;
       setView(v);
       setSources(s);
@@ -56,7 +56,7 @@ export function useChannelData(host: string | null, enabled = true) {
     } catch (e) {
       if (mine === latest.current) setError(String(e));
     }
-  }, [host]);
+  }, [host, key]);
   useEffect(() => {
     if (!enabled) return;
     setView(null);
@@ -114,8 +114,9 @@ export function useScrollCue<T extends HTMLElement>(deps: DependencyList) {
 export const MoreCue = ({ n }: { n: number }) => (n > 0 ? <p className="dim nb-more" aria-hidden="true">{n} more, scroll</p> : null);
 
 /** The Notifications block of one rule key: a summary, the exceptions, and a picker. `scope` is the word in "Off for this job". */
-export function NotifyBlock({ s, host, scope, readOnly, reload, onAdd }: {
+export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly, reload, onAdd }: {
   s: HubSource;
+  title?: string;
   host: string | null;
   scope: "job" | "source";
   readOnly?: boolean;
@@ -133,7 +134,7 @@ export function NotifyBlock({ s, host, scope, readOnly, reload, onAdd }: {
   if (chs.length === 0)
     return (
       <div className="sec">
-        <b>Notifications</b>
+        <b>{title}</b>
         <p className="empty">No channels yet. <button type="button" className="lnk" onClick={onAdd}>Add a channel</button></p>
       </div>
     );
@@ -187,7 +188,7 @@ export function NotifyBlock({ s, host, scope, readOnly, reload, onAdd }: {
 
   return (
     <div className="sec">
-      <b>Notifications</b>
+      <b>{title}</b>
       <div className="nb-lines">
         <p className={`nb-sum${sum.none ? " warn" : ""}`}>{sum.text}</p>
         {sum.levels.length > 0 && <p className="dim">{sum.levels.join(" · ")}</p>}
@@ -239,18 +240,31 @@ export function NotifyBlock({ s, host, scope, readOnly, reload, onAdd }: {
   );
 }
 
-/** The Notifications block of an open job: its rule key is `job.<name>`. Loads while the machine is online; offline it keeps what it had, read only. */
-export function JobNotifications({ host, name, online, onAdd }: { host: string | null; name: string; online: boolean; onAdd: () => void }) {
-  const { sources, error, reload } = useChannelData(host, online);
-  const s = sources?.find((x) => x.job === name);
-  if (!error && sources && !s) return null;
-  if (!online && !s) return null;
+/**
+ * The Notifications block of an open job, for the channels of `host`. A job on another machine is relayed by this Mac,
+ * so `from` names that machine and the block shows this Mac's channels. `optional` hides the block when `host` has no channels.
+ * Loads while the machine is online; offline it keeps what it had, read only.
+ */
+export function JobNotifications({ host, name, from, title = "Notifications", optional, online, onAdd }: {
+  host: string | null;
+  name: string;
+  from?: string;
+  title?: string;
+  optional?: boolean;
+  online: boolean;
+  onAdd: () => void;
+}) {
+  const key = `job.${name}${from ? `@${from}` : ""}`;
+  const { sources, error, reload } = useChannelData(host, online, from ? key : undefined);
+  const s = sources?.find((x) => x.source === key);
+  if (!s && (optional || (!error && sources) || !online)) return null;
+  if (s && optional && s.channels.length === 0) return null;
   return error && !s ? (
-    <div className="sec"><b>Notifications</b><p className="error">{error}</p><button type="button" className="btn" onClick={() => void reload()}>Try again</button></div>
+    <div className="sec"><b>{title}</b><p className="error">{error}</p><button type="button" className="btn" onClick={() => void reload()}>Try again</button></div>
   ) : !s ? (
-    <div className="sec"><b>Notifications</b><p className="empty">Loading…</p></div>
+    <div className="sec"><b>{title}</b><p className="empty">Loading…</p></div>
   ) : (
-    <NotifyBlock s={s} host={host} scope="job" readOnly={!online} reload={reload} onAdd={onAdd} />
+    <NotifyBlock s={s} host={host} scope="job" title={title} readOnly={!online} reload={reload} onAdd={onAdd} />
   );
 }
 

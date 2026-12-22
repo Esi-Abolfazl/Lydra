@@ -101,6 +101,36 @@ impl Hub {
         run: Option<history::JobRun>,
         added_by: Option<crate::auth::Origin>,
     ) -> std::io::Result<Entry> {
+        self.send(|last| {
+            let mut e = history::new_entry(last, chrono::Utc::now(), &self.host, source, title, message, open_path, details);
+            e.level = level;
+            e.run = run;
+            e.added_by = added_by;
+            e
+        })
+        .await
+    }
+
+    /// Records and delivers a copy of a notification from the machine the owner named `host`.
+    pub async fn relay(&self, host: &str, from: Entry) -> std::io::Result<Entry> {
+        self.send(|last| {
+            let id = history::new_entry(last, chrono::Utc::now(), "", "", "", "", None, None).id;
+            Entry {
+                id,
+                via: Some(history::Via { host: host.into(), id: from.id }),
+                // A path on that machine means nothing here.
+                open_path: None,
+                delivered: Default::default(),
+                routed: Default::default(),
+                rule: None,
+                ..from
+            }
+        })
+        .await
+    }
+
+    /// `make` builds the entry from the last ID handed out.
+    async fn send(&self, make: impl FnOnce(Option<&str>) -> Entry) -> std::io::Result<Entry> {
         let (cfg, sec) = (
             self.config.read().unwrap().clone(),
             self.secrets.read().unwrap().clone(),
@@ -108,10 +138,7 @@ impl Hub {
         let path = self.store.history();
         let (mut e, _pending) = {
             let mut ids = self.ids.lock().unwrap();
-            let mut e = history::new_entry(ids.last.as_deref(), chrono::Utc::now(), &self.host, source, title, message, open_path, details);
-            e.level = level;
-            e.run = run;
-            e.added_by = added_by;
+            let e = make(ids.last.as_deref());
             ids.last = Some(e.id.clone());
             ids.in_flight.insert(e.id.clone());
             let id = e.id.clone();

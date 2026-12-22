@@ -6,8 +6,30 @@ use crate::history::Entry;
 use crate::secrets::Secrets;
 
 /// The key exceptions are stored under. A job's notices (its own token, or lydrad's failed-run
-/// notice) share `job.<name>`; the entry keeps the source it declared.
+/// notice) share `job.<name>`; the entry keeps the source it declared. A relayed notice adds
+/// `@<machine>`, so a job here and one of the same name there have their own settings.
 pub fn rule_key(e: &Entry) -> String {
+    match &e.via {
+        Some(v) => format!("{}@{}", local_key(e), v.host),
+        None => local_key(e),
+    }
+}
+
+/// A key exceptions can be stored under: a source, or `<source>@<machine>`. No sender can declare the second form.
+pub fn valid_key(k: &str) -> bool {
+    match k.split_once('@') {
+        Some((s, host)) => valid_source(s) && crate::jobs::valid_name(host),
+        None => valid_source(k),
+    }
+}
+
+pub fn valid_source(s: &str) -> bool {
+    (1..=100).contains(&s.len())
+        && s.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-'))
+}
+
+fn local_key(e: &Entry) -> String {
     if let Some(a) = e.added_by.as_ref().filter(|o| o.app.starts_with("job.")) {
         return a.app.clone();
     }

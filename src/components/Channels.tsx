@@ -238,7 +238,7 @@ export function ChannelDetail({ d, sel, onBack }: { d: HubData; sel: ChanSel; on
   const mode = shown.default === "all" ? "off" : "on";
   const listed = sources.filter((s) => s.exceptions[name] === mode);
   const stored = ch.storedFor;
-  const deliveries = (d.notes[hostKey(host)] ?? []).filter((n) => n.delivered[name] !== undefined).slice(-10).reverse();
+  const deliveries = [...(d.notes[hostKey(host)] ?? []), ...(host === null ? d.copies : [])].filter((n) => n.delivered[name] !== undefined).sort((a, b) => (a.id < b.id ? -1 : 1)).slice(-10).reverse();
   const noBanner = ch.kind === "desktop" && test?.ok;
 
   return (
@@ -686,7 +686,7 @@ function SourceRow({ s, host, open, online, onAdd, onToggle, reload }: { s: HubS
   const sends = s.channels.filter((c) => c.sends).map((c) => c.name);
   const changed = Object.keys(s.exceptions).length > 0;
   const historyOnly = s.channels.length > 0 && sends.length === 0;
-  const noJob = s.source.startsWith("job.") && !s.job;
+  const noJob = s.source.startsWith("job.") && !s.source.includes("@") && !s.job;
   const clear = async () => {
     setBusy(true);
     setErr(null);

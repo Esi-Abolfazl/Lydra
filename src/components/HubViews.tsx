@@ -269,39 +269,32 @@ function RunBoxes({ run }: { run: NonNullable<HubNote["run"]> }) {
 
 /** Where a notice went, one row per channel: the outcome and why the channel was picked or skipped. */
 function DeliveredTo({ n, m, chans, onChangeWhere }: { n: HubNote; m: Machine; chans: HubChannel[] | null; onChangeWhere: (rule: string, host: string | null) => void }) {
-  const rows = Object.entries(n.delivered).filter(([k]) => k !== "fallback");
-  const fb = n.delivered.fallback;
-  const [fbName, fbOut] = fb ? [fb.slice(0, fb.indexOf(":")), fb.slice(fb.indexOf(":") + 1)] : ["", ""];
   const out = (v: string) => <span className={v === "ok" ? "ok" : v.startsWith("error:") ? "hot" : ""}>{outcomeText(v)}</span>;
-  const rule = n.rule ?? n.source;
+  // A notification from another machine: what this Mac's channels did, then that machine's own channels.
+  const sets = [...(n.relayed ? [{ by: n.relayed, chans: null, where: hostLabel(null) }] : []), { by: n, chans, where: n.relayed ? hostLabel(m.name) : null }];
+  const rows = sets.flatMap(({ by, chans, where }) =>
+    Object.entries(by.delivered).filter(([k]) => k !== "fallback").map(([k, v]) => {
+      const c = chans?.find((x) => x.name === k);
+      const why = v.startsWith("skipped:level") ? skipReason(v) : by.routed?.[k] === "on" ? "on for this source" : by.routed?.[k] === "default" ? (c ? lcFirst(REACH_TEXT[c.default]) : "default") : null;
+      return { id: `${where}/${k}`, name: chans && !c ? `${k} (removed)` : k, v, why, where };
+    }).concat(by.delivered.fallback ? [by.delivered.fallback].map((fb) => ({ id: `${where}/fallback`, name: fb.slice(0, fb.indexOf(":")), v: fb.slice(fb.indexOf(":") + 1), why: "fallback", where })) : []));
+  const rule = n.relayed?.rule ?? n.rule ?? n.source;
   return (
     <div className="sec">
       <b>Delivered to</b>
-      {rows.length === 0 && !fb ? <p className="dim hint">History only. No channel got it.</p> : (
+      {rows.length === 0 ? <p className="dim hint">History only. No channel got it.</p> : (
         <ul className="a-list">
-          {rows.map(([k, v]) => {
-            const c = chans?.find((x) => x.name === k);
-            const why = v.startsWith("skipped:level") ? skipReason(v) : n.routed?.[k] === "on" ? "on for this source" : n.routed?.[k] === "default" ? (c ? lcFirst(REACH_TEXT[c.default]) : "default") : null;
-            return (
-              <li key={k} className="a-item">
-                <div className="h-row"><div className="h-main">
-                  <div className="h-title"><b>{chans && !c ? `${k} (removed)` : k}</b></div>
-                  <Sub parts={[out(v), why]} />
-                </div></div>
-              </li>
-            );
-          })}
-          {fb && (
-            <li className="a-item">
+          {rows.map((r) => (
+            <li key={r.id} className="a-item">
               <div className="h-row"><div className="h-main">
-                <div className="h-title"><b>{fbName}</b></div>
-                <Sub parts={[out(fbOut), "fallback"]} />
+                <div className="h-title"><b>{r.name}</b></div>
+                <Sub parts={[out(r.v), r.why, r.where && `from ${r.where === "This Mac" ? "this Mac" : r.where}`]} />
               </div></div>
             </li>
-          )}
+          ))}
         </ul>
       )}
-      {m.owner && m.state === "online" && <button type="button" className="lnk" onClick={() => onChangeWhere(rule, m.name)}>Change where {rule} goes ›</button>}
+      {(n.relayed || (m.owner && m.state === "online")) && <button type="button" className="lnk" onClick={() => onChangeWhere(rule, n.relayed ? null : m.name)}>Change where {rule} goes ›</button>}
     </div>
   );
 }
@@ -612,10 +605,11 @@ function JobRow({ m, j, multi, fmt, onRefresh, onAddChannel }: { m: Machine; j: 
               </>
             )}
           </dl>
-          {m.owner && <JobNotifications host={m.name} name={name} online={m.state === "online"} onAdd={() => onAddChannel(m.name)} />}
+          {m.name && <JobNotifications host={null} from={m.name} name={name} online onAdd={() => onAddChannel(null)} />}
+          {m.owner && <JobNotifications host={m.name} name={name} title={m.name ? `Also from ${m.name}` : undefined} optional={!!m.name} online={m.state === "online"} onAdd={() => onAddChannel(m.name)} />}
           {g !== "pending" && <DayStrip j={j} />}
           {hasClaims(j.job.addedBy) && <p className="dim note">{CLAIMS_NOTE}</p>}
-          {g === "pending" && <p className="dim note">It runs as you, with your files. Approve only a command you recognise.</p>}
+          {g === "pending" && <p className="dim note">{m.name ? `It runs on ${hostLabel(m.name)}, with the files lydrad can reach there.` : "It runs as you, with your files."} Approve only a command you recognise.</p>}
           {g !== "pending" && <LogBlock log={log} fmt={fmt} />}
           {block && <p className="dim note">{block}</p>}
           <div className="detail-actions">

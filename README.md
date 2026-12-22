@@ -132,6 +132,7 @@ Settings, all optional:
 
 - `PUID` and `PGID` are the NAS user and group that own the data folder. The default is 1000.
 - `TZ` sets the time zone for schedules. The default is `UTC`.
+- `LYDRA_HOSTNAME` is the machine name in notifications. The default is `lydrad`.
 - `./data` holds the store. Back it up like any other data folder.
 
 Mount folders for jobs as read-only bind mounts, for example `- /volume1/scripts:/scripts:ro`. A job path is a path inside the container, so it starts with `/scripts`.
@@ -162,6 +163,8 @@ From the command line, add the host with the fingerprint from those commands. It
 lydra host add nas https://<nas-ip>:7878 --fingerprint <fingerprint>
 lydra --host nas notify --source test.nas Hello
 ```
+
+The machine needs no channels and no Lydra app. Your Mac collects its notifications and sends them through your Mac's channels, also the ones from while your Mac slept. Open a job in the Lydra window to choose its channels. Channels you add on the machine itself send too.
 
 Never forward port 7878 from the internet. Use your LAN or a VPN.
 

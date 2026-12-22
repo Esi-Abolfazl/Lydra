@@ -12,6 +12,8 @@ export interface HubData {
   error: string | null;
   /** Per host key; missing until the first read. Kept when a host goes offline. */
   notes: Record<string, HubNote[]>;
+  /** The copies this Mac sent through its channels for other machines. `notes` holds the originals only. */
+  copies: HubNote[];
   jobs: Record<string, HubJob[] | { error: string }>;
   /** When each host was last reachable. */
   seen: Record<string, number>;
@@ -20,7 +22,27 @@ export interface HubData {
   sessions: LiveSession[] | "unknown" | null;
 }
 
-const EMPTY: HubData = { view: null, error: null, notes: {}, jobs: {}, seen: {}, adopted: null, sessions: null };
+const EMPTY: HubData = { view: null, error: null, notes: {}, copies: [], jobs: {}, seen: {}, adopted: null, sessions: null };
+
+/** Lists each relayed notification once: on its own machine, with what this Mac's channels did. */
+function split(raw: Record<string, HubNote[]>): Pick<HubData, "notes" | "copies"> {
+  const here = hostKey(null);
+  const copies = (raw[here] ?? []).filter((n) => n.via);
+  if (!copies.length) return { notes: raw, copies };
+  const by = new Map(copies.map((n) => [`${n.via!.host}/${n.via!.id}`, n]));
+  const notes = Object.fromEntries(
+    Object.entries(raw).map(([k, list]) => [
+      k,
+      k === here
+        ? list.filter((n) => !n.via)
+        : list.map((n) => {
+            const c = by.get(`${k}/${n.id}`);
+            return c ? { ...n, relayed: { delivered: c.delivered, routed: c.routed, rule: c.rule } } : n;
+          }),
+    ]),
+  );
+  return { notes, copies };
+}
 
 export function useHub(enabled: boolean) {
   const [d, setD] = useState<HubData>(EMPTY);
@@ -60,7 +82,7 @@ export function useHub(enabled: boolean) {
       setD((o) => ({
         view,
         error: null,
-        notes: notesRef.current,
+        ...split(notesRef.current),
         jobs,
         seen: { ...o.seen, ...Object.fromEntries(live.map((m) => [hostKey(m.name), now])) },
         adopted: adopted.status === "fulfilled" ? adopted.value : o.adopted,
@@ -94,7 +116,7 @@ export function useHub(enabled: boolean) {
     const gone = new Set(ids);
     const keep = (notesRef.current[key] ?? []).filter((n) => !gone.has(n.id));
     notesRef.current = { ...notesRef.current, [key]: keep };
-    setD((o) => ({ ...o, notes: { ...o.notes, [key]: keep } }));
+    setD((o) => ({ ...o, ...split(notesRef.current) }));
   }, []);
 
   return { data: d, refresh, forget, drop };

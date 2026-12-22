@@ -5,7 +5,7 @@ use crate::core::Hub;
 use crate::runner::{self, Reason};
 use crate::secrets::Secrets;
 use crate::store::{self, Store};
-use crate::{auth, scheduler, tls};
+use crate::{auth, relay, scheduler, tls};
 use fs2::FileExt;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
@@ -88,6 +88,7 @@ async fn run(store: Store) -> i32 {
     let servers = vec![
         tokio::spawn(serve("socket", crate::api::serve_unix(hub.clone(), stop_rx.clone()), hub.clone())),
         tokio::spawn(remote(hub.clone(), stop_rx.clone())),
+        tokio::spawn(relay::run(hub.clone(), stop_rx.clone())),
     ];
 
     let (mut term, mut int) = match (

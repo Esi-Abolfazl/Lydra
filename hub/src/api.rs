@@ -185,11 +185,7 @@ struct NotifyReq {
     level: Option<String>,
 }
 
-pub fn valid_source(s: &str) -> bool {
-    (1..=100).contains(&s.len())
-        && s.bytes()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-'))
-}
+pub use crate::routes::valid_source;
 
 async fn notify(State(hub): State<Arc<Hub>>, Extension(scope): Extension<Scope>, Extension(o): Extension<Origin>, body: Bytes) -> Res {
     let r: NotifyReq = parse(&body)?;

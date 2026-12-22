@@ -43,6 +43,16 @@ pub struct Entry {
     /// Who sent it; `None` for lydrad's own notices and entries from before 0.3.0.
     #[serde(default, rename = "addedBy", skip_serializing_if = "Option::is_none")]
     pub added_by: Option<crate::auth::Origin>,
+    /// Set on a copy relayed from another machine. The original stays on that machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<Via>,
+}
+
+/// Where a relayed notification comes from: the name the owner gave the machine, and its ID there.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Via {
+    pub host: String,
+    pub id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -123,6 +133,7 @@ pub fn new_entry(
         routed: BTreeMap::new(),
         rule: None,
         added_by: None,
+        via: None,
     }
 }
 

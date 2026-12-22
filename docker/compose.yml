@@ -5,6 +5,8 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     container_name: lydrad
+    # The machine name in notifications. Without it Docker uses the container ID, which changes at each update.
+    hostname: ${LYDRA_HOSTNAME:-lydrad}
     restart: unless-stopped
     ports:
       - "7878:7878"

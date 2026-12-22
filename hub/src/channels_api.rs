@@ -8,7 +8,7 @@ use crate::history::{self, Entry};
 use crate::jobs::{Job, JobState};
 use crate::routes;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -195,8 +195,14 @@ pub async fn test(State(hub): State<Arc<Hub>>, Path(name): Path<String>) -> Res 
     Ok(Json(json!(res)))
 }
 
+#[derive(Deserialize)]
+pub struct SourcesQuery {
+    /// Lists this key too: a job on another machine has no entry here before its first notice.
+    key: Option<String>,
+}
+
 /// `GET /v1/sources`: every rule key the owner can set exceptions for, with what it does now.
-pub async fn sources(State(hub): State<Arc<Hub>>) -> Res {
+pub async fn sources(State(hub): State<Arc<Hub>>, Query(q): Query<SourcesQuery>) -> Res {
     #[derive(Default)]
     struct Seen {
         job: Option<String>,
@@ -215,6 +221,12 @@ pub async fn sources(State(hub): State<Arc<Hub>>) -> Res {
         keys.entry(k.clone()).or_default();
     }
     keys.entry("lydrad".into()).or_default();
+    if let Some(k) = q.key {
+        if !routes::valid_key(&k) {
+            return Err(bad("invalid-source"));
+        }
+        keys.entry(k).or_default();
+    }
     let out: Vec<Value> = keys
         .into_iter()
         .map(|(key, s)| {
@@ -240,7 +252,7 @@ pub async fn sources(State(hub): State<Arc<Hub>>) -> Res {
                 "job": s.job,
                 "pending": s.pending,
                 // Removable only with active exceptions, so it also sits under Changed; a history-only `job.` key is a plain row.
-                "orphan": key.starts_with("job.") && s.job.is_none() && !ex.is_empty(),
+                "orphan": key.starts_with("job.") && !key.contains('@') && s.job.is_none() && !ex.is_empty(),
                 "exceptions": ex,
                 "channels": chans,
             })
@@ -263,7 +275,7 @@ pub async fn set_source(State(hub): State<Arc<Hub>>, Path((source, channel)): Pa
         "default" => None,
         _ => return Err(bad("invalid-state")),
     };
-    if !valid_source(&source) {
+    if !routes::valid_key(&source) {
         return Err(bad("invalid-source"));
     }
     let c = write_config(&hub, |c| {

@@ -176,6 +176,10 @@ export interface HubNote {
   /** The key the channel exceptions matched. Missing on entries from before channel defaults. */
   rule?: string;
   addedBy?: Origin;
+  /** A copy this Mac relayed from another machine; `useHub` moves it onto the original as `relayed`. */
+  via?: { host: string; id: string };
+  /** What this Mac's channels did with another machine's notification. */
+  relayed?: Pick<HubNote, "delivered" | "routed" | "rule">;
 }
 
 /** Added by: `app` and `appName` come from the token; the rest are the caller's claims. */
