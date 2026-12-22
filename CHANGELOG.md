@@ -4,6 +4,23 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.6.0]
+
+## What's new
+
+- Accounts in a sync group can share the saved environments of Claude's new-session menu. It is off until you turn on "Sync environments" for a group. An account gets changes when its Claude window is closed.
+- Each sync group on the Accounts tab has a ··· button with its options: "Sync environments" and the group's name, which you can now change.
+
+## Fixes
+
+- After an update, the window no longer says that the background hub is not installed while Lydra restarts it.
+- A launchd job whose file is gone can be unticked in Settings, and no longer blocks changes to the other jobs.
+
+## Good to know
+
+- Only environments on this computer sync. Environment variables never sync.
+- If you delete all of an account's environments (2 or more) between two syncs, Lydra takes it for a reset and brings them back.
+
 ## [0.5.2]
 
 ## Fixes
