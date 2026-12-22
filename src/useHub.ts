@@ -39,25 +39,28 @@ export function useHub(enabled: boolean) {
         return;
       }
       const live = view.machines.filter((m) => m.state === "online" || m.state === "mismatch");
-      const notes = { ...notesRef.current };
+      const fresh: [string, boolean, HubNote[]][] = [];
       const jobs: HubData["jobs"] = {};
       await Promise.all(
         live.map(async (m) => {
           const k = hostKey(m.name);
-          const have = notes[k] ?? [];
-          const after = have.length ? have[have.length - 1].id : null;
+          const have = notesRef.current[k];
+          const after = have?.length ? have[have.length - 1].id : null;
           const [h, j] = await Promise.allSettled([api.hubHistory(m.name, after), api.hubJobs(m.name)]);
-          if (h.status === "fulfilled") notes[k] = [...have, ...h.value];
+          if (h.status === "fulfilled") fresh.push([k, !!have, h.value]);
           jobs[k] = j.status === "fulfilled" ? j.value : { error: String(j.reason) };
         }),
       );
+      // Added to the list as it is now: a delete or a removed machine during the reads must hold.
+      const notes = { ...notesRef.current };
+      for (const [k, had, add] of fresh) if (!had || notes[k]) notes[k] = [...(notes[k] ?? []), ...add];
       notesRef.current = notes;
       const [adopted, sessions] = await Promise.allSettled([api.hubAdopted(), api.hubSessions()]);
       const now = Date.now();
       setD((o) => ({
         view,
         error: null,
-        notes,
+        notes: notesRef.current,
         jobs,
         seen: { ...o.seen, ...Object.fromEntries(live.map((m) => [hostKey(m.name), now])) },
         adopted: adopted.status === "fulfilled" ? adopted.value : o.adopted,
