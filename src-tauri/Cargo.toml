@@ -11,7 +11,8 @@ default-run = "lydra"
 [lib]
 # The `_lib` suffix keeps the lib name unique from the bin name (Windows, rust-lang/cargo#8519).
 name = "lydra_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Tauri's template adds `staticlib` and `cdylib` for phone apps. They cost over 600 MB per dev build.
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

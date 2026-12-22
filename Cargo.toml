@@ -9,3 +9,10 @@ lto = true
 codegen-units = 1
 strip = true
 opt-level = "s"
+
+# Disk size: half of the default. Backtraces keep line numbers; for a debugger, set `debug = true` for a while.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
