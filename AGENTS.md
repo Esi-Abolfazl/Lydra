@@ -50,7 +50,7 @@ Lydra never reads, copies, stores or sends Claude tokens or cookies.
 - Every task ports the Python self-test checks it owns, in the same task. `docs/parity/session-sync-checks.md` lists each Python check and its Rust test.
 - Process detection fails closed. Any detection error means "every root is running", so nothing is written.
 - Pin sync is not ported. Writing pins lost data.
-- Environment sync writes `ccd-session-presets.json` only while that account's window is closed. It never opens `ccd-environment-config.json`, which holds environment variables (ADR 0003).
+- Environment sync writes only while that account's window is closed: one key in Claude's browser storage (`claude/local_storage.rs`, append only), then `ccd-session-presets.json`. Claude ignores a write to the file alone. It never opens `ccd-environment-config.json`, which holds environment variables (ADR 0003).
 
 ## Conventions
 

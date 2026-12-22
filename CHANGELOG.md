@@ -19,6 +19,7 @@ Format: one `## [version]` heading per release. The lines under it, until the ne
 ## Good to know
 
 - Only environments on this computer sync. Environment variables never sync.
+- This is a new build of 0.6.0. In the first one, "Sync environments" had no effect. If you installed 0.6.0 on 22 December, download it again: Lydra does not update to the same version.
 - If you delete all of an account's environments (2 or more) between two syncs, Lydra takes it for a reset and brings them back.
 
 ## [0.5.2]

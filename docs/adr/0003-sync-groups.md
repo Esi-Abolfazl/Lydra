@@ -17,8 +17,11 @@ Sync copied sessions between every account. The owner wants accounts that only s
 - The Accounts tab shows one section per group (payload order), then "Not synced". An open account has a "Move to" menu: "Not synced", each group, "New group…". Moving into a group that has other accounts asks first. Moving to "Not synced" does not.
 - Each group on the Accounts tab has an options button. It opens a panel with one row per group setting; a new group setting goes there. A group can be renamed in it. Its accounts, its environment switch and its sync history stay. The name of another group is refused, because that would merge the two. The rename holds the sync locks, so no pass runs during it.
 - A paused root (layout changed) pauses the whole pass, every group included. A group error stops the pass (fail closed).
-- Amended 2026-12-23: each group has a "Sync environments" switch in its options panel, off by default. With it on, the group also shares the saved environments of Claude's new-session menu (`ccd-session-presets.json`). The file has no delete markers, so `environments.json` keeps the shared list of each group and what each account held after the last pass. The difference is the user's change.
-  - Lydra writes an account's file only while its window is closed, and backs it up first. Claude saves its whole list at once, so an open window would undo the write.
+- Amended 2026-12-23: each group has a "Sync environments" switch in its options panel, off by default. With it on, the group also shares the saved environments of Claude's new-session menu. The list has no delete markers, so `environments.json` keeps the shared list of each group and what each account held after the last pass. The difference is the user's change.
+  - Claude keeps the list in its browser storage (LevelDB, key `persisted.ccd-session-presets.<login>`) and copies each change to `ccd-session-presets.json`. It loads that file only once per login, so a write to the file alone is undone at the next start. Lydra reads the file while a window is open and the browser storage when it is closed, and writes both.
+  - Claude saves the file at once and its browser storage some seconds later. An environment that only the file has survives, so a crash of Claude is no delete. A list that did not arrive because a window opened is no delete either.
+  - Lydra writes only while that window is closed, and backs up the list first. Claude saves its whole list at once, so an open window would undo the write.
+  - A write to the browser storage adds one record to the end of LevelDB's log. No other entry is decoded beyond the data blocks and log that can hold this key, and none is kept or logged. Any part Lydra does not know (format, version, a half-written log) stops the write.
   - An edit in one account beats a delete in another. The newest file wins a key that two accounts changed.
   - A list that lost every known environment at once (2 or more) counts as a reset by Claude. Lydra restores it and deletes nothing in the other accounts.
   - An account that leaves a group is forgotten, and turning the switch off forgets every account of that group. After that the lists are joined and nothing is deleted.
@@ -30,6 +33,8 @@ Sync copied sessions between every account. The owner wants accounts that only s
 ## Alternatives considered
 
 - **A global "Sync sessions" setting** : cannot keep some accounts out of sync.
+- **Write only `ccd-session-presets.json`** : tried first. Claude ignored it, because each login had already loaded the file once.
+- **A LevelDB library** : opening the database rewrites its files. One added record leaves the rest as it is.
 - **A "Copy environments" button** : simpler, but edits and deletes do not carry over.
 - **One lock and state file per group** : more files and more chances to deadlock, for no gain at this scale.
 

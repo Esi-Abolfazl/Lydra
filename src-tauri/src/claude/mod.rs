@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod environments;
 pub mod frames;
 pub mod limits;
+pub mod local_storage;
 pub mod manage;
 pub mod next;
 pub mod pending;

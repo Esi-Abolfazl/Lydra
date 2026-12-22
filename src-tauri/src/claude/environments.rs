@@ -1,6 +1,10 @@
-//! Environment sync: the saved environments of Claude's new-session menu (`ccd-session-presets.json`).
+//! Environment sync: the saved environments of Claude's new-session menu.
 //!
-//! The file has no delete markers, so Lydra keeps two things per sync group in `environments.json`: the shared
+//! Claude keeps them in its browser storage and copies each change to `ccd-session-presets.json`. It reads that file
+//! back only once per login (`fileMirrored`), so a write goes to both. The file is what Lydra reads while a window is
+//! open; the browser storage is the truth when it is closed.
+//!
+//! The list has no delete markers, so Lydra keeps two things per sync group in `environments.json`: the shared
 //! list, and what each account held after the last pass. What an account changed since then is the user's change
 //! and goes into the shared list; the shared list then goes to each account whose window is closed. Claude saves
 //! its whole list at once, so a write under an open window would be lost.
@@ -10,6 +14,7 @@
 //! Each account keeps its own order and `lastUsedAt`.
 //! Claude refuses to save a list over its limits, so what does not fit waits in the shared list until there is room.
 use super::accounts::group_key;
+use super::local_storage::{self, Item};
 use super::{mtime, root_key, utc_stamp, write_bytes_atomic, Counts, Ctx, Pair, SyncPaths};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -35,19 +40,33 @@ struct Group {
     held: BTreeMap<String, Catalog>,
 }
 
-/// Group key -> group.
-#[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
-struct Store(BTreeMap<String, Group>);
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+struct Store {
+    version: u32,
+    /// Group key -> group.
+    groups: BTreeMap<String, Group>,
+}
+
+/// The first build of 0.6.0 had no version. Its `held` lists what it wrote to the file, which Claude never loaded:
+/// compared with the browser storage, each of those would read as deleted.
+const VERSION: u32 = 2;
+
+impl Default for Store {
+    fn default() -> Store {
+        Store { version: VERSION, groups: BTreeMap::new() }
+    }
+}
 
 impl Store {
     fn path(paths: &SyncPaths) -> PathBuf {
         paths.state_dir.join("environments.json")
     }
-    /// A missing or unreadable file is an empty store: the next pass is then a union and deletes nothing.
+    /// A missing, unreadable or older file is an empty store: the next pass is then a union and deletes nothing.
     fn load(paths: &SyncPaths) -> Store {
         fs::read(Self::path(paths))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
+            .filter(|s: &Store| s.version == VERSION)
             .unwrap_or_default()
     }
     fn save(&self, paths: &SyncPaths) -> io::Result<()> {
@@ -86,7 +105,7 @@ pub fn forget_left<'a>(
     let now: BTreeMap<String, BTreeSet<String>> = groups
         .map(|(n, pairs)| (group_key(n), pairs.iter().map(account_key).collect()))
         .collect();
-    store.0.retain(|name, g| {
+    store.groups.retain(|name, g| {
         g.held
             .retain(|k, _| now.get(name).is_some_and(|keys| keys.contains(k)));
         !g.held.is_empty()
@@ -100,10 +119,10 @@ pub fn forget_left<'a>(
 /// Keeps a renamed group's lists. Without them a delete that still waits for a window would come back.
 pub fn rename_group(paths: &SyncPaths, from: &str, to: &str) -> io::Result<()> {
     let mut store = Store::load(paths);
-    let Some(g) = store.0.remove(&group_key(from)) else {
+    let Some(g) = store.groups.remove(&group_key(from)) else {
         return Ok(());
     };
-    store.0.insert(group_key(to), g);
+    store.groups.insert(group_key(to), g);
     store.save(paths)
 }
 
@@ -113,7 +132,12 @@ struct Side<'a> {
     login: String,
     file: PathBuf,
     raw: Vec<u8>,
+    /// The file, with this login's list as Claude will load it.
     doc: Value,
+    /// Claude's own copy. `None`: the window is open, or Claude has yet to load the file.
+    item: Option<Item>,
+    /// The list in the file.
+    filed: Value,
     mtime: filetime::FileTime,
     catalog: Catalog,
 }
@@ -129,24 +153,58 @@ fn catalog_of(list: &[Value]) -> Catalog {
         .collect()
 }
 
-/// `Ok(None)`: Claude has saved no list for this login yet.
-fn read_side(pair: &Pair) -> io::Result<Option<Side<'_>>> {
+/// Claude's own copy of the list of `login`, for a closed window.
+fn stored(root: &Path, login: &str) -> io::Result<Option<Item>> {
+    let item = local_storage::read(root, &format!("persisted.ccd-session-presets.{login}"))?;
+    match &item {
+        Some(i) if i.value["version"] != 4 || !is_list(&i.value["state"]["presets"]) => Err(unknown()),
+        _ => Ok(item),
+    }
+}
+
+fn is_list(v: &Value) -> bool {
+    v.as_array().is_some_and(|l| l.iter().all(Value::is_object))
+}
+
+fn unknown() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "unknown layout")
+}
+
+/// `Ok(None)`: Claude has saved no list for this login yet, or has yet to join its own with the file's.
+fn read_side<'a>(pair: &'a Pair, ctx: &Ctx) -> io::Result<Option<Side<'a>>> {
     let file = pair.root.join(FILE);
     let raw = match fs::read(&file) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         r => r?,
     };
-    let doc: Value = serde_json::from_slice(&raw)?;
+    let mut doc: Value = serde_json::from_slice(&raw)?;
     let login = login(pair);
-    let Some(entry) = doc.get("byAccount").and_then(|b| b.get(&login)) else {
+    let Some(entry) = doc.get_mut("byAccount").and_then(|b| b.get_mut(&login)) else {
         return Ok(None);
     };
-    let list = entry
-        .get("presets")
-        .and_then(Value::as_array)
-        .filter(|l| l.iter().all(Value::is_object))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "unknown layout"))?;
-    let catalog = catalog_of(list);
+    if !entry.get("presets").is_some_and(is_list) {
+        return Err(unknown());
+    }
+    let item = if ctx.is_running(&pair.root) { None } else { stored(&pair.root, &login)? };
+    let filed = entry["presets"].clone();
+    if let Some(i) = &item {
+        if i.value["state"]["fileMirrored"] != true {
+            return Ok(None);
+        }
+        // Claude saves the file at once and its browser storage seconds later. After a crash the file alone has the
+        // last change, so its version of an environment wins, and what only the file has is kept. A real delete is
+        // gone from both.
+        let mut list = i.value["state"]["presets"].as_array().cloned().unwrap_or_default();
+        for v in filed.as_array().into_iter().flatten() {
+            let Some(id) = synced_id(v) else { continue };
+            match list.iter_mut().find(|l| synced_id(l) == Some(id)) {
+                Some(l) => *l = v.clone(),
+                None => list.push(v.clone()),
+            }
+        }
+        entry["presets"] = Value::Array(list);
+    }
+    let catalog = catalog_of(entry["presets"].as_array().map_or(&[], Vec::as_slice));
     Ok(Some(Side {
         pair,
         key: account_key(pair),
@@ -155,6 +213,8 @@ fn read_side(pair: &Pair) -> io::Result<Option<Side<'_>>> {
         file,
         raw,
         doc,
+        item,
+        filed,
         catalog,
     }))
 }
@@ -250,23 +310,24 @@ fn collect(g: &mut Group, sides: &mut [Side]) {
     }
 }
 
-fn backup(ctx: &Ctx, s: &Side) -> io::Result<()> {
+fn backup(ctx: &Ctx, s: &Side, old: &Value) -> io::Result<()> {
     let dir = ctx.paths.overwritten().join(&s.pair.id);
     fs::create_dir_all(&dir)?;
     let to = dir.join(format!("{}-{FILE}", utc_stamp(ctx.now)));
+    // A copy of the file for its mode, then the list as Claude had it.
     fs::copy(&s.file, &to)?;
     // prune_overwritten ages a backup by its mtime, from now.
     let now = filetime::FileTime::from_unix_time(ctx.now.floor() as i64, 0);
-    filetime::set_file_mtime(&to, now)
+    write_bytes_atomic(&serde_json::to_vec_pretty(old)?, now, &to)
 }
 
 pub fn sync_environments(group: &str, pairs: &[Pair], ctx: &Ctx, c: &mut Counts) -> io::Result<()> {
     let mut store = Store::load(ctx.paths);
     let before = store.clone();
-    let g = store.0.entry(group_key(group)).or_default();
+    let g = store.groups.entry(group_key(group)).or_default();
     let mut sides = vec![];
     for p in pairs {
-        match read_side(p) {
+        match read_side(p, ctx) {
             Ok(Some(s)) => {
                 // Claude starts over with an empty or new list when its file is damaged. That is no delete.
                 let held = g.held.get(&s.key);
@@ -289,8 +350,8 @@ pub fn sync_environments(group: &str, pairs: &[Pair], ctx: &Ctx, c: &mut Counts)
     }
     collect(g, &mut sides);
     for mut s in sides {
+        let old = s.doc.clone();
         let entry = &mut s.doc["byAccount"][&s.login];
-        let had = entry["presets"].clone();
         let waiting = apply(&g.shared, entry);
         if waiting > 0 {
             ctx.say(&format!(
@@ -298,33 +359,69 @@ pub fn sync_environments(group: &str, pairs: &[Pair], ctx: &Ctx, c: &mut Counts)
                 s.pair.id
             ));
         }
-        if entry["presets"] == had {
+        let list = entry["presets"].clone();
+        let store_it = s.item.as_ref().filter(|i| i.value["state"]["presets"] != list);
+        if store_it.is_none() && s.filed == list {
             g.held.insert(s.key, s.catalog);
             continue;
         }
-        let holds = catalog_of(entry["presets"].as_array().map_or(&[], Vec::as_slice));
-        // The second check covers a window that opened, saved and closed since the read.
-        if ctx.is_running(&s.pair.root) || fs::read(&s.file)? != s.raw {
+        let holds = catalog_of(list.as_array().map_or(&[], Vec::as_slice));
+        let defer = |c: &mut Counts, g: &mut Group| {
             ctx.say(&format!(
                 "update of {} deferred: {} running",
                 s.file.display(),
                 s.pair.root.display()
             ));
             c.deferred += 1;
-            g.held.insert(s.key, s.catalog);
+            // What Claude had, not what it was to get: a list that never arrived must not read as deleted.
+            let had = s.item.as_ref().and_then(|i| i.value["state"]["presets"].as_array());
+            g.held.insert(s.key.clone(), had.map_or_else(|| s.catalog.clone(), |l| catalog_of(l)));
+        };
+        if ctx.is_running(&s.pair.root) {
+            defer(c, g);
+            continue;
+        }
+        if !ctx.dry {
+            backup(ctx, &s, &old)?;
+        }
+        // Right before the write. The other checks cover a window that opened, saved and closed since the read.
+        if ctx.is_running(&s.pair.root)
+            || fs::read(&s.file)? != s.raw
+            || !match (&s.item, stored(&s.pair.root, &s.login)?) {
+                (Some(a), Some(b)) => a.same_as(&b),
+                (a, b) => a.is_none() && b.is_none(),
+            }
+        {
+            defer(c, g);
             continue;
         }
         ctx.say(&format!("update environments in {}", s.file.display()));
-        c.updated += 1;
         if ctx.dry {
+            c.updated += 1;
             continue;
         }
-        backup(ctx, &s)?;
+        // Claude's copy goes first: with only the file written, Claude would undo it.
+        if let Some(i) = store_it {
+            let mut v = i.value.clone();
+            v["state"]["presets"] = list.clone();
+            i.write(&v)?;
+            // A window that opened during the write may have missed it.
+            if ctx.is_running(&s.pair.root) {
+                defer(c, g);
+                continue;
+            }
+        }
         write_bytes_atomic(
             &serde_json::to_vec_pretty(&s.doc)?,
             filetime::FileTime::now(),
             &s.file,
         )?;
+        // The same for a login that has yet to load the file.
+        if ctx.is_running(&s.pair.root) {
+            defer(c, g);
+            continue;
+        }
+        c.updated += 1;
         // Not `shared`: one that waits for room must not read as deleted on the next pass.
         g.held.insert(s.key, holds);
     }
@@ -413,5 +510,89 @@ mod tests {
         put(&rb, "acctB", json!(full));
         assert_eq!(pass(&[]), (1, 0));
         assert_eq!(names(&rb, "acctB"), ["TWO", "five", "four", "three"]);
+    }
+
+    // The storage is one that Chrome wrote (fake data): "three" for acctB, in a compressed table, and a log behind it.
+    // Claude undoes a write to the file alone, and a bad write here would lose the window's other data.
+    #[test]
+    fn a_closed_window_gets_the_list_in_its_browser_storage() {
+        let t = tmp();
+        let paths = paths_in(t.path());
+        let (ra, fa) = mk_root(t.path(), "A", "acctA");
+        let (rb, fb) = mk_root(t.path(), "B", "acctB");
+        let db = rb.join("Local Storage/leveldb");
+        fs::create_dir_all(&db).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/browser-storage");
+        for f in ["CURRENT", "MANIFEST-000001", "000003.ldb"] {
+            fs::copy(fixture.join(f), db.join(f)).unwrap();
+        }
+        let log = db.join("000004.log");
+        fs::copy(fixture.join("000004.log.bin"), &log).unwrap();
+        let env = |id: &str, name: &str| json!({"id": id, "name": name, "createdAt": 1, "target": {"kind": "local", "cwd": "/x"}, "lastUsedAt": 1});
+        let put = |r: &Path, acct: &str, list: Value| {
+            fs::write(r.join(FILE), json!({"byAccount": {acct: {"presets": list}}}).to_string()).unwrap();
+        };
+        let listed = |v: &Value| -> Vec<String> {
+            let mut n: Vec<_> = v.as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap().to_string()).collect();
+            n.sort();
+            n
+        };
+        let in_file = |r: &Path, acct: &str| listed(&read(&r.join(FILE))["byAccount"][acct]["presets"]);
+        let in_storage = || listed(&stored(&rb, "acctB").unwrap().unwrap().value["state"]["presets"]);
+        let pass = |running: &[&Path]| {
+            let mut ctx = Ctx::new(&paths, NOW, &quiet);
+            ctx.running = running_of(running);
+            let mut c = Counts::default();
+            sync_environments("Main", &[pair("a", &ra, &fa), pair("b", &rb, &fb)], &ctx, &mut c).unwrap();
+            (c.updated, c.deferred, c.invalid)
+        };
+
+        // B's file has lost what its storage has. The long name needs two bytes a letter and more than one log block.
+        let long = "\u{0633}".repeat(20_000);
+        put(&ra, "acctA", json!([env("1", "one"), env("2", &long)]));
+        put(&rb, "acctB", json!([]));
+        let before = fs::read(&log).unwrap();
+        assert_eq!(pass(&[&rb]), (0, 1, 0));
+        assert_eq!(fs::read(&log).unwrap(), before, "an open window is left alone");
+        assert_eq!(pass(&[]), (2, 0, 0));
+        let all = ["one", "three", long.as_str()];
+        assert_eq!(in_storage(), all);
+        assert_eq!(in_file(&rb, "acctB"), all);
+        assert_eq!(in_file(&ra, "acctA"), all);
+        assert!(fs::read(&log).unwrap().starts_with(&before), "only added to");
+        assert_eq!(pass(&[]), (0, 0, 0), "settled");
+
+        // A delete in A reaches the storage of B, over the record that the last pass added.
+        put(&ra, "acctA", json!([env("1", "one"), env("3", "three")]));
+        assert_eq!(pass(&[]), (1, 0, 0));
+        assert_eq!(in_storage(), ["one", "three"]);
+
+        // Claude saved "new" and a rename to the file and crashed before its storage had them. That is no delete.
+        let mut list = read(&rb.join(FILE))["byAccount"]["acctB"]["presets"].as_array().unwrap().clone();
+        list.push(env("4", "new"));
+        list.retain(|e| e["id"] != "1");
+        list.push(env("1", "ONE"));
+        put(&rb, "acctB", json!(list));
+        assert_eq!(pass(&[]), (2, 0, 0));
+        assert_eq!(in_storage(), ["ONE", "new", "three"]);
+        assert_eq!(in_file(&ra, "acctA"), ["ONE", "new", "three"]);
+
+        // The first 0.6.0 noted what it wrote to the files. Its notes are no reason to delete either.
+        let mut old = read(&Store::path(&paths))["groups"].clone();
+        old["main"]["held"][account_key(&pair("a", &ra, &fa))]["9"] = env("9", "nine");
+        old["main"]["held"][account_key(&pair("b", &rb, &fb))]["1"] = env("1", "one");
+        put(&ra, "acctA", json!([env("3", "three")]));
+        fs::write(Store::path(&paths), old.to_string()).unwrap();
+        assert_eq!(pass(&[]), (1, 0, 0));
+        assert_eq!(in_file(&ra, "acctA"), ["ONE", "new", "three"]);
+
+        // A log that does not end where it should is not written to, and its account is no reason to delete.
+        let mut torn = fs::read(&log).unwrap();
+        torn.truncate(torn.len() - 3);
+        fs::write(&log, &torn).unwrap();
+        put(&ra, "acctA", json!([env("1", "last"), env("3", "three"), env("4", "new")]));
+        assert_eq!(pass(&[]), (0, 0, 1));
+        assert_eq!(fs::read(&log).unwrap(), torn);
+        assert_eq!(in_file(&ra, "acctA"), ["last", "new", "three"]);
     }
 }
