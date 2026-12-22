@@ -166,7 +166,7 @@ lydra --host nas notify --source test.nas Hello
 
 The machine needs no channels and no Lydra app. Your Mac collects its notifications and sends them through your Mac's channels, also the ones from while your Mac slept. Open a job in the Lydra window to choose its channels. Channels you add on the machine itself send too.
 
-Never forward port 7878 from the internet. Use your LAN or a VPN.
+Never forward port 7878 from the internet. Use your LAN or a VPN. Lydra connects to other machines directly, never through a proxy.
 
 ## No tokens, ever
 

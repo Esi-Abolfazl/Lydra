@@ -115,6 +115,8 @@ fn pinned_http(expected: Option<String>) -> Result<(reqwest::Client, Arc<Pin>), 
     let http = reqwest::Client::builder()
         .timeout(TIMEOUT)
         .https_only(true)
+        // Machines sit on the LAN or a VPN. reqwest takes the macOS system proxy but not its exceptions list, so the proxy got LAN addresses.
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .tls_backend_preconfigured(cfg)
         .build()
