@@ -8,6 +8,8 @@ use std::path::Path;
 const STAMP: &str = "%Y%m%dT%H%M%SZ";
 const MAX_BYTES: u64 = 1_000_000;
 const KEEP_LINES: usize = 2000;
+/// Trim goes below the limit, so the next notices append again instead of each rewriting the file.
+const TRIM_BYTES: usize = 800_000;
 
 /// One `history.jsonl` line (Contract, `"v":1`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -124,7 +126,7 @@ pub fn new_entry(
     }
 }
 
-/// Appends one line (file mode 600), then trims past 1 MB to the newest 2000 lines by ID.
+/// Appends one line (file mode 600), then trims past 1 MB to the newest entries by ID: at most 2000 and 800 KB.
 /// Concurrent notifies can append out of ID order, so readers and trim sort by ID.
 pub fn append(path: &Path, e: &Entry) -> io::Result<()> {
     let mut opts = std::fs::OpenOptions::new();
@@ -180,7 +182,14 @@ fn trim(path: &Path) -> io::Result<()> {
         .filter_map(|l| Some((serde_json::from_str::<Entry>(l).ok()?.id, l)))
         .collect();
     lines.sort_by(|a, b| a.0.cmp(&b.0));
-    let keep = &lines[lines.len().saturating_sub(KEEP_LINES)..];
+    let mut size = 0;
+    let fit = lines.iter().rev().take_while(|(_, l)| {
+        size += l.len() + 1;
+        size <= TRIM_BYTES
+    });
+    // The newest entry always stays: IDs continue from it.
+    let n = fit.count().clamp(1, KEEP_LINES).min(lines.len());
+    let keep = &lines[lines.len() - n..];
     let mut out = String::new();
     for (_, l) in keep {
         out.push_str(l);
