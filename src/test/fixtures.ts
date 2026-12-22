@@ -57,6 +57,7 @@ export function payload(accounts: AccountStatus[], extra: Partial<StatusPayload>
   return {
     accounts,
     groups: [],
+    environmentGroups: [],
     syncActive: true,
     taskWarnings: [],
     sync: null,

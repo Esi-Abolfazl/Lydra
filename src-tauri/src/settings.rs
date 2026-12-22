@@ -19,6 +19,8 @@ pub struct Settings {
     pub open_at_login: bool,
     pub auto_update: bool,
     pub sync_interval_secs: u64,
+    /// Keys of the sync groups whose accounts share their saved environments too. A new group is off.
+    pub environment_groups: Vec<String>,
     /// Hub host (`.` is this Mac) to the newest notification ID the owner marked read.
     pub last_read: std::collections::BTreeMap<String, String>,
     /// Per host key: IDs above that host's `last_read` the owner marked read one by one.
@@ -39,6 +41,7 @@ impl Default for Settings {
             open_at_login: true,
             auto_update: true,
             sync_interval_secs: 120,
+            environment_groups: vec![],
             last_read: Default::default(),
             read_ids: Default::default(),
             adopted_labels: vec![],
@@ -229,6 +232,7 @@ mod tests {
     fn defaults_match_the_owner_decisions() {
         let s = Settings::default();
         assert!(s.show_in_dock && s.open_at_login && s.auto_update);
+        assert!(s.environment_groups.is_empty());
         assert_eq!(s.sync_interval_secs, 120);
     }
 

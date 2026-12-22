@@ -13,6 +13,7 @@ import { badgeText, hostKey, hostLabel, jobGroup } from "./hub";
 import { unreadOf, useHub } from "./useHub";
 import { checkForUpdate, downloadUpdate, installBeforeQuit, installUpdate, nextUpdatePhase, restartToUpdate, type UpdatePhase } from "./update";
 import type { AccountStatus, SettingsPatch, SettingsView, StatusPayload } from "./types";
+import GroupHeader from "./components/GroupHeader";
 import type { GroupInfo } from "./components/MoveTo";
 
 const REFRESH_MS = 30_000;
@@ -50,7 +51,7 @@ export default function App() {
   const [opening, setOpening] = useState<ReadonlySet<string>>(new Set());
   const [openErrors, setOpenErrors] = useState<Record<string, string>>({});
   const [openId, setOpenId] = useState<string | null>(null);
-  const [moved, setMoved] = useState<{ id: string; text: string } | null>(null);
+  const [moved, setMoved] = useState<{ focus: string; text: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const latest = useRef(0);
@@ -243,13 +244,40 @@ export default function App() {
     const p = await refresh();
     const acct = p?.accounts.find((x) => x.id === id);
     const name = acct ? shownName(acct) : "Account";
-    setMoved({ id, text: group ? `${name} moved to ${group}.` : `${name} no longer syncs.` });
+    setMoved({ focus: `[data-move-for="${CSS.escape(id)}"]`, text: group ? `${name} moved to ${group}.` : `${name} no longer syncs.` });
     return null;
+  };
+
+  // The section remounts under its new name, so focus follows like after a move.
+  const onRenameGroup = async (from: string, to: string): Promise<string | null> => {
+    try {
+      await api.renameGroup(from, to);
+    } catch (e) {
+      void refresh();
+      return String(e);
+    }
+    await refresh();
+    setMoved({ focus: `[data-group-options="${CSS.escape(to)}"]`, text: `${from} renamed to ${to}.` });
+    return null;
+  };
+
+  // The switch moves at once; a failed save puts it back.
+  const onEnvironments = async (group: string, on: boolean) => {
+    const show = (v: boolean) =>
+      setPayload((p) => p && { ...p, environmentGroups: [...p.environmentGroups.filter((g) => g !== group), ...(v ? [group] : [])] });
+    show(on);
+    try {
+      await api.setGroupEnvironments(group, on);
+      setNotice(null);
+    } catch (e) {
+      show(!on);
+      setNotice(`Could not save: ${e}`);
+    }
   };
 
   useEffect(() => {
     if (!moved) return;
-    const el = document.querySelector<HTMLElement>(`[data-move-for="${CSS.escape(moved.id)}"]`);
+    const el = document.querySelector<HTMLElement>(moved.focus);
     el?.focus({ preventScroll: true });
     el?.scrollIntoView?.({ block: "nearest" });
   }, [moved]);
@@ -329,16 +357,14 @@ export default function App() {
 
   // One section per sync group in payload order, then the accounts that sync with none.
   const accountSections = (p: StatusPayload) => {
-    const infos: GroupInfo[] = p.groups.map((g) => ({ name: g, members: p.accounts.filter((a) => a.group != null && groupKey(a.group) === groupKey(g)).map((a) => ({ id: a.id, name: shownName(a) })) }));
-    const sections: { id: string; title: string; meta?: string; warn?: boolean; rows: AccountStatus[] }[] = infos.map((g, i) => ({
+    const infos: GroupInfo[] = p.groups.map((g) => ({ name: g, environments: p.environmentGroups.includes(g), members: p.accounts.filter((a) => a.group != null && groupKey(a.group) === groupKey(g)).map((a) => ({ id: a.id, name: shownName(a) })) }));
+    const sections: { id: string; group?: GroupInfo; rows: AccountStatus[] }[] = infos.map((g, i) => ({
       id: `grp-${i}`,
-      title: g.name,
-      meta: g.members.length > 1 ? `· ${g.members.length} accounts share sessions` : "· add 1 more account to sync",
-      warn: g.members.length < 2,
+      group: g,
       rows: p.accounts.filter((a) => a.group != null && groupKey(a.group) === groupKey(g.name)),
     }));
     const loose = p.accounts.filter((a) => a.group == null);
-    if (loose.length > 0) sections.push({ id: "grp-none", title: "Not synced", rows: loose });
+    if (loose.length > 0) sections.push({ id: "grp-none", rows: loose });
     if (p.accounts.length === 1 || infos.length === 0) {
       return (
         <>
@@ -348,11 +374,13 @@ export default function App() {
       );
     }
     return sections.map((sec) => (
-      <section key={sec.id} aria-labelledby={sec.id}>
-        <h2 className="group-h" id={sec.id}>
-          {sec.title}
-          {sec.meta && <span className={`group-meta${sec.warn ? " warn-text" : ""}`}> {sec.meta}</span>}
-        </h2>
+      <section key={sec.group ? `g:${sec.group.name}` : sec.id} aria-labelledby={sec.id}>
+        {sec.group ? (
+          <GroupHeader id={sec.id} group={sec.group} names={p.groups} syncEnabled={p.syncEnabled}
+            onEnvironments={(on) => void onEnvironments(sec.group!.name, on)} onRename={(to) => onRenameGroup(sec.group!.name, to)} />
+        ) : (
+          <h2 className="group-h" id={sec.id}>Not synced</h2>
+        )}
         {accountList(p, sec.rows, infos)}
       </section>
     ));

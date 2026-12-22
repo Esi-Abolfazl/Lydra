@@ -1,5 +1,6 @@
 //! One sync pass over the accounts. No UI, no Tauri.
 use crate::claude::accounts::{self, Account};
+use crate::claude::environments::{forget_left, sync_environments};
 use crate::claude::process::{running_roots, ProcessSource};
 use crate::claude::records::{prune_dupes, prune_overwritten, sync_records};
 use crate::claude::resolve::{resolve, Resolution};
@@ -21,6 +22,8 @@ pub struct SyncConfig {
     pub lock_wait: Duration,
     /// Sync is on for macOS only until the Windows and Linux spike (plan task 0.3).
     pub os_supported: bool,
+    /// Keys of the groups that share their saved environments too.
+    pub environment_groups: Vec<String>,
     /// Report what would happen and write nothing (no state, no prune, no record, no link).
     pub dry: bool,
 }
@@ -149,6 +152,11 @@ fn pass_locked(
         return Ok(end(SyncStatus::Paused(m)));
     }
     groups.retain(|(_, p)| p.len() >= 2);
+    let environments_on = |name: &str| cfg.environment_groups.contains(&accounts::group_key(name));
+    if !cfg.dry {
+        // A group that is off is forgotten, so turning it on again joins the lists and deletes nothing.
+        forget_left(&cfg.paths, groups.iter().filter(|(n, _)| environments_on(n)))?;
+    }
     if groups.is_empty() {
         return Ok(end(SyncStatus::Idle));
     }
@@ -178,9 +186,14 @@ fn pass_locked(
     // A group error ends the whole pass (fail closed).
     let mut counts = Counts::default();
     for (name, pairs) in &groups {
-        let c = sync_pairs_with(pairs, &ctx, &save_written).inspect_err(|e| {
-            log(&format!("group {name:?}: sync failed: {e}"));
-        })?;
+        let c = sync_pairs_with(pairs, &ctx, &save_written)
+            .and_then(|mut c| {
+                if environments_on(name) {
+                    sync_environments(name, pairs, &ctx, &mut c)?;
+                }
+                Ok(c)
+            })
+            .inspect_err(|e| log(&format!("group {name:?}: sync failed: {e}")))?;
         if c.any() || cfg.dry {
             log(&format!("group {name:?}: {}", c.line()));
         }
@@ -254,6 +267,7 @@ mod tests {
             now: NOW,
             lock_wait: Duration::ZERO,
             os_supported: true,
+            environment_groups: vec![],
             dry: false,
         };
         Env { t, cfg, a, b }

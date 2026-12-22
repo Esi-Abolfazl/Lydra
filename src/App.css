@@ -275,6 +275,18 @@ button, input, select { font: inherit; color: inherit; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); font-size: var(--fs-small); color: var(--dim); }
 .group-h { overflow-wrap: anywhere; font-size: var(--fs-tag); font-weight: 650; color: var(--dim); text-transform: uppercase; letter-spacing: 0.04em; margin: var(--s1) 0 var(--s1) var(--s1); }
 section > .a-list { margin-top: 0; }
+/* A sync group's heading and its options panel: one .group-opt row per option. */
+.group-line { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
+.group-line > .group-h { min-width: 0; }
+.group-line > .icon-btn[aria-expanded="true"] { background: var(--btn-hover); color: var(--text); }
+.group-panel { margin-bottom: var(--s2); background: var(--tile-bg); border: 1px solid var(--tile-edge); border-radius: var(--tile-radius); }
+.group-opt { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding: 10px var(--s3); }
+.group-opt + .group-opt { border-top: 1px solid var(--tile-edge); }
+.group-opt > .text { flex: 1; min-width: 0; display: grid; }
+.group-opt .hint { color: var(--dim); }
+.group-opt input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--focus); }
+.group-opt .mm-input[aria-invalid="true"] { border-color: var(--hot); }
+.group-opt > p { flex-basis: 100%; margin: 0; font-size: var(--fs-small); overflow-wrap: anywhere; }
 
 /* A hub row: text column plus an 84 px action column, like AccountCard. */
 .h-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; align-items: start; padding: 10px var(--s3); }

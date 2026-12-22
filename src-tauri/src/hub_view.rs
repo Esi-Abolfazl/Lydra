@@ -6,7 +6,7 @@ use crate::state::AppState;
 use serde::Deserialize;
 use serde_json::Value;
 #[cfg(target_os = "macos")]
-use tauri::{Manager, State};
+use tauri::Manager;
 use tauri::AppHandle;
 
 /// The settings key of this Mac's lydrad. Host names are `[a-z0-9-]`, so it never collides.
@@ -98,17 +98,6 @@ pub fn refresh_unread(app: &AppHandle) {
 #[cfg(target_os = "macos")]
 fn settings_key(host: &Option<String>) -> String {
     host.clone().unwrap_or_else(|| LOCAL.into())
-}
-
-/// Saves a settings change under the settings lock, like `update_settings`.
-#[cfg(target_os = "macos")]
-fn edit_settings(state: &State<AppState>, f: impl FnOnce(&mut crate::settings::Settings)) -> Result<(), String> {
-    let mut s = state.settings.lock().unwrap();
-    let mut next = s.clone();
-    f(&mut next);
-    crate::settings::save(&state.settings_path, &next).map_err(|e| e.to_string())?;
-    *s = next;
-    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -417,7 +406,7 @@ mod imp {
                 hosts::remove(&name)?;
                 if let Some(m) = UNREAD.lock().unwrap().as_mut() { m.remove(&name); }
                 let state = app.state::<AppState>();
-                edit_settings(&state, |s| {
+                state.edit_settings(|s| {
                     s.last_read.remove(&name);
                     s.read_ids.remove(&name);
                 })?;
@@ -428,7 +417,7 @@ mod imp {
                     return Err("invalid notification id".into());
                 }
                 let state = app.state::<AppState>();
-                edit_settings(&state, |s| {
+                state.edit_settings(|s| {
                     // IDs sort by time: never move the watermark back.
                     let k = settings_key(&host);
                     if s.last_read.get(&k).is_none_or(|old| *old < id) {
@@ -451,7 +440,7 @@ mod imp {
                 }
                 let k = settings_key(&host);
                 let state = app.state::<AppState>();
-                edit_settings(&state, |s| {
+                state.edit_settings(|s| {
                     let above = s.last_read.get(&k).is_none_or(|w| *w < id);
                     let v = s.read_ids.entry(k.clone()).or_default();
                     if above && !v.contains(&id) {
@@ -483,7 +472,7 @@ mod imp {
                 }
                 let k = settings_key(&host);
                 let state = app.state::<AppState>();
-                edit_settings(&state, |s| {
+                state.edit_settings(|s| {
                     if let Some(v) = s.read_ids.get_mut(&k) {
                         v.retain(|i| !ids.contains(i));
                         if v.is_empty() {
@@ -514,7 +503,7 @@ mod imp {
                     return Err(format!("{bad} is not a launchd job Lydra can adopt."));
                 }
                 let state = app.state::<AppState>();
-                edit_settings(&state, |s| s.adopted_labels = labels)?;
+                state.edit_settings(|s| s.adopted_labels = labels)?;
                 Ok(json!({}))
             }
             Op::AdoptedAct { label, act } => {

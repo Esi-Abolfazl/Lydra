@@ -133,6 +133,8 @@ pub fn run() {
             commands::add_account,
             commands::remove_account,
             commands::set_account_group,
+            commands::set_group_environments,
+            commands::rename_group,
             commands::log_message,
             commands::quit_app,
             commands::install_cli,

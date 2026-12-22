@@ -1,5 +1,6 @@
 //! Shared app state and the helpers every command and background task goes through.
 use crate::claude::accounts::{self, Account};
+use crate::claude::environments::forget_left;
 use crate::claude::limits;
 use crate::claude::process::SysinfoSource;
 use crate::claude::runctl::{RotatingLog, State};
@@ -65,6 +66,36 @@ impl AppState {
         accounts::load(&self.accounts_path).map_err(|e| e.to_string())
     }
 
+    /// Saves a settings change under the settings lock.
+    pub fn edit_settings(&self, f: impl FnOnce(&mut Settings)) -> Result<(), String> {
+        let mut s = self.settings.lock().unwrap();
+        let mut next = s.clone();
+        f(&mut next);
+        crate::settings::save(&self.settings_path, &next).map_err(|e| e.to_string())?;
+        *s = next;
+        Ok(())
+    }
+
+    /// A group is only a name on its accounts. Once none has it, a later group of that name starts with
+    /// environment sync off, like any new one.
+    fn drop_unused_environment_groups(&self, accounts: &[Account]) {
+        let used = |accounts: &[Account], k: &str| {
+            accounts
+                .iter()
+                .any(|a| a.group.as_deref().is_some_and(|g| accounts::group_key(g) == k))
+        };
+        let on = self.settings.lock().unwrap().environment_groups.clone();
+        if on.iter().all(|k| used(accounts, k)) {
+            return;
+        }
+        // `accounts` can be older than a rename that just saved the new key: decide on a fresh list.
+        let _one_writer = self.accounts_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(accounts) = self.accounts() else { return };
+        if let Err(e) = self.edit_settings(|s| s.environment_groups.retain(|k| used(&accounts, k))) {
+            self.log(&format!("settings file: {e}"));
+        }
+    }
+
     /// At least one sync group has 2 or more accounts.
     pub fn sync_active(&self) -> bool {
         self.accounts()
@@ -116,11 +147,22 @@ impl AppState {
             Ok(a) => a,
             Err(e) => {
                 self.log(&format!("accounts file: {e}"));
-                vec![]
+                after();
+                return None;
             }
         };
+        let dry = dry_run_from(std::env::var("LYDRA_DRY_RUN").ok().as_deref());
+        if !dry {
+            self.drop_unused_environment_groups(&accounts);
+        }
         // Without a group of 2 or more accounts every pass is a no-op: launch without syncing.
         if accounts::sync_groups(&accounts).is_empty() {
+            if !dry {
+                // No pass runs to do this, and an account that joins a group again must join as a new one.
+                if let Err(e) = forget_left(&self.paths, std::iter::empty()) {
+                    self.log(&format!("environments.json: {e}"));
+                }
+            }
             after();
             return None;
         }
@@ -131,7 +173,8 @@ impl AppState {
             now: now_secs(),
             lock_wait,
             os_supported: OS_SYNC,
-            dry: dry_run_from(std::env::var("LYDRA_DRY_RUN").ok().as_deref()),
+            environment_groups: self.settings.lock().unwrap().environment_groups.clone(),
+            dry,
         };
         // An Open waits (up to `lock_wait`) for a scheduled pass that is already running; a scheduled call tries once.
         let deadline = std::time::Instant::now() + lock_wait;

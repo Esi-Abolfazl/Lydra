@@ -24,6 +24,9 @@ export const removeAccount = (id: string, trashFolder: boolean) => invoke<void>(
 /** Puts the account in a sync group; null takes it out of any. Resolves to the saved account. */
 export const setAccountGroup = (id: string, group: string | null) =>
   invoke<unknown>("set_account_group", { id, group });
+export const setGroupEnvironments = (group: string, on: boolean) =>
+  invoke<void>("set_group_environments", { group, on });
+export const renameGroup = (from: string, to: string) => invoke<void>("rename_group", { from, to });
 
 /** The tray's Settings item asks the window to show a page. */
 export const onNavigate = (cb: (page: string) => void): Promise<UnlistenFn> =>

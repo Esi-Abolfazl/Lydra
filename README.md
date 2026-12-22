@@ -5,7 +5,8 @@ Lydra is a tray app for macOS, Windows and Linux. It runs several Claude desktop
 ## What it does
 
 - Opens each account in its own Claude desktop window, side by side.
-- Syncs sessions between the accounts of one sync group on a timer. A session you start in one account shows up in the others of its group. Sync is off for new accounts. The Accounts tab shows one section per sync group, then "Not synced". Open an account and choose "Move to" to put it in a group, start a new one, or take it out of every group. Upgrades keep every account in the group "Main".
+- Syncs sessions between the accounts of one sync group on a timer. A session you start in one account shows up in the others of its group. Sync is off for new accounts. The Accounts tab shows one section per sync group, then "Not synced". Open an account and choose "Move to" to put it in a group, start a new one, or take it out of every group. A group's ··· button opens its options, where you can also rename it. Upgrades keep every account in the group "Main".
+- Can also sync the saved environments of Claude's new-session menu in the same groups: adds, edits and deletes. This is off until you turn on "Sync environments" in a group's options (the ··· button next to its name on the Accounts tab). Each group has its own switch, and turning it off leaves each account with what it has. A change reaches an account when its Claude window is closed; "Restart all Claude windows" does that for all of them. Only environments on this computer sync. Cloud, SSH and Remote Control environments stay in their account, and so do environment variables. Claude allows 200 environments per login: when an account is full, the rest wait until there is room.
 - "Remove from Lydra" keeps the account's folder on disk. For an account Lydra created, with its Claude window closed, you can also move that folder to the Trash. It is never deleted for good.
 - Shows the 5-hour and weekly use of each account.
 - Lets you give each account a color and a label.
@@ -53,7 +54,7 @@ sudo apt install ./Lydra_*_Linux_x64.deb
   - Show in Dock (macOS): off keeps Lydra in the menu bar only.
   - Open at login: Lydra starts hidden in the tray.
   - Install updates automatically.
-  - Sync every: how often sessions sync. It applies once 2 accounts share a sync group.
+  - Sync every: how often accounts sync. It applies once 2 accounts share a sync group.
   - Log times: how job log stamps show, in this Mac's time zone ("20 Dec 10:15:04", "2026-12-20 10:15:04" or "10:15:04").
 
 ## Background hub (macOS)

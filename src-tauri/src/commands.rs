@@ -18,6 +18,8 @@ pub struct StatusPayload {
     pub accounts: Vec<AccountStatus>,
     /// Distinct group names across all accounts, sorted.
     pub groups: Vec<String>,
+    /// The `groups` whose accounts share their saved environments too.
+    pub environment_groups: Vec<String>,
     /// At least one group has 2 or more accounts.
     pub sync_active: bool,
     /// Scheduled-task problems, one line each (`status::task_warnings`).
@@ -62,7 +64,13 @@ pub fn get_status(app: AppHandle, state: State<AppState>) -> StatusPayload {
         }
     }
     groups.sort_by_key(|g| crate::claude::accounts::group_key(g));
+    let on = state.settings.lock().unwrap().environment_groups.clone();
     StatusPayload {
+        environment_groups: groups
+            .iter()
+            .filter(|g| on.contains(&crate::claude::accounts::group_key(g)))
+            .cloned()
+            .collect(),
         groups,
         sync_active,
         sync_line: crate::tray_menu::sync_line(&sync, syncing, sync_active, &crate::tray_menu::time_label),
@@ -255,6 +263,52 @@ pub fn set_account_group(
     state.request_sync();
     crate::tray::refresh(&app);
     Ok(account)
+}
+
+/// Turns environment sync on or off for one sync group.
+#[tauri::command(async)]
+pub fn set_group_environments(state: State<AppState>, group: String, on: bool) -> Result<(), String> {
+    let key = crate::claude::accounts::group_key(&group);
+    state.edit_settings(|s| {
+        s.environment_groups.retain(|k| *k != key);
+        if on {
+            s.environment_groups.push(key);
+        }
+    })?;
+    state.request_sync();
+    Ok(())
+}
+
+/// Renames a sync group. Its accounts, its environment switch and its sync history stay.
+#[tauri::command(async)]
+pub fn rename_group(app: AppHandle, state: State<AppState>, from: String, to: String) -> Result<(), String> {
+    use crate::claude::{accounts::group_key, environments, manage, runctl};
+    {
+        let _one_writer = state
+            .accounts_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        // A pass that runs now would save its lists under the old name.
+        let locks = [&*state.paths.lock_file(), &*state.paths.old_lock];
+        let _no_pass = runctl::acquire(&locks, Duration::from_secs(10))
+            .map_err(|e| e.to_string())?
+            .ok_or("A sync is running. Try again in a moment.")?;
+        let on = state.settings.lock().unwrap().environment_groups.contains(&group_key(&from));
+        let to = manage::rename_group(&state.accounts_path, &from, &to)?;
+        // From here the group is renamed. A failure below only costs the switch (off) or the history (lists are joined).
+        if on {
+            state.edit_settings(|s| {
+                s.environment_groups.retain(|k| *k != group_key(&from));
+                s.environment_groups.push(group_key(&to));
+            })?;
+        }
+        if let Err(e) = environments::rename_group(&state.paths, &from, &to) {
+            state.log(&format!("environments.json: {e}"));
+        }
+    }
+    state.request_sync();
+    crate::tray::refresh(&app);
+    Ok(())
 }
 
 /// Removes an account from Lydra. Its folder stays on disk unless `trash_folder` asks for the Trash (manage.rs rules).

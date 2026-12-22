@@ -8,6 +8,8 @@ import { CheckIcon, ChevronDownIcon } from "./icons";
 export interface GroupInfo {
   name: string;
   members: { id: string; name: string }[];
+  /** The group shares saved environments too. */
+  environments?: boolean;
 }
 
 interface Props {
@@ -238,7 +240,7 @@ export default function MoveTo({ a, groups, onSetGroup }: Props) {
         )}
       {confirm && (
         <div className="move-confirm">
-          <p>{`Move ${me} to ${confirm.name}? ${joinNames([me, ...others(confirm).map((m) => m.name)])} will share sessions.`}</p>
+          <p>{`Move ${me} to ${confirm.name}? ${joinNames([me, ...others(confirm).map((m) => m.name)])} will share sessions${confirm.environments ? " and environments" : ""}.`}</p>
           <div className="acts end">
             <button type="button" className="quiet" disabled={busy} onClick={() => { setConfirm(null); setError(null); }}>Cancel</button>
             <button ref={confirmBtn} type="button" className="btn primary" disabled={busy} onClick={() => void doConfirm()}>{busy ? "Moving…" : "Move"}</button>

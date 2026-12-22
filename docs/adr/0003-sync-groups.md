@@ -15,18 +15,28 @@ Sync copied sessions between every account. The owner wants accounts that only s
 - A version 1 file loads with every account in the group "Main" (in memory; the next save writes version 2). Files before version 2 synced every account. Accounts imported from agent-setup also start in "Main". New accounts start with no group.
 - Moving an account into a group copies its sessions to the other accounts of that group on the next pass.
 - The Accounts tab shows one section per group (payload order), then "Not synced". An open account has a "Move to" menu: "Not synced", each group, "New group…". Moving into a group that has other accounts asks first. Moving to "Not synced" does not.
+- Each group on the Accounts tab has an options button. It opens a panel with one row per group setting; a new group setting goes there. A group can be renamed in it. Its accounts, its environment switch and its sync history stay. The name of another group is refused, because that would merge the two. The rename holds the sync locks, so no pass runs during it.
 - A paused root (layout changed) pauses the whole pass, every group included. A group error stops the pass (fail closed).
+- Amended 2026-12-23: each group has a "Sync environments" switch in its options panel, off by default. With it on, the group also shares the saved environments of Claude's new-session menu (`ccd-session-presets.json`). The file has no delete markers, so `environments.json` keeps the shared list of each group and what each account held after the last pass. The difference is the user's change.
+  - Lydra writes an account's file only while its window is closed, and backs it up first. Claude saves its whole list at once, so an open window would undo the write.
+  - An edit in one account beats a delete in another. The newest file wins a key that two accounts changed.
+  - A list that lost every known environment at once (2 or more) counts as a reset by Claude. Lydra restores it and deletes nothing in the other accounts.
+  - An account that leaves a group is forgotten, and turning the switch off forgets every account of that group. After that the lists are joined and nothing is deleted.
+  - Claude saves at most 200 environments and 512 KB per login. Lydra never writes past that: what does not fit waits in the shared list, and nothing an account has is cut.
+  - `settings.json` keeps the keys of the groups that are on (`environmentGroups`). A key goes when no account has that group, so a new group of the same name starts off.
+  - Only `local` environments sync. Cloud and Remote Control ones belong to a login, and SSH ones need a connection saved in that window. Environment variables never sync: they can hold tokens (ADR 0001).
 - Downgrade: an older Lydra reads `group` as an unknown field and syncs every account, so everyone is back in one group.
 
 ## Alternatives considered
 
 - **A global "Sync sessions" setting** : cannot keep some accounts out of sync.
+- **A "Copy environments" button** : simpler, but edits and deletes do not carry over.
 - **One lock and state file per group** : more files and more chances to deadlock, for no gain at this scale.
 
 ## Consequences
 
 **Positive:** accounts can be limits-only, or split into separate sync sets.
 
-**Negative / accepted trade-offs:** a paused root in one group pauses the others. Scratch links the old all-accounts sync made can still point across groups.
+**Negative / accepted trade-offs:** a paused root in one group pauses the others. Scratch links the old all-accounts sync made can still point across groups. A user who deletes 2 or more environments down to none between two passes gets them back.
 
 **Follow-ups:** `.claude/handoffs/2026-12-20-cross-group-scratch-links.md`.

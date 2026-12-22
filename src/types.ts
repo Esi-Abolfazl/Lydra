@@ -77,6 +77,8 @@ export interface StatusPayload {
   accounts: AccountStatus[];
   /** Every sync group name in use, sorted. */
   groups: string[];
+  /** The `groups` whose accounts share their saved environments too. */
+  environmentGroups: string[];
   /** At least one group has 2 or more accounts. */
   syncActive: boolean;
   /** Scheduled-task problems, one line each. */

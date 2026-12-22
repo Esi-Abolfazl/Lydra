@@ -1,6 +1,7 @@
 //! Everything that knows Claude desktop's folder layout. No UI, no Tauri, no implicit $HOME:
 //! every path comes in through `SyncPaths`, the accounts, or a parameter.
 pub mod accounts;
+pub mod environments;
 pub mod frames;
 pub mod limits;
 pub mod manage;
@@ -31,7 +32,7 @@ pub const KEEP_BACKUPS: usize = 10;
 /// Where Lydra keeps its own files, and the two outside folders the core touches.
 #[derive(Clone, Debug)]
 pub struct SyncPaths {
-    /// Lydra state: `state.json`, `sync.lock`, `sync.log`, `removed/`, `overwritten/`, `scratch-dupes/`.
+    /// Lydra state: `state.json`, `environments.json`, `sync.lock`, `sync.log`, `removed/`, `overwritten/`, `scratch-dupes/`.
     pub state_dir: PathBuf,
     /// The old agent-setup lock (`session-sync.lock`). Lydra holds it too, so it never runs beside the old sync.
     pub old_lock: PathBuf,
@@ -248,10 +249,13 @@ pub fn tmp_sibling(dst: &Path) -> PathBuf {
 }
 
 /// Writes `data` next to `dst`, sets the mtime to the nanosecond, syncs it to disk, then renames over `dst`.
-/// Without the sync a power cut after the rename can leave an empty or partial file.
+/// Without the sync a power cut after the rename can leave an empty or partial file. An existing `dst` keeps its mode.
 pub fn write_bytes_atomic(data: &[u8], mt: filetime::FileTime, dst: &Path) -> io::Result<()> {
     let tmp = tmp_sibling(dst);
     let mut f = std::fs::File::create(&tmp)?;
+    if let Ok(md) = std::fs::metadata(dst) {
+        f.set_permissions(md.permissions())?;
+    }
     f.write_all(data)?;
     filetime::set_file_handle_times(&f, None, Some(mt))?;
     f.sync_all()?;

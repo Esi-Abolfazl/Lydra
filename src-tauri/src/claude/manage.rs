@@ -106,6 +106,34 @@ pub fn set_group(accounts_path: &Path, id: &str, group: Option<&str>) -> Result<
     Ok(list[at].clone())
 }
 
+/// Renames a sync group on every account that has it and saves. Returns the stored name.
+/// The name of another group is refused: that would merge the two and sync accounts that were apart.
+pub fn rename_group(accounts_path: &Path, from: &str, to: &str) -> Result<String, String> {
+    let mut list = accounts::load(accounts_path).map_err(|e| e.to_string())?;
+    let is_from = |a: &Account| {
+        let key = a.group.as_deref().map(accounts::group_key);
+        key == Some(accounts::group_key(from))
+    };
+    let others: Vec<Account> = list.iter().filter(|a| !is_from(a)).cloned().collect();
+    if others.len() == list.len() {
+        return Err(format!("There is no group {from:?}."));
+    }
+    let to = validate_group(to, &others)?.ok_or("Enter a name.")?;
+    let key = accounts::group_key(&to);
+    if let Some(g) = others
+        .iter()
+        .filter_map(|a| a.group.as_deref())
+        .find(|g| accounts::group_key(g) == key)
+    {
+        return Err(format!("{g} already exists."));
+    }
+    for a in list.iter_mut().filter(|a| is_from(a)) {
+        a.group = Some(to.clone());
+    }
+    accounts::save(accounts_path, &list).map_err(|e| e.to_string())?;
+    Ok(to)
+}
+
 /// Appends a new account and creates its data folder when missing. An existing folder is left as it is.
 pub fn add_account(
     accounts_path: &Path,
@@ -299,6 +327,17 @@ mod tests {
         assert_eq!(validate_group(" WORK", &g), Ok(Some("Work".into())));
         assert!(validate_group(&"x".repeat(33), &g).is_err());
         assert!(validate_group("a\nb", &g).is_err());
+        // A rename reaches every member, may change only the case, and never merges into another group.
+        let t = tmp();
+        let p = t.path().join("accounts.json");
+        let in_group = |id: &str, g: &str| Account { group: Some(g.into()), ..acct(id, id, &t.path().join(id)) };
+        accounts::save(&p, &[in_group("a", "Main"), in_group("b", "main"), in_group("c", "Team")]).unwrap();
+        assert!(rename_group(&p, "Main", " TEAM ").is_err());
+        assert!(rename_group(&p, "Main", " ").is_err());
+        assert_eq!(rename_group(&p, "Main", "MAIN"), Ok("MAIN".into()));
+        assert_eq!(rename_group(&p, "Main", " Home "), Ok("Home".into()));
+        let now: Vec<_> = accounts::load(&p).unwrap().into_iter().map(|a| a.group.unwrap()).collect();
+        assert_eq!(now, ["Home", "Home", "Team"]);
     }
 
     #[test]
