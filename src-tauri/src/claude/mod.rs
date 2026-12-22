@@ -20,11 +20,13 @@ pub mod usage_history;
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 pub const MTIME_SLACK: f64 = 1.0;
 pub const KEEP_SECS: f64 = 30.0 * 86400.0;
+/// Backups kept per session and account in `overwritten/`.
+pub const KEEP_BACKUPS: usize = 10;
 
 /// Where Lydra keeps its own files, and the two outside folders the core touches.
 #[derive(Clone, Debug)]
@@ -145,6 +147,8 @@ pub struct Ctx<'a> {
     pub keep_secs: f64,
     /// Real paths of the roots whose Claude app runs.
     pub running: BTreeSet<PathBuf>,
+    /// Lists the running roots again. `is_running` asks it before each change, so a window opened mid-pass counts.
+    pub probe: Option<&'a dyn Fn() -> BTreeSet<PathBuf>>,
     pub link: LinkFn,
     pub log: &'a dyn Fn(&str),
     /// Dry run: report what would happen, write nothing.
@@ -160,6 +164,7 @@ impl<'a> Ctx<'a> {
             now,
             keep_secs: KEEP_SECS,
             running: BTreeSet::new(),
+            probe: None,
             link: symlink_dir,
             log,
             dry: false,
@@ -167,7 +172,8 @@ impl<'a> Ctx<'a> {
         }
     }
     pub fn is_running(&self, root: &Path) -> bool {
-        self.running.contains(&real_path(root))
+        let root = real_path(root);
+        self.running.contains(&root) || self.probe.is_some_and(|f| f().contains(&root))
     }
     pub fn say(&self, msg: &str) {
         if self.dry {
@@ -241,11 +247,15 @@ pub fn tmp_sibling(dst: &Path) -> PathBuf {
     ))
 }
 
-/// Writes `data` next to `dst`, sets the mtime to the nanosecond, then renames over `dst`.
+/// Writes `data` next to `dst`, sets the mtime to the nanosecond, syncs it to disk, then renames over `dst`.
+/// Without the sync a power cut after the rename can leave an empty or partial file.
 pub fn write_bytes_atomic(data: &[u8], mt: filetime::FileTime, dst: &Path) -> io::Result<()> {
     let tmp = tmp_sibling(dst);
-    std::fs::write(&tmp, data)?;
-    filetime::set_file_mtime(&tmp, mt)?;
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(data)?;
+    filetime::set_file_handle_times(&f, None, Some(mt))?;
+    f.sync_all()?;
+    drop(f);
     std::fs::rename(&tmp, dst)
 }
 

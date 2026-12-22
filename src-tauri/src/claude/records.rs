@@ -2,10 +2,10 @@
 use super::scratch::rewrite_record;
 use super::{
     first_free, lexists, move_path, mtime, root_key, secs, tmp_sibling, utc_stamp,
-    write_bytes_atomic, Counts, Ctx, Pair, MTIME_SLACK,
+    write_bytes_atomic, Counts, Ctx, Pair, KEEP_BACKUPS, MTIME_SLACK,
 };
 use serde_json::{Map, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -152,10 +152,29 @@ fn prune_under(base: &Path, cutoff: f64, age: &dyn Fn(&Path) -> f64) -> io::Resu
     Ok(())
 }
 
+/// Drops backups older than `keep_secs`, then all but the newest `KEEP_BACKUPS` of each session per account:
+/// a busy session is backed up at almost every pass.
 pub fn prune_overwritten(ctx: &Ctx) -> io::Result<()> {
     prune_under(&ctx.paths.overwritten(), ctx.now - ctx.keep_secs, &|p| {
         mtime(p).map(secs).unwrap_or(f64::MAX)
-    })
+    })?;
+    for d in fs::read_dir(ctx.paths.overwritten()).into_iter().flatten().flatten() {
+        let mut by: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+        for f in fs::read_dir(d.path()).into_iter().flatten().flatten() {
+            // `<stamp>-local_<u>.json`; any other file only ages out.
+            if let Some((_, local)) = f.file_name().to_string_lossy().split_once("-local_") {
+                by.entry(local.to_string()).or_default().push(f.path());
+            }
+        }
+        for mut v in by.into_values().filter(|v| v.len() > KEEP_BACKUPS) {
+            // The stamp leads the name, so names sort by time.
+            v.sort();
+            for p in &v[..v.len() - KEEP_BACKUPS] {
+                fs::remove_file(p)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn prune_dupes(ctx: &Ctx) -> io::Result<()> {
@@ -335,6 +354,18 @@ pub fn sync_records(pairs: &[Pair], ctx: &Ctx, c: &mut Counts) -> io::Result<()>
                 Some((fs::read(&f).ok()?, mtime(&f).ok()?))
             })
             .collect();
+        // Nothing to sync when every folder still equals its base and the bases come from one pass, which gives them
+        // one mtime. An account back from another group has an older base: its bytes match, but it is behind.
+        let mut agreed = None;
+        if pairs.iter().zip(&reads).all(|(p, r)| {
+            let base = base_path(ctx, &p.id, &local);
+            r.as_ref().is_some_and(|(raw, _)| {
+                mtime(&base).is_ok_and(|m| *agreed.get_or_insert(m) == m)
+                    && fs::read(&base).is_ok_and(|b| b == *raw)
+            })
+        }) {
+            continue;
+        }
         let mut best: Option<(filetime::FileTime, usize)> = None;
         for (i, r) in reads.iter().enumerate() {
             if let Some((_, m)) = r {
@@ -704,6 +735,15 @@ mod tests {
         go(&[]);
         assert!((0..3)
             .all(|i| f(i).join("deleted_x1").exists() && !f(i).join("local_x1.json").exists()));
+        // An account that left the group and came back gets what it missed, though it still equals its own base.
+        rec(&f(0), "g1", json!({"title": "v1"}));
+        go(&[]);
+        set_mtime(&rec(&f(0), "g1", json!({"title": "v2"})), NOW + 5.0);
+        let ctx = Ctx::new(&paths, NOW, &quiet);
+        sync_records(&pairs[..2], &ctx, &mut Counts::default()).unwrap();
+        assert_eq!(read(&f(2).join("local_g1.json"))["title"], "v1");
+        go(&[]);
+        assert_eq!(read(&f(2).join("local_g1.json"))["title"], "v2");
     }
 
     // review B1: fs::copy keeps the source mtime on macOS, so an old record's backup was pruned at once
@@ -721,6 +761,18 @@ mod tests {
             .join(format!("{}-local_old.json", utc_stamp(NOW)));
         prune_overwritten(&ctx).unwrap();
         assert!(bk.exists(), "backup is aged from the backup time");
+        // Only the newest KEEP_BACKUPS of one session stay; another session's backups do not count.
+        for i in 1..=KEEP_BACKUPS {
+            ctx.now = NOW + i as f64;
+            backup_record(&ctx, "personal", &src, "busy").unwrap();
+        }
+        prune_overwritten(&ctx).unwrap();
+        let busy = |i: usize| bk.with_file_name(format!("{}-local_busy.json", utc_stamp(NOW + i as f64)));
+        assert!(bk.exists() && (1..=KEEP_BACKUPS).all(|i| busy(i).exists()));
+        ctx.now = NOW + KEEP_BACKUPS as f64 + 1.0;
+        backup_record(&ctx, "personal", &src, "busy").unwrap();
+        prune_overwritten(&ctx).unwrap();
+        assert!(bk.exists() && !busy(1).exists() && (2..=KEEP_BACKUPS + 1).all(|i| busy(i).exists()));
         ctx.now = NOW + 31.0 * 86400.0;
         prune_overwritten(&ctx).unwrap();
         assert!(!bk.exists(), "and pruned 30 days later");

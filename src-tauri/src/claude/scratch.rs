@@ -36,6 +36,10 @@ pub fn rewrite_record(
     dst_root: &Path,
     dst_folder: &Path,
 ) -> Vec<u8> {
+    // Every pattern below needs this ASCII text, which JSON.stringify never escapes.
+    if !data.windows(18).any(|w| w == b"scratch-workspaces") {
+        return data.to_vec();
+    }
     let new = format!("{}/", area(dst_root, dst_folder).to_string_lossy());
     let res: Vec<Regex> = roots
         .iter()
@@ -367,6 +371,9 @@ pub fn link_scratch(pairs: &[Pair], ctx: &Ctx, c: &mut Counts) -> io::Result<()>
                 .captures_iter(&data)
                 .map(|m| String::from_utf8_lossy(&m[1]).into_owned())
                 .collect();
+            if found.is_empty() {
+                continue;
+            }
             let Some(v) = parse_lenient(&data) else {
                 continue;
             };

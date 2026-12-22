@@ -31,9 +31,7 @@ impl State {
         if let Some(p) = path.parent() {
             std::fs::create_dir_all(p)?;
         }
-        let tmp = super::tmp_sibling(path);
-        std::fs::write(&tmp, serde_json::to_vec(self)?)?;
-        std::fs::rename(tmp, path)
+        super::write_bytes_atomic(&serde_json::to_vec(self)?, filetime::FileTime::now(), path)
     }
 
     /// Remember what the sync wrote per root; entries older than `keep` seconds drop.

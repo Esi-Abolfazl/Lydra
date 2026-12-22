@@ -159,7 +159,9 @@ fn pass_locked(
         .collect();
     let mut ctx = Ctx::new(&cfg.paths, cfg.now, log);
     ctx.dry = cfg.dry;
-    ctx.running = running_roots(procs, &roots, &cfg.default_root);
+    let probe = || running_roots(procs, &roots, &cfg.default_root);
+    ctx.running = probe();
+    ctx.probe = Some(&probe);
     if !ctx.dry {
         prune_overwritten(&ctx)?;
         prune_dupes(&ctx)?;
@@ -398,6 +400,26 @@ mod tests {
         assert_eq!(r.counts.updated, 0);
         assert_eq!(read(&pa)["title"], "old");
         assert!(!stale.exists());
+    }
+
+    #[test]
+    fn a_window_opened_mid_pass_defers_the_update() {
+        struct Opens(Cell<bool>, PathBuf);
+        impl ProcessSource for Opens {
+            fn list(&self) -> Result<Vec<ProcInfo>, String> {
+                match self.0.replace(true) {
+                    true => running(&[&self.1]).list(),
+                    false => idle().list(),
+                }
+            }
+        }
+        let e = env();
+        let pa = rec(&e.a, "3", json!({"title": "old"}));
+        set_mtime(&pa, NOW - 100.0);
+        set_mtime(&rec(&e.b, "3", json!({"title": "new"})), NOW);
+        let r = pass(&e, &Opens(Cell::new(false), e.cfg.accounts[0].data_dir.clone()));
+        assert_eq!((r.counts.updated, r.counts.deferred), (0, 1));
+        assert_eq!(read(&pa)["title"], "old");
     }
 
     // fail closed: a detection error writes nothing that waits on a running root

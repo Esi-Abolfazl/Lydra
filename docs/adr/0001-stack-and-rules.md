@@ -19,7 +19,8 @@ Amended 2026-12-19: Lydra also becomes the background hub for the owner's script
 - **No tokens, ever.** Lydra never reads, copies, stores or sends Claude tokens or cookies. It asks for no Claude sign-in. Usage comes from files on disk.
 - **Network calls.** Lydra calls only the update endpoint, the channels the user configures (Telegram, webhooks) and the user's own hosts (other lydrad instances). Amended 2026-12-19: before the hub, its only network call was the update check.
 - **Companion to usage-band.** Lydra works alone. When the usage-band mod is installed, Lydra reads its limits and frame files for reset times, the model-scoped weekly limit and the shared account frame.
-- **Fail closed.** If Lydra cannot tell whether a Claude window runs, it treats every window as running and writes nothing.
+- **Fail closed.** If Lydra cannot tell whether a Claude window runs, it treats every window as running and writes nothing. Amended 2026-12-22: sync lists the windows again before each update, move or delete of a session, because a window can open during a pass.
+- **Session backups.** Sync saves a session before it overwrites it. Added 2026-12-22: it keeps the newest 10 backups per session and account, for at most 30 days. Before, 30 days was the only limit, and one busy session collected 735 copies. The cost: a very active session has less time to go back.
 - **Platforms.** macOS has full sync in v1. Windows and Linux ship with sync off until a spike confirms Claude's folders and launch behaviour there. lydrad runs on macOS (LaunchAgent) and in a Linux Docker image. The Windows and Linux app builds compile the hub client out.
 
 ## Alternatives considered
