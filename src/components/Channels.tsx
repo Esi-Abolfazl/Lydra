@@ -7,6 +7,7 @@ import type { ChannelKind, ChannelLevel, ChannelReach, ChannelResult, HubSource 
 import { KIND_LABEL, LEVEL_TEXT, MoreCue, NotifyBlock, REACH_TEXT, errorText, outcomeText, resultText, skipReason, summaryOf, useChannelData, useScrollCue, validSource } from "./ChannelParts";
 import { Callout } from "./HubViews";
 import { Sub } from "./JobChange";
+import { ChevronRightIcon } from "./icons";
 
 /** Which machine and channel the pages show. `name` is the open channel; `filter` presets Sources; `test` focuses Send test. */
 export interface ChanSel {
@@ -86,7 +87,7 @@ export function Channels({ d, sel, onSel, onOpen, onSources, onAdd }: {
                             last ? (last.ok ? `Last ok ${timeText(last.at)}` : <span className="hot">Failed {timeText(last.at)} · {errorText(last.error)}</span>) : "No delivery yet",
                           ]} />
                         </span>
-                        <span className="chev" aria-hidden="true">›</span>
+                        <span className="chev" aria-hidden="true"><ChevronRightIcon /></span>
                       </button>
                     </div>
                   </li>
@@ -102,7 +103,7 @@ export function Channels({ d, sel, onSel, onOpen, onSources, onAdd }: {
                     <span className="h-title"><b>Sources</b></span>
                     <Sub parts={[`${sources.length} source${sources.length === 1 ? "" : "s"}`, changed > 0 && `${changed} with their own settings`]} />
                   </span>
-                  <span className="chev" aria-hidden="true">›</span>
+                  <span className="chev" aria-hidden="true"><ChevronRightIcon /></span>
                 </button>
               </div>
             </li>
@@ -733,7 +734,7 @@ function SourceRow({ s, host, open, online, onAdd, onToggle, reload }: { s: HubS
             </span>
             {!open && !historyOnly && <Sub parts={[s.channels.length > 0 ? summaryOf(s.channels).text : "No channels yet"]} />}
           </span>
-          <span className="chev" aria-hidden="true">›</span>
+          <span className="chev" aria-hidden="true"><ChevronRightIcon /></span>
         </button>
       </div>
       {open && <div className="detail"><NotifyBlock s={s} host={host} scope="source" readOnly={!online} reload={reload} onAdd={onAdd} /></div>}

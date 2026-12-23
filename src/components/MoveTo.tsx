@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { groupKey, joinNames, shownName } from "../format";
 import type { AccountStatus } from "../types";
-import { CheckIcon, ChevronDownIcon } from "./icons";
+import { CheckIcon, ChevronDownIcon, PlusIcon } from "./icons";
 
 /** One sync group and the names of its accounts. */
 export interface GroupInfo {
@@ -230,8 +230,8 @@ export default function MoveTo({ a, groups, onSetGroup }: Props) {
               </>
             ) : (
               <button ref={newGroupBtn} type="button" className="mm-item" role="menuitem" onClick={() => setNaming(true)}>
-                <span className="mm-mark" />
-                <span className="mm-label">+ New group…</span>
+                <span className="mm-mark"><PlusIcon /></span>
+                <span className="mm-label">New group…</span>
                 <span className="mm-count" />
               </button>
             )}

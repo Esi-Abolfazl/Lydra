@@ -6,7 +6,7 @@ import { badgeText, dayStrip, dayText, exitText, failedChannels, hostKey, hostLa
 import { unreadOf, type HubData } from "../useHub";
 import { JobNotifications, REACH_TEXT, lcFirst, outcomeText, skipReason } from "./ChannelParts";
 import type { AdoptedJob, HubChannel, HubJob, HubNote, LiveSession, LogTimeFormat, Machine, NoteLevel } from "../types";
-import { BellIcon, CheckIcon, CircleCheckIcon, CircleXIcon, TrashIcon, TriangleAlertIcon, WarnIcon } from "./icons";
+import { BellIcon, CheckIcon, CircleCheckIcon, CircleXIcon, TrashIcon, TriangleAlertIcon, WarnIcon, ChevronRightIcon } from "./icons";
 
 /** `undefined` is every machine; `null` is this Mac. */
 export type HostFilter = string | null | undefined;
@@ -297,7 +297,7 @@ function DeliveredTo({ n, m, chans, onChangeWhere }: { n: HubNote; m: Machine; c
           ))}
         </ul>
       )}
-      {(n.relayed || (m.owner && m.state === "online")) && <button type="button" className="lnk" onClick={() => onChangeWhere(rule, n.relayed ? null : m.name)}>Change where {rule} goes ›</button>}
+      {(n.relayed || (m.owner && m.state === "online")) && <button type="button" className="lnk" onClick={() => onChangeWhere(rule, n.relayed ? null : m.name)}>Change where {rule} goes <ChevronRightIcon /></button>}
     </div>
   );
 }
@@ -381,7 +381,7 @@ function NoteRow({ n, m, chans, unread, multi, local, onRefresh, onDropped, onCh
               ]} />
             )}
           </span>
-          <span className="chev" aria-hidden="true">›</span>
+          <span className="chev" aria-hidden="true"><ChevronRightIcon /></span>
         </button>
       </div>
       {open && (
@@ -572,7 +572,7 @@ function JobRow({ m, j, multi, fmt, onRefresh, onAddChannel }: { m: Machine; j: 
             </span>
             {!open && <Sub parts={line} />}
           </span>
-          <span className="chev" aria-hidden="true">›</span>
+          <span className="chev" aria-hidden="true"><ChevronRightIcon /></span>
         </button>
         {main}
       </div>
@@ -673,7 +673,7 @@ function AdoptedRow({ a, fmt, onRefresh }: { a: AdoptedJob; fmt: LogTimeFormat; 
             <span className="h-title"><b>{a.label}</b>{running && <span className="tag run">Running</span>}</span>
             {!open && <Sub parts={line} />}
           </span>
-          <span className="chev" aria-hidden="true">›</span>
+          <span className="chev" aria-hidden="true"><ChevronRightIcon /></span>
         </button>
         {running ? (
           <button type="button" className="btn" disabled={busy} onClick={() => void act("stop")}>{busy ? "Stopping…" : "Stop"}</button>

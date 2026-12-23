@@ -13,5 +13,6 @@ What this project has learned: the owner's answers, rules they set, and mistakes
 - [Unix-only tests need a gate](unix-only-tests.md) · symlinks, file modes, / paths or scratch paths: add #[cfg(unix)] before a push
 - [Try it in the real Claude window](try-in-real-claude.md) · a file Claude writes may be only a copy; prove a new write there before a release
 - [Sealed signature for the login item](sealed-signature-for-login-item.md) · keep signingIdentity "-"; check codesign --strict before a release
+- [Icons come from Lucide](icons-from-lucide.md) · sketches too; a hand-drawn gear read as a light/dark switch twice
 
 ## Reference

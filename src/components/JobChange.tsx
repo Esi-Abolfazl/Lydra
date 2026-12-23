@@ -3,6 +3,7 @@
 import { Fragment, useState, type ReactNode } from "react";
 import * as api from "../api";
 import { scheduleText, timeText } from "../hub";
+import { ArrowRightIcon } from "./icons";
 import type { HubJob, JobSpec, Machine, Origin } from "../types";
 
 export const Sub = ({ parts }: { parts: ReactNode[] }) => (
@@ -123,7 +124,7 @@ export function ChangeBlock({ m, j, block, onDone }: {
               <dt>{l.label}</dt>
               {"text" in l ? <dd className="mono">{l.text}</dd>
                 : l.long ? <dd className="mono"><span className="was">Was: {l.was}</span><span className="now">Now: {l.now}</span></dd>
-                : <dd>{l.was} → {l.now}</dd>}
+                : <dd>{l.was} <ArrowRightIcon /><span className="sr-only">to</span> {l.now}</dd>}
             </Fragment>
           ))}
         </dl>

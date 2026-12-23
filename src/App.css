@@ -372,7 +372,7 @@ section > .a-list { margin-top: 0; }
 .settings-group { display: grid; }
 .nav-row { width: 100%; grid-template-columns: minmax(0, 1fr) auto; padding: 10px var(--s3); }
 .nav-row .h-main b { font-weight: 600; }
-.chev { color: var(--dim); font-size: 16px; }
+.chev { display: inline-flex; align-self: center; color: var(--dim); }
 .row-toggle .chev { transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1); }
 .row-toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .row-toggle .chev { transition: none; } }
@@ -481,6 +481,7 @@ section > .a-list { margin-top: 0; }
 .opt.dis { opacity: 0.5; }
 .field > .opt input { width: auto; height: auto; margin-top: 3px; }
 .lnk { all: unset; cursor: pointer; justify-self: start; font-size: var(--fs-small); color: var(--focus); border-radius: 3px; overflow-wrap: anywhere; }
+.lnk > svg, .diff dd > svg { vertical-align: -2px; }
 .lnk:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* Notifications block of a job or source: summary, exceptions only, picker. */

@@ -5,6 +5,7 @@ import type { AccountStatus, Task } from "../types";
 import FrameEditor from "./FrameEditor";
 import LimitRow, { Meter, pctClass } from "./LimitRow";
 import MoveTo, { type GroupInfo } from "./MoveTo";
+import { ChevronRightIcon } from "./icons";
 
 /** Display order: 5-hour, 7-day, then per-model rows (the data keeps usage-band's order). */
 const RANK: Record<string, number> = { five_hour: 0, seven_day: 1 };
@@ -104,7 +105,7 @@ function TaskList({ tasks, nowMs }: { tasks: Task[]; nowMs: number }) {
     <div className="tasks">
       <button type="button" className="quiet" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         {`Scheduled tasks (${tasks.length})`}
-        <span className="chev" aria-hidden="true">›</span>
+        <span className="chev" aria-hidden="true"><ChevronRightIcon /></span>
       </button>
       {open && (
         <ul>

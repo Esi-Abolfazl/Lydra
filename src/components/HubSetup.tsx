@@ -5,6 +5,7 @@ import { groupFp, hostKey, hostLabel, machineLine, sameFp } from "../hub";
 import type { HubData } from "../useHub";
 import type { AgentApp, Machine } from "../types";
 import { Callout } from "./HubViews";
+import { ChevronRightIcon } from "./icons";
 
 export type SetupPage = "machines" | "add-machine" | "channels" | "channel" | "add-channel" | "sources" | "cli" | "launchd";
 
@@ -36,7 +37,7 @@ export function HubMenu({ onOpen }: { onOpen: (p: SetupPage) => void }) {
           <li key={p} className="a-item">
             <button type="button" className="row-toggle nav-row" onClick={() => onOpen(p)}>
               <span className="h-main"><b>{PAGE_TITLES[p]}</b><span className="a-sub">{hint}</span></span>
-              <span aria-hidden="true" className="chev">›</span>
+              <span aria-hidden="true" className="chev"><ChevronRightIcon /></span>
             </button>
           </li>
         ))}
@@ -81,7 +82,7 @@ function MachineRow({ m, onRemoved }: { m: Machine; onRemoved: (key: string) => 
             <span className="h-title"><b>{hostLabel(m.name)}</b></span>
             <span className="a-sub"><span className={line.bad ?? ""}>{line.text}</span></span>
           </span>
-          <span className="chev" aria-hidden="true">›</span>
+          <span className="chev" aria-hidden="true"><ChevronRightIcon /></span>
         </button>
         {(m.state === "pin" || m.state === "refused") && m.name && !confirm ? <button type="button" className="btn danger" onClick={() => setConfirm(true)}>Remove</button> : <span />}
       </div>
