@@ -4,6 +4,7 @@ import { Fragment, useState, type ReactNode } from "react";
 import * as api from "../api";
 import { scheduleText, timeText } from "../hub";
 import { ArrowRightIcon } from "./icons";
+import { useDirty } from "./Discard";
 import type { HubJob, JobSpec, Machine, Origin } from "../types";
 
 export const Sub = ({ parts }: { parts: ReactNode[] }) => (
@@ -151,21 +152,41 @@ const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /** The owner's edit of a job. Saving applies at once and drops a waiting change. */
 export function EditForm({ m, j, onDone, onCancel }: { m: Machine; j: HubJob; onDone: (note: string) => void; onCancel: () => void }) {
-  const job = j.job;
-  const [mode, setMode] = useState<"every" | "at">(job.schedule.every ? "every" : "at");
-  const [every, setEvery] = useState(job.schedule.every ?? "1h");
-  const [times, setTimes] = useState((job.schedule.at ?? []).join(", "));
-  const [days, setDays] = useState<number[]>(job.schedule.weekdays ?? []);
-  const [cmd, setCmd] = useState(job.cmd.join("\n"));
-  const [cwd, setCwd] = useState(job.cwd ?? "");
-  const [env, setEnv] = useState(Object.entries(job.env).map(([k, v]) => ({ k, v })));
-  const [mins, setMins] = useState(String(job.timeoutSecs / 60));
+  // The job and the field texts as the form opened: a poll must not turn an untouched field into an edit.
+  const [{ job, start }] = useState(() => {
+    const job = j.job;
+    return {
+      job,
+      start: {
+        mode: (job.schedule.every ? "every" : "at") as "every" | "at",
+        every: job.schedule.every ?? "1h",
+        times: (job.schedule.at ?? []).join(", "),
+        days: job.schedule.weekdays ?? [],
+        cmd: job.cmd.join("\n"),
+        cwd: job.cwd ?? "",
+        env: Object.entries(job.env).map(([k, v]) => ({ k, v })),
+        mins: String(job.timeoutSecs / 60),
+      },
+    };
+  });
+  const [mode, setMode] = useState(start.mode);
+  const [every, setEvery] = useState(start.every);
+  const [times, setTimes] = useState(start.times);
+  const [days, setDays] = useState<number[]>(start.days);
+  const [cmd, setCmd] = useState(start.cmd);
+  const [cwd, setCwd] = useState(start.cwd);
+  const [env, setEnv] = useState(start.env);
+  const [mins, setMins] = useState(start.mins);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const at = times.split(/[,\s]+/).filter(Boolean);
-  const schedule = mode === "every" ? { every: every.trim() } : { at, ...(days.length ? { weekdays: [...days].sort() } : {}) };
-  const argv = cmd.split("\n").map((l) => l.trim()).filter(Boolean);
+  const at = times === start.times ? (job.schedule.at ?? []) : times.split(/[,\s]+/).filter(Boolean);
+  const sameDays = String([...days].sort()) === String([...start.days].sort());
+  const weekdays = sameDays ? job.schedule.weekdays : days.length ? [...days].sort() : undefined;
+  const schedule = mode === "every" ? { every: every.trim() } : { at, ...(weekdays ? { weekdays } : {}) };
+  // One line per argument cannot hold these: such a command is shown, never rewritten.
+  const fixedCmd = job.cmd.some((a) => a === "" || a !== a.trim() || /[\r\n]/.test(a));
+  const argv = fixedCmd ? job.cmd : cmd.split("\n").map((l) => l.trim()).filter(Boolean);
   const keys = env.map((e) => e.k.trim());
   const nextEnv = Object.fromEntries(env.map((e) => [e.k.trim(), e.v]));
   const secs = Math.round(Number(mins) * 60);
@@ -179,25 +200,27 @@ export function EditForm({ m, j, onDone, onCancel }: { m: Machine; j: HubJob; on
     : twice ? `${twice} is listed twice. Keep one.`
     : null;
 
-  // Only fields that differ go out; the hub merges them into job.json.
+  // Only fields the owner touched and changed go out; the hub merges them into job.json.
   const patch: Record<string, unknown> = {};
-  if (JSON.stringify(schedule) !== JSON.stringify(job.schedule)) patch.schedule = schedule;
-  if (JSON.stringify(argv) !== JSON.stringify(job.cmd)) patch.cmd = argv;
-  if (cwd.trim() !== (job.cwd ?? "")) patch.cwd = cwd.trim();
-  if (JSON.stringify(nextEnv) !== JSON.stringify(job.env)) {
+  const scheduled = mode !== start.mode || (mode === "every" ? every !== start.every : times !== start.times || !sameDays);
+  if (scheduled && JSON.stringify(schedule) !== JSON.stringify(job.schedule)) patch.schedule = schedule;
+  if (cmd !== start.cmd && JSON.stringify(argv) !== JSON.stringify(job.cmd)) patch.cmd = argv;
+  if (cwd !== start.cwd && cwd.trim() !== start.cwd) patch.cwd = cwd.trim();
+  if (JSON.stringify(env) !== JSON.stringify(start.env) && JSON.stringify(nextEnv) !== JSON.stringify(job.env)) {
     patch.env = nextEnv;
     const gone = Object.keys(job.env).filter((k) => !(k in nextEnv));
     if (gone.length) patch.envRemove = gone;
   }
-  if (secs !== job.timeoutSecs) patch.timeoutSecs = secs;
+  if (mins !== start.mins && secs !== job.timeoutSecs) patch.timeoutSecs = secs;
   const dirty = Object.keys(patch).length > 0;
+  const form = useDirty(dirty);
 
   const save = async () => {
     setBusy(true);
     setErr(null);
     try {
       await api.hubEditJob(m.name, job.name, patch);
-      onDone(patch.schedule && job.state === "enabled" ? "Job updated. The next run counts from now." : "Job updated.");
+      onDone(patch.schedule && j.job.state === "enabled" ? "Job updated. The next run counts from now." : "Job updated.");
     } catch (e) {
       setErr(`Could not save: ${e}`);
       setBusy(false);
@@ -207,7 +230,7 @@ export function EditForm({ m, j, onDone, onCancel }: { m: Machine; j: HubJob; on
   const setRow = (i: number, p: Partial<{ k: string; v: string }>) => setEnv(env.map((y, k) => (k === i ? { ...y, ...p } : y)));
 
   return (
-    <form className="edit" onSubmit={(e) => { e.preventDefault(); if (!problem && dirty) void save(); }}>
+    <form ref={form} className="edit" onSubmit={(e) => { e.preventDefault(); if (!problem && dirty) void save(); }}>
       <fieldset disabled={busy}>
         <div className="field">
           <span>Schedule</span>
@@ -232,8 +255,8 @@ export function EditForm({ m, j, onDone, onCancel }: { m: Machine; j: HubJob; on
         </div>
         <label className="field">
           <span>Command</span>
-          <textarea className="mono" rows={Math.min(8, Math.max(2, argv.length + 1))} value={cmd} onChange={(e) => setCmd(e.target.value)} />
-          <span className="dim">One argument per line. Lydra runs it without a shell.</span>
+          <textarea className="mono" rows={Math.min(8, Math.max(2, argv.length + 1))} readOnly={fixedCmd} value={fixedCmd ? job.cmd.map((a) => JSON.stringify(a)).join("\n") : cmd} onChange={(e) => setCmd(e.target.value)} />
+          <span className="dim">{fixedCmd ? "Read only: an argument is empty, has outer spaces or holds a line break." : "One argument per line. Lydra runs it without a shell."}</span>
         </label>
         <label className="field">
           <span>Working folder</span>
@@ -261,12 +284,12 @@ export function EditForm({ m, j, onDone, onCancel }: { m: Machine; j: HubJob; on
           <span>min</span>
         </label>
       </fieldset>
-      {job.state === "pending" && <p className="dim note">Saving updates what you approve. Check the job again before approving.</p>}
+      {j.job.state === "pending" && <p className="dim note">Saving updates what you approve. Check the job again before approving.</p>}
       {who && <p className="warn-text note">Saving drops the change {who} asked for.</p>}
       {(err || (dirty && problem)) && <p className="error">{err ?? problem}</p>}
       <div className="acts">
         <button type="submit" className="btn primary" disabled={busy || !dirty || !!problem}>{busy ? "Saving…" : who ? "Save and drop change" : "Save"}</button>
-        <button type="button" className="btn" disabled={busy} onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn" data-cancel="form" disabled={busy} onClick={onCancel}>Cancel</button>
       </div>
     </form>
   );

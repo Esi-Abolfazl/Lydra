@@ -366,6 +366,27 @@ describe("App", () => {
     await waitFor(() => expect(update.installBeforeQuit).toHaveBeenCalledWith(api.quitApp, expect.any(Function)));
   });
 
+  it("a job edit sends only what the owner touched, never a command the field cannot hold", async () => {
+    const job = {
+      name: "j", schedule: { at: ["09:00"], weekdays: [] }, cmd: ["sh", "-c", "a\nb", ""], cwd: null, env: {}, timeoutSecs: 100,
+      state: "enabled" as const, createdBy: "agent",
+    };
+    const hubJob = { job, specHash: null, change: null, running: false, run: { lastRunAt: null, lastExit: null, nextRunAt: null, interrupted: false } };
+    const m = { name: null, url: null, fingerprint: null, state: "online" as const };
+    const props = { m, onDone: () => {}, onCancel: () => {} };
+    const { rerender } = render(<EditForm {...props} j={hubJob} />);
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    expect(screen.getByLabelText(/Command/)).toHaveAttribute("readonly");
+    // Another edit lands while the form is open.
+    rerender(<EditForm {...props} j={{ ...hubJob, job: { ...job, timeoutSecs: 300 } }} />);
+    expect(save).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Times"), { target: { value: "10:00" } });
+    fireEvent.click(save);
+    await flush();
+    expect(api.hubEditJob).toHaveBeenCalledWith(null, "j", { schedule: { at: ["10:00"], weekdays: [] } });
+  });
+
   it("shows a settings file warning once", async () => {
     mocked(api.getSettings).mockResolvedValue({ ...SETTINGS, warning: "The settings file is not valid. Lydra started with defaults." });
     render(<App />);
