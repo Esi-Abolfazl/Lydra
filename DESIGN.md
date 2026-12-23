@@ -110,6 +110,8 @@ its own. The one exception is Fable's violet (`--sfab`).
 | 680 to 899px | List and details. The toolbar title is the menu of places |
 | 400 to 679px | One column. Details replace the list, with a named Back button |
 
+A form on the details side has a Back arrow left of its title. In one column the toolbar's Back does this. Both ask before a changed form closes.
+
 The toolbar is 52px high, the pinned action bar 56px. Spacing steps are 4, 8 and 12px.
 
 ## Elevation & Depth

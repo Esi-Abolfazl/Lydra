@@ -1,5 +1,5 @@
 // The selected account beside the list: limits, facts, label and color, remove, and the pinned Open.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isolate, shownName, updatedText } from "../format";
 import { cronText } from "../hub";
 import type { AccountStatus, Task } from "../types";
@@ -52,6 +52,8 @@ interface Props {
   onStray?: (text: string) => void;
   /** A form, menu or confirm opened: in one column the details must show. */
   onEngaged?: () => void;
+  /** The label and color form opened or closed. */
+  onEditing?: (on: boolean) => void;
 }
 
 interface RemoveProps {
@@ -193,7 +195,7 @@ function TaskList({ tasks, nowMs }: { tasks: Task[]; nowMs: number }) {
   );
 }
 
-export default function AccountDetails({ a, nowMs, opening, openError, alone, otherRunning, sessions, onSessions, onOpen, onSaveFrame, onRemove, groups, canMove, onSetGroup, removing, moving, onStray, onEngaged }: Props) {
+export default function AccountDetails({ a, nowMs, opening, openError, alone, otherRunning, sessions, onSessions, onOpen, onSaveFrame, onRemove, groups, canMove, onSetGroup, removing, moving, onStray, onEngaged, onEditing }: Props) {
   const [editing, setEditing] = useState(false);
   const [askRemove, setAskRemove] = useState(false);
   const [move, setMove] = useState({ engaged: false, confirm: false, naming: false });
@@ -202,6 +204,11 @@ export default function AccountDetails({ a, nowMs, opening, openError, alone, ot
   useEffect(() => {
     if (wasEditing.current && !editing) editBtn.current?.focus();
     wasEditing.current = editing;
+  }, [editing]);
+  // A layout effect, so the Back button comes with the form.
+  useLayoutEffect(() => {
+    onEditing?.(editing);
+    return () => onEditing?.(false);
   }, [editing]);
   const engaged = editing || askRemove || move.engaged;
   useEffect(() => {

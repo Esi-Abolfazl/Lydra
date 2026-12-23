@@ -78,6 +78,8 @@ export default function App() {
   const [restarting, setRestarting] = useState(false);
   const [warning, setWarning] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  /** The details show the label and color form. */
+  const [editing, setEditing] = useState(false);
   const [opening, setOpening] = useState<ReadonlySet<string>>(new Set());
   const [openErrors, setOpenErrors] = useState<Record<string, string>>({});
   /** The account shown beside the list. Set once from "use next"; a later poll never moves it. */
@@ -491,6 +493,16 @@ export default function App() {
       if (dirty) setMoved({ focus: rowSelector(id) });
     });
   };
+  /** Leaves a form or a question. A changed form asks first. */
+  const pressCancel = (cancel: HTMLElement) => {
+    if (cancel.dataset.cancel === "form" && isDirty(cancel)) setAsk(() => () => cancel.click());
+    else passDirty(() => cancel.click());
+  };
+  const closeForm = () => {
+    // Disabled while a save runs.
+    const cancel = document.querySelector<HTMLElement>('.pane-details [data-cancel="form"]:not(:disabled)');
+    if (cancel) pressCancel(cancel);
+  };
   const listScroll = useRef(0);
   const scroller = () => document.querySelector<HTMLElement>(".list-scroll");
   const saveScroll = () => {
@@ -695,8 +707,7 @@ export default function App() {
     cancel ??= panel ? within(panel) : undefined;
     // A save that runs cannot be cancelled.
     if (cancel?.matches(":disabled")) return;
-    if (cancel?.dataset.cancel === "form" && isDirty(cancel)) setAsk(() => () => cancel.click());
-    else if (cancel) passDirty(() => cancel.click());
+    if (cancel) pressCancel(cancel);
     else if (detailsOpen) toList();
     else if (backTo) back();
     else if (onAccounts && selected && document.activeElement?.closest(".pane-details")) document.querySelector<HTMLElement>(rowSelector(selected))?.focus();
@@ -759,8 +770,15 @@ export default function App() {
   };
   // Two panes unless one message has the whole width: empty, file error or a failed first read.
   const panes = onAccounts && !page && (payload ? adding || (!fileError && payload.accounts.length > 0) : !error);
+  const backName = detailsOpen && editing && account ? shownName(account) : backTo ? titleOf(backTo) : "Accounts";
   const syncFailed = syncError ?? (payload?.syncActive && payload.sync && !payload.sync.ok ? payload.syncLine : null);
-  const head = adding ? <h2>Add account</h2> : account && <AccountHead a={account} />;
+  // In one column the toolbar's Back does this.
+  const formBack = (adding || editing) && !narrow && (
+    <button type="button" className="icon-btn form-back" aria-label="Back" title="Back" onClick={closeForm}>
+      <BackIcon />
+    </button>
+  );
+  const head = adding ? <>{formBack}<h2>Add account</h2></> : account && <>{formBack}<AccountHead a={account} /></>;
   const notes = (
     <>
       {/* Beside the details it goes to the footer, where it moves no row. The restart button stays for a retry. */}
@@ -834,6 +852,7 @@ export default function App() {
                   moving={moving.has(account.id)}
                   onStray={addNotice}
                   onEngaged={() => setChosen(true)}
+                  onEditing={setEditing}
                   sessions={Array.isArray(hub.sessions) ? hub.sessions.filter((s) => s.account === account.id).length : 0}
                   onSessions={() => goPlace("sessions")}
                   onOpen={onOpen}
@@ -956,9 +975,9 @@ export default function App() {
       <div className="main">
         <PaneBar details={panes && layout === "wide" ? head ?? null : undefined}>
           {(backTo || detailsOpen) && (
-            <button type="button" className="quiet back" aria-label={`Back to ${backTo ? titleOf(backTo) : "Accounts"}`} onClick={detailsOpen ? toList : back}>
+            <button type="button" className="quiet back" aria-label={`Back to ${backName}`} onClick={detailsOpen ? (editing ? closeForm : toList) : back}>
               <BackIcon />
-              <span className="ellipsis">{backTo ? titleOf(backTo) : "Accounts"}</span>
+              <span className="ellipsis">{backName}</span>
             </button>
           )}
           {detailsOpen ? null : !backTo && hubOn && !sidebar ? (

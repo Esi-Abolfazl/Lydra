@@ -113,6 +113,8 @@ input[role="switch"]:disabled { cursor: default; }
 .bar-details { flex: 1; }
 .pane-head { height: var(--bar-h); flex: none; border-bottom: 1px solid var(--line); }
 .bar-details h2, .pane-head h2 { margin: 0; min-width: 0; font-size: var(--fs-title); line-height: 20px; font-weight: 650; }
+/* The arrow, not its hit area, lines up with the text below. */
+.form-back { margin-left: -8px; }
 .pane-form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 /* A plain list with inset hairlines, so the selected row can be rounded. */
 .pane-list .a-list { background: none; border: 0; border-radius: 0; }
