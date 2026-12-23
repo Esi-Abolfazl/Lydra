@@ -2,13 +2,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AgentApp,
-  AdoptedJob, ChannelBody, ChannelResult, ChannelsView, DaemonState, HubChannel, HubConfig, HubSource, HubJob, HubNote, LiveSession, MachinesView, Settings, SettingsPatch, SettingsView, StatusPayload,
+  AdoptedJob, ChannelBody, ChannelResult, ChannelsView, DaemonState, HubChannel, HubConfig, HubSource, HubJob, HubNote, LiveSession, MachinesView, Settings, SettingsPatch, SettingsView, StatusPayload, TrayPictures,
 } from "./types";
 
 export const getStatus = () => invoke<StatusPayload>("get_status");
 export const getSettings = () => invoke<SettingsView>("get_settings");
 export const updateSettings = (patch: SettingsPatch) =>
   invoke<Settings>("update_settings", { patch });
+/** The tray icon styles, drawn by the code that draws the tray. */
+export const trayIcons = () => invoke<TrayPictures>("tray_icons");
 export const syncNow = () => invoke<void>("sync_now");
 /** Resolves when the account's window is up. Rejects with a line to show on the card. */
 export const openAccount = (id: string) => invoke<void>("open_account", { id });

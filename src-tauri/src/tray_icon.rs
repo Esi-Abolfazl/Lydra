@@ -1,10 +1,30 @@
-//! Tray icon: which state to show, and its pixels. Drawn at runtime like Qanary `tray.rs` (no binary assets).
-//! The ring fills clockwise from the top with the highest usage of any account, and its color follows the worst alert.
+//! Tray icon: which state to show, and its picture. The logo is the gauge: it is built as SVG from the app icon's own
+//! shapes, and the Settings previews use the same SVG. The menu's usage rings share its colors.
 use crate::claude::limits::{worst_alert, Alert};
 use crate::claude::status::AccountStatus;
 use crate::tray_menu::Dot;
 
+/// Pixels high, drawn at 2 per point: the 22 pt a menu bar allows.
 pub const SIZE: u32 = 44;
+
+/// settings.json `trayIcon`. The first is the default. Settings names each one (`TrayIconPicker.tsx`).
+pub const STYLES: [(&str, Style); 3] = [("dragons", Style::Dragons), ("tile", Style::Tile), ("border", Style::Border)];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    /// One dragon per limit: the tall one fills with the 5-hour limit, the short one with the weekly limits.
+    Dragons,
+    /// The app icon's tile fills up behind the cut-out dragons.
+    Tile,
+    /// A border around the dragons closes at 100%.
+    Border,
+}
+
+impl Style {
+    pub fn parse(s: &str) -> Style {
+        STYLES.iter().find(|(name, _)| *name == s).unwrap_or(&STYLES[0]).1
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconState {
@@ -13,15 +33,34 @@ pub enum IconState {
     Ok,
     Warn,
     Hot,
-    /// The last sync failed: a gray ring with a red "!".
+    /// The last sync failed: a gray logo with a red dot.
     SyncError,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IconChoice {
     pub state: IconState,
-    /// 0 to 1: the highest usage across all accounts.
-    pub fraction: f32,
+    /// 0 to 1: the highest 5-hour usage across all accounts.
+    pub five_hour: f32,
+    /// 0 to 1: the highest usage of every other limit (7-day, per model) across all accounts.
+    pub week: f32,
+}
+
+impl IconChoice {
+    /// macOS recolors a calm icon to fit the menu bar, which needs an icon without colors of its own.
+    pub fn is_template(&self) -> bool {
+        cfg!(target_os = "macos") && matches!(self.state, IconState::Idle | IconState::Ok)
+    }
+
+    pub fn tooltip(&self) -> String {
+        let pct = |f: f32| (f * 100.0).round() as i64;
+        let use_line = format!("highest use: 5-hour {}%, weekly {}%", pct(self.five_hour), pct(self.week));
+        match self.state {
+            IconState::Idle => "Lydra · no usage data yet".into(),
+            IconState::SyncError => format!("Lydra · sync failed · {use_line}"),
+            _ => format!("Lydra · {use_line}"),
+        }
+    }
 }
 
 pub fn choose(sync_error: bool, accounts: &[AccountStatus]) -> IconChoice {
@@ -30,107 +69,147 @@ pub fn choose(sync_error: bool, accounts: &[AccountStatus]) -> IconChoice {
         .filter(|a| a.state == "ok")
         .flat_map(|a| &a.limits)
         .collect();
-    let fraction = rows
-        .iter()
-        .map(|r| (r.pct as f32 / 100.0).clamp(0.0, 1.0))
-        .fold(0.0, f32::max);
-    let worst = worst_alert(rows.iter().copied());
+    let highest = |five: bool| {
+        rows.iter()
+            .filter(|r| (r.kind == "five_hour") == five)
+            .map(|r| (r.pct as f32 / 100.0).clamp(0.0, 1.0))
+            .fold(0.0, f32::max)
+    };
     let state = if sync_error {
         IconState::SyncError
     } else if rows.is_empty() {
         IconState::Idle
     } else {
-        match worst {
+        match worst_alert(rows.iter().copied()) {
             Some(Alert::Hot) => IconState::Hot,
             Some(Alert::Warn) => IconState::Warn,
             None => IconState::Ok,
         }
     };
-    IconChoice { state, fraction }
+    IconChoice { state, five_hour: highest(true), week: highest(false) }
 }
 
-const COLOR_OK: [u8; 3] = [0x1a, 0x9c, 0x61];
-const COLOR_WARN: [u8; 3] = [0xf2, 0x79, 0x2b];
-const COLOR_HOT: [u8; 3] = [0xe0, 0x31, 0x31];
-const COLOR_GRAY: [u8; 3] = [0x8b, 0x93, 0xa3];
-
-/// The menu dot's color: the same palette as the ring, so the two never drift.
-pub fn dot_rgb(dot: Dot) -> [u8; 3] {
-    match dot {
-        Dot::Ok => COLOR_OK,
-        Dot::Warn => COLOR_WARN,
-        Dot::Hot => COLOR_HOT,
-        Dot::Unknown => COLOR_GRAY,
-    }
-}
-
-const CENTER: f32 = 22.0;
-const RADIUS: f32 = 16.0;
-const HALF_WIDTH: f32 = 2.2;
-/// Samples per pixel side, for smooth edges.
-const SS: u32 = 4;
+const COLOR_OK: &str = "#1a9c61";
+const COLOR_WARN: &str = "#f2792b";
+const COLOR_HOT: &str = "#e03131";
+const COLOR_GRAY: &str = "#8b93a3";
+/// Opacity of the part that is not filled yet.
+const EMPTY: f32 = 0.3;
 /// Below this a non-zero usage would not be visible.
-const MIN_ARC: f32 = 0.03;
+const MIN_LEVEL: f32 = 0.06;
 
-/// RGBA pixels, `SIZE` by `SIZE`.
-pub fn render(choice: IconChoice) -> Vec<u8> {
-    let (rgb, track) = match choice.state {
-        IconState::Idle => (COLOR_GRAY, 0.6),
-        IconState::Ok => (COLOR_OK, 0.28),
-        IconState::Warn => (COLOR_WARN, 0.28),
-        IconState::Hot => (COLOR_HOT, 0.28),
-        IconState::SyncError => (COLOR_GRAY, 0.28),
-    };
-    let fraction = match choice.fraction {
-        f if f <= 0.0 => 0.0,
-        f => f.clamp(MIN_ARC, 1.0),
-    };
-    let bang = choice.state == IconState::SyncError;
-    let mut out = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            // Ring coverage and bang coverage are tallied apart: the bang keeps its own color.
-            let (mut ring, mut mark) = (0.0f32, 0u32);
-            for sy in 0..SS {
-                for sx in 0..SS {
-                    let px = x as f32 + (sx as f32 + 0.5) / SS as f32;
-                    let py = y as f32 + (sy as f32 + 0.5) / SS as f32;
-                    let (dx, dy) = (px - CENTER, py - CENTER);
-                    if ((dx * dx + dy * dy).sqrt() - RADIUS).abs() <= HALF_WIDTH {
-                        // Clockwise from the top.
-                        let turn =
-                            dx.atan2(-dy).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
-                        ring += if turn <= fraction { 1.0 } else { track };
-                    } else if bang && in_bang(px, py) {
-                        mark += 1;
-                    }
-                }
-            }
-            let n = (SS * SS) as f32;
-            let (ring_a, mark_a) = (ring / n, mark as f32 / n);
-            let a = ring_a + mark_a;
-            let color = if a > 0.0 {
-                let mix = |i: usize| (rgb[i] as f32 * ring_a + COLOR_HOT[i] as f32 * mark_a) / a;
-                [mix(0), mix(1), mix(2)]
-            } else {
-                [0.0; 3]
-            };
-            out.extend([
-                color[0].round() as u8,
-                color[1].round() as u8,
-                color[2].round() as u8,
-            ]);
-            out.push((a * 255.0).round() as u8);
-        }
-    }
-    out
+/// The shapes of the app icon, on its 240 grid.
+const LOGO: &str = include_str!("../../public/lydra-app-icon.svg");
+
+/// The `d` of the logo path with this id.
+fn shape(id: &str) -> &'static str {
+    let key = format!("id=\"{id}\" d=\"");
+    let at = LOGO.find(&key).expect("the app icon names its shapes") + key.len();
+    &LOGO[at..at + LOGO[at..].find('"').expect("a closed path")]
 }
 
-/// The "!": a bar and a dot, in the middle of the ring.
-fn in_bang(x: f32, y: f32) -> bool {
-    let bar = (20.4..=23.6).contains(&x) && (13.0..=25.0).contains(&y);
-    let dot = (x - 22.0).powi(2) + (y - 30.5).powi(2) <= 2.1 * 2.1;
-    bar || dot
+fn path(id: &str) -> String {
+    format!(r#"<path fill-rule="evenodd" d="{}"/>"#, shape(id))
+}
+
+/// `body` in full from the bottom up to `level`, and faint above it. `top` and `bottom` are its edges on the grid.
+fn filled(id: &str, body: &str, level: f32, top: f32, bottom: f32) -> String {
+    let level = if level <= 0.0 { 0.0 } else { level.clamp(MIN_LEVEL, 1.0) };
+    let y = bottom - (bottom - top) * level;
+    format!(
+        r#"<g opacity="{EMPTY}">{body}</g><clipPath id="{id}"><rect x="-20" y="{y}" width="280" height="{}"/></clipPath><g clip-path="url(#{id})">{body}</g>"#,
+        bottom - y
+    )
+}
+
+/// The icon as SVG. A template or a preview uses only its opacity.
+pub fn svg(style: Style, c: IconChoice) -> String {
+    let color = match c.state {
+        _ if c.is_template() => "#000000",
+        IconState::Ok => COLOR_OK,
+        IconState::Warn => COLOR_WARN,
+        IconState::Hot => COLOR_HOT,
+        IconState::Idle | IconState::SyncError => COLOR_GRAY,
+    };
+    let all = [path("tall"), path("short"), path("wave")].concat();
+    // Without a reading there is no gauge: the whole icon in one half tone, so it does not read as 0% used.
+    let idle = c.state == IconState::Idle;
+    let (five_hour, week) = if idle { (1.0, 1.0) } else { (c.five_hour, c.week) };
+    let highest = five_hour.max(week);
+    // (body, pixels wide, view box): the logo is 17.5 pt high, the tile and the border 18 pt.
+    let (body, w, view) = match style {
+        Style::Dragons => (
+            path("wave") + &filled("t", &path("tall"), five_hour, 31.0, 168.0) + &filled("s", &path("short"), week, 92.0, 168.0),
+            46,
+            "-4.2 -0.7 252.4 241.4",
+        ),
+        Style::Tile => (
+            format!(
+                r##"<mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="240" height="240"><rect width="240" height="240" fill="#fff"/><g fill="#000">{all}</g></mask><g mask="url(#m)">{}</g>"##,
+                filled("t", r#"<rect width="240" height="240" rx="66"/>"#, highest, 0.0, 240.0)
+            ),
+            SIZE,
+            "-26.7 -26.7 293.4 293.4",
+        ),
+        Style::Border => {
+            // Clockwise from the top; its length is 4 straight sides of 86 and a circle of radius 66.
+            let line = "M120 11 H163 A66 66 0 0 1 229 77 V163 A66 66 0 0 1 163 229 H77 A66 66 0 0 1 11 163 V77 A66 66 0 0 1 77 11 Z";
+            let len = 4.0 * 86.0 + std::f32::consts::TAU * 66.0;
+            let on = if highest <= 0.0 { 0.0 } else { highest.max(MIN_LEVEL) * len };
+            let stroke = format!(r#"<path d="{line}" fill="none" stroke="{color}" stroke-width="22""#);
+            (
+                format!(
+                    r#"{stroke} opacity="{EMPTY}"/>{}<g transform="translate(120 122) scale(.7) translate(-122 -120)">{all}</g>"#,
+                    if on > 0.0 { format!(r#"{stroke} stroke-dasharray="{on} {}"/>"#, len + 1.0) } else { String::new() }
+                ),
+                SIZE,
+                "-26.7 -26.7 293.4 293.4",
+            )
+        }
+    };
+    let body = if idle {
+        format!(r#"<g opacity="0.5">{body}</g>"#)
+    } else if c.state == IconState::SyncError {
+        format!(
+            r##"<mask id="b" maskUnits="userSpaceOnUse" x="-30" y="-30" width="300" height="300"><rect x="-30" y="-30" width="300" height="300" fill="#fff"/><circle cx="38" cy="50" r="52" fill="#000"/></mask><g mask="url(#b)">{body}</g><circle cx="38" cy="50" r="36" fill="{COLOR_HOT}"/>"##
+        )
+    } else {
+        body
+    };
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{SIZE}" viewBox="{view}" fill="{color}">{body}</svg>"#)
+}
+
+/// One account's usage in the menu: a ring that fills clockwise from the top.
+pub fn ring_svg(dot: Dot, pct: u8) -> String {
+    let (color, track) = match dot {
+        Dot::Ok => (COLOR_OK, EMPTY),
+        Dot::Warn => (COLOR_WARN, EMPTY),
+        Dot::Hot => (COLOR_HOT, EMPTY),
+        Dot::Unknown => (COLOR_GRAY, 0.6),
+    };
+    let len = std::f32::consts::TAU * 15.0;
+    let on = if pct == 0 { 0.0 } else { (pct as f32 / 100.0).clamp(MIN_LEVEL, 1.0) * len };
+    let circle = format!(r#"<circle cx="22" cy="22" r="15" fill="none" stroke="{color}" stroke-width="5""#);
+    let arc = if on > 0.0 { format!(r#"{circle} stroke-dasharray="{on} {}" transform="rotate(-90 22 22)"/>"#, len + 1.0) } else { String::new() };
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{SIZE}" height="{SIZE}">{circle} opacity="{track}"/>{arc}</svg>"#)
+}
+
+/// RGBA pixels with their width and height.
+pub fn render(svg: &str) -> (Vec<u8>, u32, u32) {
+    use resvg::{tiny_skia, usvg};
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default()).expect("the icon is valid SVG");
+    let (w, h) = (tree.size().width() as u32, tree.size().height() as u32);
+    let mut px = tiny_skia::Pixmap::new(w, h).expect("the icon has a size");
+    resvg::render(&tree, tiny_skia::Transform::identity(), &mut px.as_mut());
+    let rgba = px
+        .pixels()
+        .iter()
+        .flat_map(|p| {
+            let c = p.demultiply();
+            [c.red(), c.green(), c.blue(), c.alpha()]
+        })
+        .collect();
+    (rgba, w, h)
 }
 
 #[cfg(test)]
@@ -179,27 +258,6 @@ mod tests {
         }
     }
 
-    fn px(img: &[u8], x: u32, y: u32) -> [u8; 4] {
-        let i = ((y * SIZE + x) * 4) as usize;
-        [img[i], img[i + 1], img[i + 2], img[i + 3]]
-    }
-
-    #[test]
-    fn menu_dots_use_the_ring_colors() {
-        let ring = |state| {
-            let img = render(IconChoice {
-                state,
-                fraction: 1.0,
-            });
-            let p = px(&img, 22, 6);
-            [p[0], p[1], p[2]]
-        };
-        assert_eq!(dot_rgb(Dot::Ok), ring(IconState::Ok));
-        assert_eq!(dot_rgb(Dot::Warn), ring(IconState::Warn));
-        assert_eq!(dot_rgb(Dot::Hot), ring(IconState::Hot));
-        assert_eq!(dot_rgb(Dot::Unknown), ring(IconState::Idle));
-    }
-
     #[test]
     fn no_readable_usage_is_idle() {
         assert_eq!(choose(false, &[]).state, IconState::Idle);
@@ -209,19 +267,21 @@ mod tests {
             choose(false, &[a, b]),
             IconChoice {
                 state: IconState::Idle,
-                fraction: 0.0
+                five_hour: 0.0,
+                week: 0.0
             }
         );
     }
 
     #[test]
-    fn the_ring_shows_the_highest_usage_and_the_worst_alert() {
+    fn each_dragon_shows_its_highest_limit_and_the_color_the_worst_alert() {
         let a = acct("ok", vec![row(22, None)]);
         assert_eq!(
             choose(false, std::slice::from_ref(&a)),
             IconChoice {
                 state: IconState::Ok,
-                fraction: 0.22
+                five_hour: 0.22,
+                week: 0.0
             }
         );
         let b = acct("ok", vec![row(10, None), row(64, Some(Alert::Warn))]);
@@ -231,102 +291,36 @@ mod tests {
             IconState::Warn
         );
         let all = choose(false, &[a, b, c]);
-        assert_eq!((all.state, all.fraction), (IconState::Hot, 0.9));
+        assert_eq!((all.state, all.five_hour), (IconState::Hot, 0.9));
+        let mut fable = row(64, None);
+        fable.kind = "seven_day_fable".into();
+        assert_eq!(choose(false, &[acct("ok", vec![row(10, None), fable])]).week, 0.64);
     }
 
     #[test]
     fn a_sync_error_wins_and_keeps_the_usage() {
         let a = acct("ok", vec![row(90, Some(Alert::Hot))]);
         let c = choose(true, &[a]);
-        assert_eq!((c.state, c.fraction), (IconState::SyncError, 0.9));
+        assert_eq!((c.state, c.five_hour), (IconState::SyncError, 0.9));
     }
 
+    /// Every style must draw every state: a shape the app icon lost, or SVG the library rejects, panics here.
     #[test]
-    fn usage_over_100_is_a_full_ring() {
-        let a = acct("ok", vec![row(130, Some(Alert::Hot))]);
-        assert_eq!(choose(false, &[a]).fraction, 1.0);
-    }
-
-    #[test]
-    fn icons_are_44px_with_transparent_corners() {
-        for state in [
-            IconState::Idle,
-            IconState::Ok,
-            IconState::Warn,
-            IconState::Hot,
-            IconState::SyncError,
-        ] {
-            let img = render(IconChoice {
-                state,
-                fraction: 0.5,
-            });
-            assert_eq!(img.len(), (SIZE * SIZE * 4) as usize);
-            assert_eq!(px(&img, 0, 0)[3], 0);
-            assert_eq!(px(&img, SIZE - 1, SIZE - 1)[3], 0);
-        }
-    }
-
-    #[test]
-    fn the_arc_fills_clockwise_from_the_top() {
-        let img = render(IconChoice {
-            state: IconState::Ok,
-            fraction: 0.5,
-        });
-        // Ring radius 16 around (22, 22): the top (22, 6) and the right (38, 22) are filled, the left (6, 22) is only the track.
-        let top = px(&img, 22, 6);
-        let right = px(&img, 38, 22);
-        let left = px(&img, 6, 22);
-        assert_eq!(&top[..3], &[0x1a, 0x9c, 0x61]);
-        assert_eq!(top[3], 255);
-        assert_eq!(right[3], 255);
-        assert!(left[3] > 0 && left[3] < 150, "track alpha {}", left[3]);
-    }
-
-    #[test]
-    fn a_full_ring_has_no_track_gap() {
-        let img = render(IconChoice {
-            state: IconState::Hot,
-            fraction: 1.0,
-        });
-        assert_eq!(px(&img, 6, 22)[3], 255);
-        assert_eq!(&px(&img, 6, 22)[..3], &[0xe0, 0x31, 0x31]);
-    }
-
-    #[test]
-    fn the_centre_is_hollow_except_for_the_error_bang() {
-        let ok = render(IconChoice {
-            state: IconState::Ok,
-            fraction: 0.5,
-        });
-        assert_eq!(px(&ok, 22, 18)[3], 0);
-        let err = render(IconChoice {
-            state: IconState::SyncError,
-            fraction: 0.5,
-        });
-        assert_eq!(px(&err, 22, 18)[3], 255);
-        assert_eq!(&px(&err, 22, 18)[..3], &[0xe0, 0x31, 0x31]);
-    }
-
-    #[test]
-    fn every_state_looks_different() {
-        let imgs: Vec<_> = [
-            IconState::Idle,
-            IconState::Ok,
-            IconState::Warn,
-            IconState::Hot,
-            IconState::SyncError,
-        ]
-        .map(|state| {
-            render(IconChoice {
-                state,
-                fraction: 0.5,
-            })
-        })
-        .into();
-        for i in 0..imgs.len() {
-            for j in i + 1..imgs.len() {
-                assert_ne!(imgs[i], imgs[j], "{i} vs {j}");
+    fn every_style_draws_every_state_and_shows_the_level() {
+        for (_, style) in STYLES {
+            let draw = |state, f| render(&svg(style, IconChoice { state, five_hour: f, week: f })).0;
+            let imgs: Vec<_> = [IconState::Idle, IconState::Ok, IconState::Warn, IconState::Hot, IconState::SyncError].map(|s| draw(s, 0.0)).into();
+            for (i, img) in imgs.iter().enumerate() {
+                assert!(img.chunks(4).any(|p| p[3] > 60), "{style:?} {i} is empty");
+                assert_eq!(img[3], 0, "transparent corner");
+                assert!(imgs[i + 1..].iter().all(|o| o != img), "{style:?} {i} looks like another state");
             }
+            let ink = |f| draw(IconState::Ok, f).chunks(4).map(|p| p[3] as u64).sum::<u64>();
+            assert!(ink(0.0) < ink(0.1) && ink(0.1) < ink(0.5) && ink(0.5) < ink(1.0), "{style:?} fills up");
+        }
+        for dot in [Dot::Ok, Dot::Warn, Dot::Hot, Dot::Unknown] {
+            let ink = |pct| render(&ring_svg(dot, pct)).0.chunks(4).map(|p| p[3] as u64).sum::<u64>();
+            assert!(0 < ink(0) && ink(0) < ink(100), "{dot:?} ring fills up");
         }
     }
 }

@@ -236,6 +236,21 @@ button, input, select { font: inherit; color: inherit; }
 .row select {
   height: 24px; padding: 0 6px; background: var(--btn-bg); border: 1px solid var(--btn-edge); border-radius: var(--btn-radius);
 }
+/* The hint gets its own line, so a pick never changes the row's height. */
+.row.wrap { flex-wrap: wrap; row-gap: var(--s2); }
+.row.wrap > .hint { flex-basis: 100%; }
+.tray-pick { position: relative; }
+.tray-pick > .btn { height: 36px; gap: 10px; padding: 0 10px 0 12px; }
+.tray-strip { display: flex; align-items: center; gap: 8px; }
+.tray-strip > * { width: 23px; height: 22px; object-fit: contain; }
+.tray-strip > i { background: currentColor; mask: center / contain no-repeat; }
+.tray-menu {
+  position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; padding: 4px;
+  background: light-dark(#ffffff, #323230); border: 1px solid var(--btn-edge); border-radius: 8px;
+  box-shadow: light-dark(0 8px 24px rgba(0, 0, 0, 0.14), 0 8px 24px rgba(0, 0, 0, 0.45));
+}
+.tray-menu .mm-item { grid-template-columns: 16px minmax(max-content, 1fr) auto; min-height: 36px; }
+.tray-menu .mm-label { padding-right: var(--s3); }
 .row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--focus); }
 
 .tasks { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s1); margin-left: -10px; }

@@ -12,7 +12,8 @@ Lydra is a tray app for macOS, Windows and Linux. It runs several Claude desktop
 - Lets you give each account a color and a label.
 - Lists each account's scheduled tasks (read only) and warns when one would run twice or never.
 - Collects notifications from your scripts and agents, and runs background jobs, on this Mac and on your other machines (macOS, see "Background hub").
-- Lives in the tray. The menu bar shows the number of unread notifications. The menu lists your accounts, a "Sync now" item (when a sync group has 2 or more accounts), "Restart all Claude windows" (macOS) and "Quit".
+- Lives in the tray. The icon fills up with the highest usage of your accounts. It turns orange as a warning and red when a limit is nearly full. A red dot means that the last sync failed.
+- The menu bar shows the number of unread notifications next to the icon (macOS). The menu lists your accounts with their usage, "Sync Now" (when a sync group has 2 or more accounts), "Restart All Claude Windows" (macOS), "Settings…" and "Quit Lydra".
 
 Sync is macOS only for now. Windows and Linux builds run with sync off until Claude's folders and launch behavior are confirmed there.
 
@@ -52,6 +53,7 @@ sudo apt install ./Lydra_*_Linux_x64.deb
 - **Sign in**: quit your other Claude windows first. The sign-in can open in another account.
 - **Settings**: click the gear button in the window.
   - Show in Dock (macOS): off keeps Lydra in the menu bar only.
+  - Menu bar icon ("Tray icon" on Windows and Linux): "Two dragons" shows the 5-hour limit in the tall dragon and the weekly limits in the short one. "App tile" and "Border" show the highest limit.
   - Open at login: Lydra starts hidden in the tray.
   - Install updates automatically.
   - Sync every: how often accounts sync. It applies once 2 accounts share a sync group.

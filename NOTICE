@@ -6,4 +6,11 @@ Licensed under the MIT License. See LICENSE.
 Third-party code
 ----------------
 
-None yet. Each entry names the project, its license and the files that use it.
+Each entry names the project, its license and the files that use it.
+
+- tiny-skia and tiny-skia-path. BSD 3-Clause. Copyright (c) 2011 Google Inc.,
+  Copyright (c) 2020 Yevhenii Reizner. Used by src-tauri/src/tray_icon.rs
+  through resvg and usvg (Apache 2.0 or MIT).
+- arrayref. BSD 2-Clause. Copyright (c) 2015 David Roundy. Used by tiny-skia.
+- lucide-react. ISC. Copyright (c) Lucide Icons and Contributors. Used by
+  src/components/icons.tsx.

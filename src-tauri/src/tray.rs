@@ -2,8 +2,8 @@
 //! Mirrors Qanary `tray.rs`: runtime-drawn icon, left click shows and focuses the window (closing it hides it), menu changes go to the main thread
 //! without waiting (a worker that waited while holding a lock could deadlock a menu click).
 use crate::state::AppState;
-use crate::tray_icon::{self, IconChoice, SIZE};
-use crate::tray_menu::{self, Dot, Entry};
+use crate::tray_icon::{self, Style};
+use crate::tray_menu::{self, Entry};
 use tauri::{
     image::Image,
     menu::{IconMenuItem, Menu, MenuItem, PredefinedMenuItem},
@@ -23,22 +23,9 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
-fn icon_image(choice: IconChoice) -> Image<'static> {
-    Image::new_owned(tray_icon::render(choice), SIZE, SIZE)
-}
-
-/// A filled circle in the icon palette, for the account rows.
-fn dot_image(dot: Dot) -> Image<'static> {
-    let rgb = tray_icon::dot_rgb(dot);
-    let mut px = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let d = ((x as f32 + 0.5 - 22.0).powi(2) + (y as f32 + 0.5 - 22.0).powi(2)).sqrt();
-            let a = (16.0 - d + 0.5).clamp(0.0, 1.0);
-            px.extend([rgb[0], rgb[1], rgb[2], (a * 255.0) as u8]);
-        }
-    }
-    Image::new_owned(px, SIZE, SIZE)
+fn image(svg: &str) -> Image<'static> {
+    let (px, w, h) = tray_icon::render(svg);
+    Image::new_owned(px, w, h)
 }
 
 fn build_menu(app: &AppHandle, entries: &[Entry]) -> tauri::Result<Menu<tauri::Wry>> {
@@ -50,13 +37,13 @@ fn build_menu(app: &AppHandle, entries: &[Entry]) -> tauri::Result<Menu<tauri::W
                 id,
                 label,
                 enabled,
-                dot: Some(d),
+                ring: Some((dot, pct)),
             } => menu.append(&IconMenuItem::with_id(
                 app,
                 id,
                 label,
                 *enabled,
-                Some(dot_image(*d)),
+                Some(image(&tray_icon::ring_svg(*dot, *pct))),
                 None::<&str>,
             )?)?,
             Entry::Item {
@@ -72,8 +59,12 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         app,
         &tray_menu::model(&[], &None, false, false, &tray_menu::time_label),
     )?;
-    TrayIconBuilder::with_id("main")
-        .icon(icon_image(tray_icon::choose(false, &[])))
+    let choice = tray_icon::choose(false, &[]);
+    let style = Style::parse(&app.state::<AppState>().settings.lock().unwrap().tray_icon);
+    let icon = image(&tray_icon::svg(style, choice));
+    let tray = TrayIconBuilder::with_id("main").tooltip(choice.tooltip());
+    let tray = if choice.is_template() { tray.icon_templated(icon) } else { tray.icon(icon) };
+    tray
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
@@ -155,18 +146,21 @@ pub fn refresh_with(app: &AppHandle, accounts: &[crate::claude::status::AccountS
     let last = state.runner.last();
     let syncing = state.runner.is_running();
     let choice = tray_icon::choose(last.as_ref().is_some_and(|l| !l.ok), accounts);
+    let style = Style::parse(&state.settings.lock().unwrap().tray_icon);
     let entries = tray_menu::model(accounts, &last, syncing, state.sync_active(), &tray_menu::time_label);
     {
         let mut shown = state.last_tray.lock().unwrap();
-        if shown.as_ref() == Some(&(choice, entries.clone())) {
+        if shown.as_ref() == Some(&(style, choice, entries.clone())) {
             return;
         }
-        *shown = Some((choice, entries.clone()));
+        *shown = Some((style, choice, entries.clone()));
     }
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(tray) = handle.tray_by_id("main") {
-            let _ = tray.set_icon(Some(icon_image(choice)));
+            let icon = Some(image(&tray_icon::svg(style, choice)));
+            let _ = if choice.is_template() { tray.set_icon_templated(icon) } else { tray.set_icon(icon) };
+            let _ = tray.set_tooltip(Some(choice.tooltip()));
             if let Ok(menu) = build_menu(&handle, &entries) {
                 let _ = tray.set_menu(Some(menu));
             }

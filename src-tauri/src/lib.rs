@@ -126,6 +126,7 @@ pub fn run() {
             commands::get_status,
             commands::get_settings,
             commands::update_settings,
+            commands::tray_icons,
             commands::sync_now,
             commands::open_account,
             commands::restart_all_claude,

@@ -101,10 +101,16 @@ export interface Settings {
   autoUpdate: boolean;
   syncIntervalSecs: number;
   logTimeFormat: LogTimeFormat;
+  trayIcon: TrayIcon;
 }
 
 /** settings.rs `LOG_TIME_FORMATS`. */
 export type LogTimeFormat = "day" | "iso" | "time";
+
+/** tray_icon.rs `STYLES`. */
+export type TrayIcon = "dragons" | "tile" | "border";
+/** Each style in its states. A `template` picture has no color of its own. */
+export type TrayPictures = Record<TrayIcon, { svg: string; template: boolean }[]>;
 
 export type SettingsPatch = Partial<Omit<Settings, "schemaVersion">>;
 

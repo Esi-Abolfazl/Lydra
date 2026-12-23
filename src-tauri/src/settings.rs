@@ -29,6 +29,8 @@ pub struct Settings {
     pub adopted_labels: Vec<String>,
     /// How job log stamps show: `day` ("20 Dec 10:15:04"), `iso` ("2026-12-20 10:15:04") or `time` ("10:15:04").
     pub log_time_format: String,
+    /// Which tray icon to draw, one of `tray_icon::STYLES`.
+    pub tray_icon: String,
 }
 
 pub const LOG_TIME_FORMATS: [&str; 3] = ["day", "iso", "time"];
@@ -46,6 +48,7 @@ impl Default for Settings {
             read_ids: Default::default(),
             adopted_labels: vec![],
             log_time_format: "day".into(),
+            tray_icon: crate::tray_icon::STYLES[0].0.into(),
         }
     }
 }
@@ -59,6 +62,7 @@ pub struct SettingsPatch {
     pub auto_update: Option<bool>,
     pub sync_interval_secs: Option<u64>,
     pub log_time_format: Option<String>,
+    pub tray_icon: Option<String>,
 }
 
 impl Settings {
@@ -78,6 +82,9 @@ impl Settings {
         if let Some(v) = p.log_time_format {
             self.log_time_format = v;
         }
+        if let Some(v) = p.tray_icon {
+            self.tray_icon = v;
+        }
         self.normalize();
     }
 
@@ -85,6 +92,9 @@ impl Settings {
         self.sync_interval_secs = self.sync_interval_secs.clamp(MIN_SYNC_SECS, MAX_SYNC_SECS);
         if !LOG_TIME_FORMATS.contains(&self.log_time_format.as_str()) {
             self.log_time_format = "day".into();
+        }
+        if !crate::tray_icon::STYLES.iter().any(|(name, _)| *name == self.tray_icon) {
+            self.tray_icon = crate::tray_icon::STYLES[0].0.into();
         }
     }
 }
@@ -247,6 +257,7 @@ mod tests {
             auto_update: Some(false),
             sync_interval_secs: Some(300),
             log_time_format: Some("iso".into()),
+            tray_icon: Some("tile".into()),
         });
         save(&p, &s).unwrap();
         let (back, existed, warn) = load(&p);
@@ -291,9 +302,10 @@ mod tests {
         assert_eq!(s.sync_interval_secs, MAX_SYNC_SECS);
         s.apply(SettingsPatch {
             log_time_format: Some("bogus".into()),
+            tray_icon: Some("bogus".into()),
             ..Default::default()
         });
-        assert_eq!(s.log_time_format, "day");
+        assert_eq!((s.log_time_format.as_str(), s.tray_icon.as_str()), ("day", "dragons"));
     }
 
     #[test]

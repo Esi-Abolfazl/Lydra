@@ -30,7 +30,7 @@ pub struct AppState {
     pub accounts_lock: Mutex<()>,
     /// Accounts with an Open in progress.
     pub opening: crate::open::InFlight,
-    pub last_tray: Mutex<Option<(crate::tray_icon::IconChoice, Vec<crate::tray_menu::Entry>)>>,
+    pub last_tray: Mutex<Option<(crate::tray_icon::Style, crate::tray_icon::IconChoice, Vec<crate::tray_menu::Entry>)>>,
 }
 
 /// Wakes the scheduler thread: "sync now" or "the interval changed".

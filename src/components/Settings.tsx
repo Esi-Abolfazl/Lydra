@@ -2,6 +2,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { useEffect, useState } from "react";
 import type { UpdatePhase } from "../update";
 import type { LogTimeFormat, Settings as S, SettingsPatch } from "../types";
+import TrayIconPicker from "./TrayIconPicker";
 
 /** The update state App owns; Settings only renders it. */
 export interface Updater {
@@ -107,6 +108,7 @@ export default function Settings({ settings, os, syncEnabled, syncActive, loginA
   return (
     <div className="settings">
       {os === "macos" && toggle("dock", "Show in Dock", "Off keeps Lydra in the menu bar only.", "showInDock")}
+      <TrayIconPicker label={os === "macos" ? "Menu bar icon" : "Tray icon"} value={s.trayIcon} onPick={(v) => void save({ trayIcon: v })} />
       {toggle(
         "login",
         "Open at login",

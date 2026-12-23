@@ -134,6 +134,7 @@ pub fn update_settings(
     patch: SettingsPatch,
 ) -> Result<Settings, String> {
     let dock_changed = patch.show_in_dock.is_some();
+    let icon_changed = patch.tray_icon.is_some();
     let action = settings::login_action(false, false, cfg!(debug_assertions), patch.open_at_login);
     let saved = {
         let mut s = state.settings.lock().unwrap();
@@ -146,11 +147,40 @@ pub fn update_settings(
     };
     apply_dock(&app, &saved);
     state.request_reschedule();
+    if icon_changed {
+        // Off the main thread: it reads files and the process table.
+        let app = app.clone();
+        std::thread::spawn(move || crate::tray::refresh(&app));
+    }
     if dock_changed {
         // Switching the Dock policy drops focus: bring the window back so the tray icon stays reachable.
         crate::tray::show_main(&app);
     }
     Ok(saved)
+}
+
+#[derive(serde::Serialize)]
+pub struct TrayPicture {
+    svg: String,
+    template: bool,
+}
+
+/// The tray icon styles for Settings, drawn by the same code as the tray. Each comes in its states: calm, warning,
+/// nearly full, sync failed.
+#[tauri::command]
+pub fn tray_icons() -> std::collections::HashMap<&'static str, Vec<TrayPicture>> {
+    use crate::tray_icon::{svg, IconChoice, IconState, STYLES};
+    let states = [(IconState::Ok, 0.45, 0.3), (IconState::Warn, 0.7, 0.45), (IconState::Hot, 0.92, 0.6), (IconState::SyncError, 0.45, 0.3)];
+    let draw = |style| {
+        states
+            .iter()
+            .map(|&(state, five_hour, week)| {
+                let c = IconChoice { state, five_hour, week };
+                TrayPicture { svg: svg(style, c), template: c.is_template() }
+            })
+            .collect()
+    };
+    STYLES.iter().map(|&(name, style)| (name, draw(style))).collect()
 }
 
 #[tauri::command]

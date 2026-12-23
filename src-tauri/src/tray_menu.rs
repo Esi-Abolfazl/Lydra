@@ -1,5 +1,5 @@
 //! The tray menu as data, so tests can check it without a window. `tray.rs` turns it into native items.
-//! Order: accounts, Open, Sync now, the last sync line, Settings, Quit. Mirrors the launcher's menu.
+//! Order: accounts, Open and Settings, the last sync line with its actions, Quit.
 use crate::claude::limits::{worst_alert, Alert};
 use crate::claude::status::AccountStatus;
 use crate::scheduler::LastSync;
@@ -28,16 +28,21 @@ pub enum Entry {
         id: String,
         label: String,
         enabled: bool,
-        dot: Option<Dot>,
+        /// An account row's usage ring: its color and its highest limit in percent.
+        ring: Option<(Dot, u8)>,
     },
 }
 
-pub fn account_line(a: &AccountStatus) -> (String, Dot) {
+pub fn account_line(a: &AccountStatus) -> (String, (Dot, u8)) {
     let row = |kind: &str| a.limits.iter().find(|l| l.kind == kind);
-    let parts: Vec<String> = [("five_hour", "5h"), ("seven_day", "7d")]
+    let mut parts: Vec<String> = [("five_hour", "5h"), ("seven_day", "7d")]
         .iter()
         .filter_map(|(k, tag)| row(k).map(|l| format!("{tag} {}%", l.pct)))
         .collect();
+    // The ring shows the highest limit. When that is a per-model one, the line names it too.
+    if let Some(l) = a.limits.iter().rev().max_by_key(|l| l.pct).filter(|l| !matches!(l.kind.as_str(), "five_hour" | "seven_day")) {
+        parts.push(format!("{} {}%", l.label.replace("7-day", "7d"), l.pct));
+    }
     let dot = if a.state != "ok" || a.limits.is_empty() {
         Dot::Unknown
     } else {
@@ -54,7 +59,11 @@ pub fn account_line(a: &AccountStatus) -> (String, Dot) {
     } else {
         parts.join(" · ")
     };
-    (format!("{} · {detail}", a.name), dot)
+    let highest = if dot == Dot::Unknown { 0 } else { a.limits.iter().map(|l| l.pct.clamp(0, 100)).max().unwrap_or(0) as u8 };
+    // The window's name for it (format.ts `shownName`): the label, else the name.
+    let name = if a.label.is_empty() { &a.name } else { &a.label };
+    let next = if a.use_next { " · use next" } else { "" };
+    (format!("{name} · {detail}{next}"), (dot, highest))
 }
 
 /// Local clock time of a sync, "14:03". The tray and the window share this text (the backend sends the line).
@@ -86,29 +95,27 @@ pub fn model(
     sync_active: bool,
     time: &dyn Fn(i64) -> String,
 ) -> Vec<Entry> {
-    let item = |id: &str, label: String, enabled: bool, dot: Option<Dot>| Entry::Item {
+    let item = |id: &str, label: String, enabled: bool, ring: Option<(Dot, u8)>| Entry::Item {
         id: id.to_string(),
         label,
         enabled,
-        dot,
+        ring,
     };
     let mut m = vec![];
     for a in accounts {
-        let (label, dot) = account_line(a);
+        let (label, ring) = account_line(a);
         m.push(item(
             &format!("{ID_ACCOUNT_PREFIX}{}", a.id),
             label,
             true,
-            Some(dot),
+            Some(ring),
         ));
     }
     if !accounts.is_empty() {
         m.push(Entry::Separator);
     }
     m.push(item(ID_OPEN, "Open Lydra".into(), true, None));
-    if sync_active {
-        m.push(item(ID_SYNC_NOW, "Sync now".into(), !syncing, None));
-    }
+    m.push(item(ID_SETTINGS, "Settings…".into(), true, None));
     m.push(Entry::Separator);
     m.push(item(
         ID_SYNC_LINE,
@@ -116,18 +123,20 @@ pub fn model(
         false,
         None,
     ));
-    m.push(Entry::Separator);
+    if sync_active {
+        m.push(item(ID_SYNC_NOW, "Sync Now".into(), !syncing, None));
+    }
     // Restart quits Claude windows, which only macOS can do yet (see `system_ops.rs`).
     if cfg!(target_os = "macos") {
         m.push(item(
             ID_RESTART_ALL,
-            "Restart all Claude windows".into(),
+            "Restart All Claude Windows".into(),
             !accounts.is_empty(),
             None,
         ));
     }
-    m.push(item(ID_SETTINGS, "Settings".into(), true, None));
-    m.push(item(ID_QUIT, "Quit".into(), true, None));
+    m.push(Entry::Separator);
+    m.push(item(ID_QUIT, "Quit Lydra".into(), true, None));
     m
 }
 
@@ -209,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn account_lines_show_both_windows_and_the_worst_dot() {
+    fn account_lines_show_both_windows_and_the_worst_ring() {
         let a = acct(
             "work",
             true,
@@ -220,28 +229,34 @@ mod tests {
         );
         assert_eq!(
             account_line(&a),
-            ("WORK · 5h 22% · 7d 64%".into(), Dot::Warn)
+            ("work · 5h 22% · 7d 64%".into(), (Dot::Warn, 64))
         );
-        let b = acct("home", true, vec![row("seven_day", 90, Some(Alert::Hot))]);
-        assert_eq!(account_line(&b), ("HOME · 7d 90%".into(), Dot::Hot));
+        // No label: the row shows the name, like the window.
+        let mut b = acct("home", true, vec![row("seven_day", 90, Some(Alert::Hot))]);
+        (b.label, b.use_next) = (String::new(), true);
+        assert_eq!(account_line(&b), ("HOME · 7d 90% · use next".into(), (Dot::Hot, 90)));
         let c = acct("new", true, vec![row("five_hour", 3, None)]);
-        assert_eq!(account_line(&c).1, Dot::Ok);
+        assert_eq!(account_line(&c).1, (Dot::Ok, 3));
+        let mut fable = row("seven_day_fable", 64, Some(Alert::Warn));
+        fable.label = "Fable 7-day".into();
+        let d = acct("d", true, vec![row("seven_day", 10, None), fable]);
+        assert_eq!(account_line(&d), ("d · 7d 10% · Fable 7d 64%".into(), (Dot::Warn, 64)));
     }
 
     #[test]
     fn an_account_without_data_or_a_sign_in_says_so() {
         assert_eq!(
             account_line(&acct("x", true, vec![])),
-            ("X · no data".into(), Dot::Unknown)
+            ("x · no data".into(), (Dot::Unknown, 0))
         );
         assert_eq!(
             account_line(&acct("x", false, vec![])),
-            ("X · sign in to Claude".into(), Dot::Unknown)
+            ("x · sign in to Claude".into(), (Dot::Unknown, 0))
         );
     }
 
     #[test]
-    fn the_menu_order_is_accounts_open_sync_line_restart_settings_quit() {
+    fn the_menu_order_is_accounts_open_settings_sync_quit() {
         let accts = [acct("a", true, vec![]), acct("b", true, vec![])];
         let m = model(&accts, &last(false), false, true, &t);
         assert_eq!(
@@ -251,11 +266,11 @@ mod tests {
                 "account:b",
                 "-",
                 "open",
-                "sync_now",
+                "settings",
                 "-",
                 "sync_line",
+                "sync_now",
                 "-",
-                "settings",
                 "quit"
             ]
         );
@@ -285,11 +300,11 @@ mod tests {
             ids(&m),
             [
                 "open",
-                "sync_now",
+                "settings",
                 "-",
                 "sync_line",
+                "sync_now",
                 "-",
-                "settings",
                 "quit"
             ]
         );

@@ -5,6 +5,7 @@ vi.mock("./api", () => ({
   getStatus: vi.fn(),
   getSettings: vi.fn(),
   updateSettings: vi.fn(),
+  trayIcons: vi.fn(async () => null),
   syncNow: vi.fn(),
   openAccount: vi.fn(),
   saveFrame: vi.fn(),
@@ -32,7 +33,7 @@ import { HOME, NOW, payload, WORK } from "./test/fixtures";
 import type { SettingsView, StatusPayload } from "./types";
 
 const SETTINGS: SettingsView = {
-  settings: { schemaVersion: 1, showInDock: true, openAtLogin: true, autoUpdate: true, syncIntervalSecs: 120, logTimeFormat: "day" },
+  settings: { schemaVersion: 1, showInDock: true, openAtLogin: true, autoUpdate: true, syncIntervalSecs: 120, logTimeFormat: "day", trayIcon: "dragons" },
   os: "macos",
   loginAvailable: true,
   warning: null,
