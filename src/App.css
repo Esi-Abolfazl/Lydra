@@ -313,13 +313,13 @@ section > .a-list { margin-top: 0; }
 .h-title b { font-weight: 600; overflow-wrap: anywhere; }
 .h-title .t { margin-left: auto; color: var(--dim); font-size: var(--fs-small); white-space: nowrap; }
 .h-title.read b { font-weight: 400; }
-/* Read notices step back: dim title, time and message, and muted status colors. */
-.note[data-read] .h-title b, .note[data-read] .h-msg { color: var(--dim); }
-.note[data-read] .h-title .t, .note[data-read] .h-main > .a-sub { color: color-mix(in srgb, var(--dim) 75%, transparent); }
-.a-item.note[data-read][data-level="error"] { border-left-color: color-mix(in srgb, var(--hot) 45%, transparent); }
-.a-item.note[data-read][data-level="success"] { border-left-color: color-mix(in srgb, light-dark(#1f9d55, #4ade80) 45%, transparent); }
-.a-item.note[data-read][data-level="warning"] { border-left-color: color-mix(in srgb, var(--warn) 45%, transparent); }
-.note[data-read] .note-ico, .note[data-read] .note-tag, .note[data-read] .h-main > .a-sub .hot-text { opacity: 0.55; }
+/* Read notices step back while closed: dim title, time and message, and muted status colors. */
+.note[data-read]:not([data-open]) .h-title b, .note[data-read]:not([data-open]) .h-msg { color: var(--dim); }
+.note[data-read]:not([data-open]) .h-title .t, .note[data-read]:not([data-open]) .h-main > .a-sub { color: color-mix(in srgb, var(--dim) 75%, transparent); }
+.a-item.note[data-read]:not([data-open])[data-level="error"] { border-left-color: color-mix(in srgb, var(--hot) 45%, transparent); }
+.a-item.note[data-read]:not([data-open])[data-level="success"] { border-left-color: color-mix(in srgb, light-dark(#1f9d55, #4ade80) 45%, transparent); }
+.a-item.note[data-read]:not([data-open])[data-level="warning"] { border-left-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.note[data-read]:not([data-open]) .note-ico, .note[data-read]:not([data-open]) .note-tag, .note[data-read]:not([data-open]) .h-main > .a-sub .hot-text { opacity: 0.55; }
 .h-msg { font-size: var(--fs-small); overflow-wrap: anywhere; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .h-msg.all { display: block; }
 .h-more { all: unset; cursor: pointer; justify-self: start; font-size: var(--fs-small); color: var(--focus); border-radius: 3px; }
