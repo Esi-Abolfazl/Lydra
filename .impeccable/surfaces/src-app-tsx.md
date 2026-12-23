@@ -2,7 +2,7 @@
 version: 1
 slug: "src-app-tsx"
 primary_target: "src/App.tsx"
-related_targets: ["src/App.css","src/tokens.css","src/components/AccountCard.tsx","src/components/HubViews.tsx","src/components/HubSetup.tsx","src/components/Channels.tsx","src/components/JobChange.tsx","src/components/Settings.tsx"]
+related_targets: ["src/App.css","src/tokens.css","src/components/Accounts.tsx","src/components/AccountDetails.tsx","src/components/HubViews.tsx","src/components/HubSetup.tsx","src/components/Channels.tsx","src/components/JobChange.tsx","src/components/Settings.tsx"]
 ---
 
 # Lydra app window

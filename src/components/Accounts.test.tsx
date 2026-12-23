@@ -1,9 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import AccountCard, { displayOrder, type Props } from "./AccountCard";
+import { AccountList, displayOrder } from "./Accounts";
+import AccountDetails from "./AccountDetails";
 import type { GroupInfo } from "./MoveTo";
-import { HOME, NOW, WORK } from "../test/fixtures";
+import { HOME, NOW, payload, WORK } from "../test/fixtures";
+import type { AccountStatus } from "../types";
 
 describe("displayOrder", () => {
   it("puts 5-hour, then 7-day, then per-model rows, keeping their order", () => {
@@ -13,51 +15,44 @@ describe("displayOrder", () => {
 });
 
 const noop = () => {};
-const base = {
-  nowMs: NOW,
-  opening: false,
-  onOpen: noop,
-  onSaveFrame: async () => null,
-  onRemove: async () => null,
-  otherRunning: false,
-  groups: [] as GroupInfo[],
-  canMove: false,
-  onSetGroup: async () => null,
-};
 
-/** AccountCard with the open state its parent (App) owns. */
-function Card(p: Partial<Props> & { a: Props["a"] }) {
-  const [open, setOpen] = useState(false);
-  return <AccountCard {...base} open={open} onToggle={() => setOpen((o) => !o)} {...p} />;
+type Props = Partial<React.ComponentProps<typeof AccountDetails>> & { a: AccountStatus };
+
+/** One account's row and details, with the selection its parent (App) owns. */
+function Card({ a, opening = false, openError, onOpen = noop, otherRunning = false, ...p }: Props) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const accounts = otherRunning ? [a, { ...HOME, id: "other", name: "Other", running: true }] : [a];
+  return (
+    <>
+      <AccountList p={payload(accounts)} selected={selected} opening={new Set(opening ? [a.id] : [])} openErrors={openError ? { [a.id]: openError } : {}}
+        onSelect={setSelected} onShow={setSelected} onOpen={onOpen} onEnvironments={async () => null} onRename={async () => null} />
+      <section aria-label="details">
+        <AccountDetails a={a} nowMs={NOW} opening={opening} openError={openError} otherRunning={otherRunning} sessions={0} onSessions={noop} onOpen={onOpen}
+          onSaveFrame={async () => null} onRemove={async () => null} groups={[] as GroupInfo[]} canMove={false} onSetGroup={async () => null} {...p} />
+      </section>
+    </>
+  );
 }
 
 const TASK = { id: "t1", name: "Daily report", enabled: true, kind: "code" as const, lastRunAt: "2026-10-14T11:00:00.000Z", fireAt: null, cron: "0 9 * * *", stale: false };
-/** The row's expand toggle: the first button that reports aria-expanded. */
-const expandToggle = () => screen.getAllByRole("button", { expanded: false })[0];
+const row = (name = "WORK") => screen.getByRole("row", { name: new RegExp(`^${name}(, use next)?$`) });
+const details = () => screen.getByRole("region", { name: "details" });
 const NOTE = "Quit your other Claude windows before you sign in. The sign-in can open in another account.";
 
-describe("AccountCard", () => {
-  it("renders the card from a fixture status", () => {
+describe("Account row and details", () => {
+  it("renders the row and details from a fixture status", () => {
     render(<Card a={WORK} />);
-    expect(screen.getByRole("group", { name: "Work account" })).toBeInTheDocument();
-    expect(screen.getByText("WORK")).toBeInTheDocument();
-    expect(screen.getByText("Max")).toBeInTheDocument();
-    expect(screen.getByText("Updated 4 min ago")).toBeInTheDocument();
-    const open = screen.getByRole("button", { name: "Open Work, 2 new" });
+    expect(row()).toBeInTheDocument();
+    expect(within(row()).getByText("WORK")).toBeInTheDocument();
+    expect(within(row()).getByText("Max")).toBeInTheDocument();
+    expect(within(details()).getByText("Updated 4 min ago")).toBeInTheDocument();
+    const open = within(row()).getByRole("button", { name: "Open WORK, 2 new" });
     expect(within(open).getByText("2")).toBeInTheDocument();
-    // The row toggle opens the details and back; closed details are inert, and the open row drops its mini meters.
-    const toggle = expandToggle();
-    const item = toggle.closest("li")!;
-    const detail = document.getElementById(toggle.getAttribute("aria-controls")!)!;
-    expect(detail).toHaveAttribute("inert");
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(item).toHaveAttribute("data-open");
-    expect(detail).not.toHaveAttribute("inert");
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(item).not.toHaveAttribute("data-open");
-    expect(detail).toHaveAttribute("inert");
+    // A click selects the row; the selected row drops its mini meters (App.css keys on aria-selected).
+    expect(row()).toHaveAttribute("aria-selected", "false");
+    fireEvent.click(row());
+    expect(row()).toHaveAttribute("aria-selected", "true");
+    expect(row()).toHaveAttribute("aria-current", "true");
   });
 
   it("shows a Use next badge only on the chosen account", () => {
@@ -108,43 +103,43 @@ describe("AccountCard", () => {
 
   it("shows an empty line instead of limits when there is no data", () => {
     render(<Card a={HOME} />);
-    expect(screen.getByText("No data yet · open this account once")).toBeInTheDocument();
-    expect(screen.getByText("Home")).toBeInTheDocument();
+    expect(within(row("Home")).getByText("No data yet · open this account once")).toBeInTheDocument();
+    expect(within(details()).getByText("No data yet · open this account once")).toBeInTheDocument();
+    expect(screen.queryByTestId(/^limit-/)).toBeNull();
+    expect(within(row("Home")).getByText("Home")).toBeInTheDocument();
     expect(screen.queryByText(/^Updated/)).toBeNull();
-    expect(screen.getByRole("button", { name: "Open Home" })).toBeInTheDocument();
+    expect(within(row("Home")).getByRole("button", { name: "Open Home" })).toBeInTheDocument();
   });
 
   it("shows an old reading's age as a quiet line, without any warning", () => {
     render(<Card a={{ ...WORK, at: NOW - 3 * 3_600_000 }} />);
-    expect(screen.getByText("Updated 3 h ago")).toBeInTheDocument();
+    expect(within(row()).getByText("Updated 3 h ago")).toBeInTheDocument();
+    expect(within(details()).getByText("Updated 3 h ago")).toBeInTheDocument();
   });
 
   it("an account that is not signed in yet says so on its card", () => {
     render(<Card a={{ ...HOME, resolved: false }} />);
-    expect(screen.getByText("Sign in to this account in Claude")).toBeInTheDocument();
+    expect(within(row("Home")).getByText("Sign in to this account in Claude")).toBeInTheDocument();
+    expect(within(details()).getByText("Sign in to this account in Claude")).toBeInTheDocument();
     expect(screen.queryByText(/No data yet/)).toBeNull();
   });
 
   describe("remove from Lydra", () => {
-    const edit = () => fireEvent.click(expandToggle());
-
     it("asks first, with the folder-stays line, and Keep backs out", () => {
       const onRemove = vi.fn().mockResolvedValue(null);
       render(<Card a={WORK} onRemove={onRemove} />);
-      edit();
-      fireEvent.click(screen.getByRole("button", { name: "Remove from Lydra" }));
+      fireEvent.click(screen.getByRole("button", { name: "Remove from Lydra…" }));
       expect(screen.getByText("Remove WORK from Lydra?")).toBeInTheDocument();
       expect(onRemove).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole("button", { name: "Keep" }));
       expect(screen.queryByText(/Remove WORK from Lydra\?/)).toBeNull();
-      expect(screen.getByRole("button", { name: "Remove from Lydra" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Remove from Lydra…" })).toBeInTheDocument();
     });
 
     it("removes only after the confirm", async () => {
       const onRemove = vi.fn().mockResolvedValue(null);
       render(<Card a={WORK} onRemove={onRemove} />);
-      edit();
-      fireEvent.click(screen.getByRole("button", { name: "Remove from Lydra" }));
+      fireEvent.click(screen.getByRole("button", { name: "Remove from Lydra…" }));
       fireEvent.click(screen.getByRole("button", { name: "Remove" }));
       await waitFor(() => expect(onRemove).toHaveBeenCalledWith("work", false));
     });
@@ -152,46 +147,42 @@ describe("AccountCard", () => {
     it("shows the backend's reason when the removal fails", async () => {
       const onRemove = vi.fn().mockResolvedValue("A sync is running. Try again in a moment.");
       render(<Card a={WORK} onRemove={onRemove} />);
-      edit();
-      fireEvent.click(screen.getByRole("button", { name: "Remove from Lydra" }));
+      fireEvent.click(screen.getByRole("button", { name: "Remove from Lydra…" }));
       fireEvent.click(screen.getByRole("button", { name: "Remove" }));
       expect(await screen.findByText("A sync is running. Try again in a moment.")).toBeInTheDocument();
     });
 
     it("is not offered for the default account", () => {
       render(<Card a={{ ...WORK, removable: false }} />);
-      edit();
-      expect(screen.queryByRole("button", { name: "Remove from Lydra" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Remove from Lydra…" })).toBeNull();
     });
   });
 
   it("says when the usage file is unreadable", () => {
     render(<Card a={{ ...HOME, state: "unreadable" }} />);
-    expect(screen.getByText("Usage file unreadable · open this account once")).toBeInTheDocument();
+    expect(within(row("Home")).getByText("Usage file unreadable · open this account once")).toBeInTheDocument();
   });
 
   it("Open calls back with the account id", () => {
     const onOpen = vi.fn();
     render(<Card a={WORK} onOpen={onOpen} />);
-    fireEvent.click(screen.getByRole("button", { name: "Open Work, 2 new" }));
+    fireEvent.click(within(row()).getByRole("button", { name: "Open WORK, 2 new" }));
     expect(onOpen).toHaveBeenCalledWith("work");
   });
 
   it("the opening state disables the button, and an error shows on its own line", () => {
     const { rerender } = render(<Card a={WORK} opening />);
-    const busy = screen.getByRole("button", { name: "Opening Work" });
-    expect(busy).toBeDisabled();
+    const busy = within(row()).getByRole("button", { name: "Opening WORK" });
+    expect(busy).toHaveAttribute("aria-disabled", "true");
     expect(busy).toHaveTextContent("Opening…");
     rerender(<Card a={WORK} openError="Claude did not quit in 30 s. Quit it to load new sessions." />);
-    expect(screen.getByText("Claude did not quit in 30 s. Quit it to load new sessions.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open Work, 2 new" })).toBeEnabled();
+    expect(within(row()).getByRole("alert")).toHaveTextContent("Could not open: Claude did not quit in 30 s. Quit it to load new sessions.");
+    expect(within(details()).getByText("Claude did not quit in 30 s. Quit it to load new sessions.")).toBeInTheDocument();
+    expect(within(row()).getByRole("button", { name: "Open WORK, 2 new" })).not.toHaveAttribute("aria-disabled");
   });
 
   describe("frame editor", () => {
-    const edit = () => {
-      fireEvent.click(expandToggle());
-      fireEvent.click(screen.getByRole("button", { name: "Edit label and color" }));
-    };
+    const edit = () => fireEvent.click(screen.getByRole("button", { name: "Edit label and color" }));
 
     it("opens from the edit button with the current label and color", () => {
       render(<Card a={WORK} />);
@@ -250,7 +241,8 @@ describe("AccountCard", () => {
 
   it("warns on an unresolved card while another account runs", () => {
     render(<Card a={{ ...HOME, resolved: false }} otherRunning />);
-    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    expect(within(row("Home")).getByText(NOTE)).toBeInTheDocument();
+    expect(within(details()).getByText(NOTE)).toBeInTheDocument();
   });
 
   it("hides the sign-in note when no other account runs", () => {
@@ -272,14 +264,14 @@ describe("AccountCard", () => {
     const stale = { ...TASK, id: "t2", name: "Old job", stale: true };
     const once = { ...TASK, id: "t3", name: "One shot", enabled: false, cron: null, fireAt: 1_800_000_000_000 };
     render(<Card a={{ ...WORK, tasks: [TASK, stale, once] }} />);
-    const line = screen.getByRole("button", { name: "Scheduled tasks (3)" });
+    const line = screen.getByRole("button", { name: /^Scheduled tasks\s*3 tasks$/ });
     expect(line).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("Daily report")).toBeNull();
     fireEvent.click(line);
     expect(line).toHaveAttribute("aria-expanded", "true");
     const item = screen.getByText("Daily report").closest("li")!;
     expect(within(item).getByText("On")).toBeInTheDocument();
-    expect(within(item).getByText("0 9 * * *")).toBeInTheDocument();
+    expect(within(item).getByText("Every day at 09:00")).toBeInTheDocument();
     expect(within(item).getByText("Last run 2 d ago")).toBeInTheDocument();
     expect(within(screen.getByText("Old job").closest("li")!).getByText("Old account folder · never runs")).toBeInTheDocument();
     const o = screen.getByText("One shot").closest("li")!;
@@ -293,8 +285,7 @@ describe("AccountCard", () => {
     const onSetGroup = vi.fn().mockResolvedValue(null);
     const groups = [{ name: "Team", members: [{ id: "home", name: "Home" }, { id: "lab", name: "Lab" }] }];
     render(<Card a={WORK} groups={groups} canMove onSetGroup={onSetGroup} />);
-    fireEvent.click(expandToggle());
-    fireEvent.click(screen.getByRole("button", { name: "Move to" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to…" }));
     fireEvent.click(within(screen.getByRole("menu", { name: "Move WORK to" })).getByRole("menuitemradio", { name: /Team/ }));
     expect(screen.getByText("Move WORK to Team? WORK, Home and Lab will share sessions.")).toBeInTheDocument();
     expect(onSetGroup).not.toHaveBeenCalled();

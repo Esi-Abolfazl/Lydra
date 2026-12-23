@@ -23,10 +23,12 @@ interface Props {
   onEscape?: () => boolean;
   label?: string;
   labelledBy?: string;
+  /** A popover with form fields: Tab stays inside, and only Escape or a click outside closes it. */
+  dialog?: boolean;
   children: ReactNode;
 }
 
-export default function Menu({ anchor, onClose, align = "end", className = "", initial, onEscape, label, labelledBy, children }: Props) {
+export default function Menu({ anchor, onClose, align = "end", className = "", initial, onEscape, label, labelledBy, dialog, children }: Props) {
   const menu = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const close = useRef(onClose);
@@ -46,17 +48,31 @@ export default function Menu({ anchor, onClose, align = "end", className = "", i
       setPos({ left, top: Math.max(GAP, Math.min(want, window.innerHeight - h - GAP)) });
     };
     place();
-    // A scroll elsewhere moves the button away from the menu: close instead of chasing it.
+    // A scroll elsewhere can move the button: the menu follows while it shows, and closes once it is scrolled away.
     const scroll = (e: Event) => {
-      if (!menu.current?.contains(e.target as Node)) close.current(false);
+      const t = e.target as Node;
+      const btn = anchor.current;
+      if (dialog || !btn || menu.current?.contains(t)) return;
+      // Only a scroller that holds the button can hide it.
+      if (!(t instanceof Element) || !t.contains(btn)) return place();
+      const b = btn.getBoundingClientRect(), box = t.getBoundingClientRect();
+      if (b.bottom > box.top && b.top < box.bottom) place();
+      else close.current(false);
     };
     const ro = new ResizeObserver(place);
     ro.observe(menu.current!);
-    window.addEventListener("resize", place);
+    // A resize can fold the button away: a menu with no button closes. A frame later, when the page has refolded.
+    let after: ReturnType<typeof setTimeout>;
+    const resize = () => {
+      clearTimeout(after);
+      after = setTimeout(() => (anchor.current?.getClientRects().length ? place() : close.current(false)), 100);
+    };
+    window.addEventListener("resize", resize);
     window.addEventListener("scroll", scroll, true);
     return () => {
       ro.disconnect();
-      window.removeEventListener("resize", place);
+      clearTimeout(after);
+      window.removeEventListener("resize", resize);
       window.removeEventListener("scroll", scroll, true);
     };
   }, []);
@@ -76,9 +92,9 @@ export default function Menu({ anchor, onClose, align = "end", className = "", i
     };
     const first = (initial && menu.current?.querySelector<HTMLElement>(initial)) || items()[0];
     focusItem(first);
-    document.addEventListener("pointerdown", away);
+    if (!dialog) document.addEventListener("pointerdown", away);
     document.addEventListener("keydown", esc);
-    window.addEventListener("blur", blur);
+    if (!dialog) window.addEventListener("blur", blur);
     return () => {
       document.removeEventListener("pointerdown", away);
       document.removeEventListener("keydown", esc);
@@ -91,6 +107,15 @@ export default function Menu({ anchor, onClose, align = "end", className = "", i
       e.preventDefault();
       e.stopPropagation();
       if (!onEscape?.()) onClose(true);
+      return;
+    }
+    if (dialog) {
+      if (e.key !== "Tab") return;
+      const all = Array.from(menu.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)") ?? []);
+      const edge = e.shiftKey ? all[0] : all[all.length - 1];
+      if (document.activeElement !== edge) return;
+      e.preventDefault();
+      (e.shiftKey ? all[all.length - 1] : all[0])?.focus();
       return;
     }
     // Focus goes back to the button first, so the browser's Tab continues from there, not from the page end.
@@ -117,7 +142,7 @@ export default function Menu({ anchor, onClose, align = "end", className = "", i
   return createPortal(
     <>
       <div className="menu-shield" onClick={shield} onContextMenu={shield} />
-      <div ref={menu} className={`menu ${className}`} role="menu" aria-label={label} aria-labelledby={labelledBy} style={{ left: pos?.left ?? 0, top: pos?.top ?? 0 }} onKeyDown={onKey}>
+      <div ref={menu} className={`menu ${className}`} role={dialog ? "dialog" : "menu"} aria-label={label} aria-labelledby={labelledBy} style={{ left: pos?.left ?? 0, top: pos?.top ?? 0 }} onKeyDown={onKey}>
         {children}
       </div>
     </>,

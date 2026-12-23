@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useDirty } from "./Discard";
+import { Pane } from "./TwoPane";
+import { useMounted } from "./Views";
 
 interface Props {
   /** Names of the accounts that exist (the uniqueness check; the backend decides in the end). */
@@ -7,6 +9,8 @@ interface Props {
   /** Resolves to an error line, or null when the account was added. */
   onAdd: (name: string) => Promise<string | null>;
   onDone: () => void;
+  /** An error that ended after the form left the screen. */
+  onStray?: (text: string) => void;
 }
 
 const MAX_CHARS = 32;
@@ -21,7 +25,9 @@ export function nameProblem(raw: string, names: string[]): string | null {
   return null;
 }
 
-export default function AddAccount({ names, onAdd, onDone }: Props) {
+export default function AddAccount({ names, onAdd, onDone, onStray }: Props) {
+  const mounted = useMounted();
+  const hint = useId();
   const [name, setName] = useState("");
   const [backendError, setBackendError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -33,36 +39,52 @@ export default function AddAccount({ names, onAdd, onDone }: Props) {
     if (!canSave) return;
     setSaving(true);
     const err = await onAdd(name.trim());
+    // A form that left the screen must not close the one that may be open now.
+    if (!mounted.current) {
+      if (err) onStray?.(`${name.trim()}: ${err}`);
+      return;
+    }
     setSaving(false);
     setBackendError(err);
     if (!err) onDone();
   };
 
   return (
-    <section ref={root} className="tile add" aria-label="Add account">
-      <div className="editor">
-        <input
-          type="text"
-          aria-label="Name"
-          placeholder="Name"
-          autoFocus
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            setBackendError(null);
-          }}
-          onKeyDown={(e) => e.key === "Enter" && void save()}
-        />
-        {(problem || backendError) && (
-          <p className="note" role="alert">
-            {problem ?? backendError}
-          </p>
-        )}
-        <div className="actions">
-          <button type="button" className="quiet" data-cancel="form" onClick={onDone}>Cancel</button>
-          <button type="button" className="btn" disabled={!canSave} onClick={() => void save()}>Add</button>
+    <section ref={root} className="pane-form" aria-label="Add account">
+      <Pane
+        action={
+          <>
+            <button type="button" className="btn" data-cancel="form" disabled={saving} onClick={onDone}>Cancel</button>
+            <button type="button" className="btn primary" disabled={!saving && !canSave} aria-disabled={saving || undefined} onClick={() => void save()}>{saving ? "Adding…" : "Add"}</button>
+          </>
+        }
+      >
+        <div className="editor">
+          <label className="field">
+            Name
+            <input
+              type="text"
+              autoFocus
+              readOnly={saving}
+              value={name}
+              aria-invalid={problem != null}
+              aria-describedby={hint}
+              onChange={(e) => {
+                setName(e.target.value);
+                setBackendError(null);
+              }}
+              // Unhandled, the same Enter would press the button that gets the focus next.
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void save(); } }}
+            />
+          </label>
+          <p className="hint dim" id={hint}>Up to 32 characters. You sign in inside Claude.</p>
+          {(problem || backendError) && (
+            <p className="hot-text" role="alert">
+              {problem ?? backendError}
+            </p>
+          )}
         </div>
-      </div>
+      </Pane>
     </section>
   );
 }

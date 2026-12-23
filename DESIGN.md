@@ -66,7 +66,7 @@ there first.
 **Key Characteristics:**
 
 - One saffron button per view, pinned at the bottom of the details.
-- Problems use clay red with an icon and words, never color alone.
+- Problems use clay red with words, never color alone. Boxes and lists of problems add an icon.
 - Light and dark are equal. Both follow the system.
 
 ## Colors
@@ -114,7 +114,7 @@ The toolbar is 52px high, the pinned action bar 56px. Spacing steps are 4, 8 and
 
 ## Elevation & Depth
 
-Flat. Surfaces and hairlines separate things. Only menus and the discard dialog have a shadow (`--shadow`).
+Flat. Surfaces and hairlines separate things. Only menus and the question dialog have a shadow (`--shadow`).
 
 ## Shapes
 
@@ -129,11 +129,16 @@ The parts live in `src/App.css` and `src/components/`. Use them before you write
   destructive button has red text and a red edge, never a red fill.
 - **Navigation** (`Frame.tsx`): the sidebar and the menu of places.
 - **List** (`.lrow`, `useRoving.ts`): one Tab stop. Up, Down, Home and End move. The selected row has
-  `aria-current="true"`.
-- **Two panes** (`TwoPane.tsx`): list, details and the pinned bar.
-- **Menu** (`Menu.tsx`): the only popover menu. A click outside only closes it.
+  `aria-current="true"`. A list whose rows hold buttons is a grid (`Accounts.tsx`): Right reaches the button.
+- **Two panes** (`TwoPane.tsx`): list (with an optional foot), details and the pinned bar (`Pane`). `PaneBar`
+  runs the toolbar line over both: the list's part, then the open item's head.
+- **Fact rows** (`.box.facts`, `.fact`): a name on the left, its value and action on the right.
+- **Menu** (`Menu.tsx`): the only popover. A click outside only closes it. With `dialog` it holds form fields.
 - **Views** (`Views.tsx`): warning, error with a retry, empty and loading.
-- **Discard** (`Discard.tsx`): a form calls `useDirty`, puts its ref on the form's root, and leaving it asks first.
+- **Questions** (`Discard.tsx`): `ConfirmDialog` is the only question dialog. The safe button has the focus. A
+  form calls `useDirty`, puts its ref on the form's root, and leaving it asks first.
+- **Busy buttons:** `aria-disabled` plus a guard in the handler, so the focus stays. `disabled` is for a button
+  that cannot act at all.
 - **Icons** (`icons.tsx`): every icon comes from Lucide.
 
 ## Do's and Don'ts

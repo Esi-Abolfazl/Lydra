@@ -10,7 +10,7 @@ const IDLE: Updater = { phase: null, version: null, progress: 0, check: vi.fn(as
 const SAVED: S = { schemaVersion: 1, showInDock: true, openAtLogin: true, autoUpdate: true, syncIntervalSecs: 120, logTimeFormat: "day", trayIcon: "dragons" };
 
 function setup(
-  over: Partial<{ os: string; syncEnabled: boolean; loginAvailable: boolean; onChange: (p: object) => Promise<S>; onRestartAll: () => Promise<void>; updater: Updater }> = {},
+  over: Partial<{ os: string; syncEnabled: boolean; loginAvailable: boolean; onChange: (p: object) => Promise<S>; onRestartAll: () => void; updater: Updater }> = {},
 ) {
   const onChange = (over.onChange ?? vi.fn(async (p: object) => ({ ...SAVED, ...p }))) as ReturnType<typeof vi.fn>;
   render(
@@ -105,14 +105,6 @@ describe("Settings", () => {
   it("hides the restart button off macOS", () => {
     setup({ os: "windows" });
     expect(screen.queryByRole("button", { name: "Restart all Claude windows" })).toBeNull();
-  });
-
-  it("shows what the restart reports, and frees the button again", async () => {
-    setup({ onRestartAll: vi.fn().mockRejectedValue("Work did not quit. Quit it yourself.") });
-    const b = screen.getByRole("button", { name: "Restart all Claude windows" });
-    fireEvent.click(b);
-    expect(await screen.findByText("Work did not quit. Quit it yourself.")).toBeInTheDocument();
-    expect(b).toBeEnabled();
   });
 
   describe("update section", () => {

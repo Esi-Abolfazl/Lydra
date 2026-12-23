@@ -14,7 +14,9 @@ export function useRoving<T extends HTMLElement>() {
     const list = rows();
     const at = list.indexOf(e.target as HTMLElement);
     if (at < 0) return;
-    const to = { ArrowDown: Math.min(at + 1, list.length - 1), ArrowUp: Math.max(at - 1, 0), Home: 0, End: list.length - 1 }[e.key];
+    // In a grid, Home goes to the first row, past the header's button.
+    const first = Math.max(0, list.findIndex((r) => r.matches('[role="row"]')));
+    const to = { ArrowDown: Math.min(at + 1, list.length - 1), ArrowUp: Math.max(at - 1, 0), Home: first, End: list.length - 1 }[e.key];
     if (to === undefined) return;
     e.preventDefault();
     stop(list[to]);

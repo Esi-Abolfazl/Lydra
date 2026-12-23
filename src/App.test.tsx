@@ -43,11 +43,19 @@ const SETTINGS: SettingsView = {
 };
 const mocked = <T extends (...a: never[]) => unknown>(f: T) => f as unknown as ReturnType<typeof vi.fn>;
 
-/** Opens an account row's details. */
+/** The UI shows an account by its label: the Work fixture's is "WORK". */
+const shown = (name: string) => (name === "Work" ? "WORK" : name);
+const account = (name: string) => screen.findByRole("row", { name: shown(name) });
+const rowOf = (name: string) => screen.getByRole("row", { name: shown(name) });
+
+/** Selects an account and returns its details. */
 async function expand(name: string) {
-  const row = await screen.findByRole("group", { name: `${name} account` });
-  fireEvent.click(within(row).getAllByRole("button", { expanded: false })[0]);
+  fireEvent.click(await account(name));
+  return screen.getByRole("region", { name: `${shown(name)} details` });
 }
+
+/** The row's Open: the selected account has a second one pinned under its details. */
+const openIn = async (name: string, label: string) => within(await account(name)).getByRole("button", { name: label });
 
 async function flush() {
   await act(async () => {
@@ -80,15 +88,15 @@ describe("App", () => {
   it("tells a sign-in card that another account runs", async () => {
     mocked(api.getStatus).mockResolvedValue(payload([{ ...WORK, running: true }, { ...HOME, resolved: false }]));
     render(<App />);
-    const card = await screen.findByRole("group", { name: "Home account" });
+    const card = await account("Home");
     expect(within(card).getByText(/Quit your other Claude windows/)).toBeInTheDocument();
-    expect(within(screen.getByRole("group", { name: "Work account" })).queryByText(/Quit your other Claude windows/)).toBeNull();
+    expect(within(rowOf("Work")).queryByText(/Quit your other Claude windows/)).toBeNull();
   });
 
   it("renders one card per account", async () => {
     render(<App />);
-    expect(await screen.findByRole("group", { name: "Work account" })).toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "Home account" })).toBeInTheDocument();
+    expect(await account("Work")).toBeInTheDocument();
+    expect(rowOf("Home")).toBeInTheDocument();
   });
 
   it("shows an empty state with no accounts", async () => {
@@ -106,14 +114,14 @@ describe("App", () => {
     render(<App />);
     const block = await screen.findByRole("region", { name: "Needs attention" });
     expect(within(block).getByText("Task A is on in Work and Home. It runs twice.")).toBeInTheDocument();
-    expect(within(screen.getByRole("group", { name: "Home account" })).getByText("Sign in to this account in Claude")).toBeInTheDocument();
-    expect(within(screen.getByRole("group", { name: "Work account" })).getByText("5-hour at 90% · resets in 1h 29m")).toBeInTheDocument();
+    expect(within(rowOf("Home")).getByText("Sign in to this account in Claude")).toBeInTheDocument();
+    expect(within(rowOf("Work")).getByText("5-hour at 90% · resets in 1h 29m")).toBeInTheDocument();
   });
 
   it("an old reading raises no attention item, only its quiet age line", async () => {
     mocked(api.getStatus).mockResolvedValue(payload([{ ...HOME, state: "ok", at: NOW - 5 * 86_400_000 }]));
     render(<App />);
-    expect(await screen.findByText("Updated 5 d ago")).toBeInTheDocument();
+    expect(within(await account("Home")).getByText("Updated 5 d ago")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
   });
 
@@ -139,11 +147,36 @@ describe("App", () => {
     expect(screen.getByLabelText("Name")).toBeInTheDocument();
   });
 
+  it("+ on a changed label asks first and keeps the text", async () => {
+    render(<App />);
+    const work = await expand("Work");
+    fireEvent.click(within(work).getByRole("button", { name: "Edit label and color" }));
+    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "zz" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add account" }));
+    expect(screen.getByText("Discard your changes?")).toBeInTheDocument();
+    expect(screen.getByLabelText("Label")).toHaveValue("zz");
+    expect(screen.queryByLabelText("Name")).toBeNull();
+  });
+
+  it("shows what the restart reports, and frees the button again", async () => {
+    mocked(api.restartAllClaude).mockRejectedValue("Work did not quit. Quit it yourself.");
+    mocked(api.getStatus).mockResolvedValue(payload([{ ...WORK, running: true }, HOME]));
+    render(<App />);
+    await account("Work");
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const button = await screen.findByRole("button", { name: "Restart all Claude windows" });
+    fireEvent.click(button);
+    expect(api.restartAllClaude).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Restart all", { selector: "button" }));
+    expect(await screen.findByText("Could not restart Claude windows: Work did not quit. Quit it yourself.")).toBeInTheDocument();
+    expect(button).not.toHaveAttribute("aria-disabled");
+  });
+
   it("Remove from Lydra goes through the api after the confirm, then refreshes", async () => {
     mocked(api.removeAccount).mockResolvedValue(undefined);
     render(<App />);
-    await expand("Home");
-    fireEvent.click(within(screen.getByRole("group", { name: "Home account" })).getByRole("button", { name: "Remove from Lydra" }));
+    const home = await expand("Home");
+    fireEvent.click(within(home).getByRole("button", { name: "Remove from Lydra…" }));
     expect(api.removeAccount).not.toHaveBeenCalled();
     const before = mocked(api.getStatus).mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
@@ -154,19 +187,19 @@ describe("App", () => {
   it("a failed removal shows the reason on the card", async () => {
     mocked(api.removeAccount).mockRejectedValue("A sync is running. Try again in a moment.");
     render(<App />);
-    await expand("Home");
-    fireEvent.click(within(screen.getByRole("group", { name: "Home account" })).getByRole("button", { name: "Remove from Lydra" }));
+    const home = await expand("Home");
+    fireEvent.click(within(home).getByRole("button", { name: "Remove from Lydra…" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     expect(await screen.findByText("A sync is running. Try again in a moment.")).toBeInTheDocument();
   });
 
   it("has no attention block when all is well", async () => {
     render(<App />);
-    await screen.findByRole("group", { name: "Work account" });
+    await account("Work");
     // WORK has a warn row, so use a quiet account.
     mocked(api.getStatus).mockResolvedValue(payload([HOME]));
     fireEvent.focus(window);
-    await waitFor(() => expect(screen.queryByRole("group", { name: "Work account" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("row", { name: "WORK" })).toBeNull());
     expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
   });
 
@@ -193,19 +226,22 @@ describe("App", () => {
     render(<App />);
     await flush();
     fireEvent.focus(window); // the second, newer request
-    expect(await screen.findByRole("group", { name: "Home account" })).toBeInTheDocument();
+    expect(await account("Home")).toBeInTheDocument();
     await act(async () => first(payload([WORK]))); // the old one lands late
-    expect(screen.queryByRole("group", { name: "Work account" })).toBeNull();
-    expect(screen.getByRole("group", { name: "Home account" })).toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: "WORK" })).toBeNull();
+    expect(rowOf("Home")).toBeInTheDocument();
   });
 
   it("keeps the cards and shows an error when a refresh fails", async () => {
     render(<App />);
-    await screen.findByRole("group", { name: "Work account" });
+    await account("Work");
     mocked(api.getStatus).mockRejectedValueOnce("boom");
     fireEvent.focus(window);
-    expect(await screen.findByText("Could not read status: boom")).toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "Work account" })).toBeInTheDocument();
+    const line = await screen.findByText("Could not read status");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect(line).toHaveTextContent("Could not read status: boom");
+    expect(rowOf("Work")).toBeInTheDocument();
     // And back: a good refresh clears it.
     fireEvent.focus(window);
     await waitFor(() => expect(screen.queryByText(/Could not read status/)).toBeNull());
@@ -215,30 +251,35 @@ describe("App", () => {
     let done!: () => void;
     mocked(api.openAccount).mockImplementation(() => new Promise<void>((r) => (done = r)));
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Open Work, 2 new" }));
-    expect(screen.getByRole("button", { name: "Opening Work" })).toBeDisabled();
+    fireEvent.click(await openIn("Work", "Open WORK, 2 new"));
+    // Busy, not disabled: it keeps the focus, and a second press starts nothing.
+    expect(await openIn("Work", "Opening WORK")).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(await openIn("Work", "Opening WORK"));
+    expect(api.openAccount).toHaveBeenCalledTimes(1);
     const calls = mocked(api.getStatus).mock.calls.length;
     await act(async () => done());
-    expect(await screen.findByRole("button", { name: "Open Work, 2 new" })).toBeEnabled();
+    await waitFor(async () => expect(await openIn("Work", "Open WORK, 2 new")).not.toHaveAttribute("aria-disabled"));
     expect(mocked(api.getStatus).mock.calls.length).toBeGreaterThan(calls);
   });
 
   it("a failed Open shows its own error line on that card, and the next Open clears it", async () => {
     mocked(api.openAccount).mockRejectedValueOnce("Claude did not quit in 30 s. Quit it to load new sessions.");
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Open Work, 2 new" }));
-    const line = await screen.findByText("Claude did not quit in 30 s. Quit it to load new sessions.");
-    expect(within(screen.getByRole("group", { name: "Work account" })).getByText(line.textContent!)).toBeInTheDocument();
-    expect(within(screen.getByRole("group", { name: "Home account" })).queryByText(line.textContent!)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open Work, 2 new" }));
-    await waitFor(() => expect(screen.queryByText(line.textContent!)).toBeNull());
+    fireEvent.click(await openIn("Work", "Open WORK, 2 new"));
+    const text = "Claude did not quit in 30 s. Quit it to load new sessions.";
+    await waitFor(() => expect(within(rowOf("Work")).getByRole("alert")).toHaveTextContent(`Could not open: ${text}`));
+    expect(within(rowOf("Home")).queryByRole("alert")).toBeNull();
+    // The selected account's details say it too.
+    expect(within(screen.getByRole("region", { name: "WORK details" })).getByText(text)).toBeInTheDocument();
+    fireEvent.click(await openIn("Work", "Open WORK, 2 new"));
+    await waitFor(() => expect(screen.queryByText(text, { exact: false })).toBeNull());
   });
 
   it("saving a frame goes through the api and refreshes", async () => {
     mocked(api.saveFrame).mockResolvedValue(undefined);
     render(<App />);
-    await expand("Work");
-    fireEvent.click(within(screen.getByRole("group", { name: "Work account" })).getByRole("button", { name: "Edit label and color" }));
+    const work = await expand("Work");
+    fireEvent.click(within(work).getByRole("button", { name: "Edit label and color" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.saveFrame).toHaveBeenCalledWith("work", "#9333ea", "WORK"));
   });
@@ -264,19 +305,21 @@ describe("App", () => {
       }),
     );
     render(<App />);
-    const line = await screen.findByText("Sync failed at 12:00 · disk full");
+    const line = await screen.findByText("Sync failed at 12:00");
     expect(line).toHaveClass("bad");
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect(line).toHaveTextContent("Sync failed at 12:00 · disk full");
   });
 
   it("the gear opens Settings and Back returns", async () => {
     mocked(api.getSettings).mockResolvedValue({ ...SETTINGS, os: "windows" });
     render(<App />);
-    await screen.findByRole("group", { name: "Work account" });
+    await account("Work");
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(await screen.findByRole("switch", { name: "Open at login" })).toBeInTheDocument();
-    expect(screen.queryByRole("group", { name: "Work account" })).toBeNull();
+    expect(screen.queryByRole("row", { name: "WORK" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Back to Accounts" }));
-    expect(await screen.findByRole("group", { name: "Work account" })).toBeInTheDocument();
+    expect(await account("Work")).toBeInTheDocument();
   });
 
   it("the tray's Settings item navigates to the page", async () => {
@@ -286,7 +329,7 @@ describe("App", () => {
       return () => {};
     });
     render(<App />);
-    await screen.findByRole("group", { name: "Work account" });
+    await account("Work");
     act(() => nav("settings"));
     expect(await screen.findByRole("switch", { name: "Open at login" })).toBeInTheDocument();
   });
@@ -294,7 +337,7 @@ describe("App", () => {
   it("saves a setting through the api and keeps the result", async () => {
     mocked(api.updateSettings).mockResolvedValue({ ...SETTINGS.settings, autoUpdate: false });
     render(<App />);
-    await screen.findByRole("group", { name: "Work account" });
+    await account("Work");
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     fireEvent.click(await screen.findByRole("switch", { name: "Install updates automatically" }));
     await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ autoUpdate: false }));
@@ -334,7 +377,7 @@ describe("App", () => {
     mocked(api.getSettings).mockResolvedValue({ ...SETTINGS, settings: { ...SETTINGS.settings, autoUpdate: false } });
     mocked(update.checkForUpdate).mockResolvedValue({ version: "2.0.0" });
     render(<App />);
-    await screen.findByRole("group", { name: "Work account" });
+    await account("Work");
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(await screen.findByText("v2.0.0 available")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Install & restart" }));
@@ -344,7 +387,7 @@ describe("App", () => {
 
   it("has no restart button before an update is ready", async () => {
     render(<App />);
-    await screen.findByRole("group", { name: "Work account" });
+    await account("Work");
     expect(screen.queryByRole("button", { name: "Restart to update" })).toBeNull();
   });
 
@@ -361,7 +404,7 @@ describe("App", () => {
       return () => {};
     });
     render(<App />);
-    await screen.findByRole("group", { name: "Work account" });
+    await account("Work");
     act(() => quit());
     await waitFor(() => expect(update.installBeforeQuit).toHaveBeenCalledWith(api.quitApp, expect.any(Function)));
   });

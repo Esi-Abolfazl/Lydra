@@ -1,25 +1,25 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { DiscardDialog, isDirty, passDirty } from "./components/Discard";
+import { ConfirmDialog, DiscardDialog, isDirty, passDirty } from "./components/Discard";
 import * as api from "./api";
-import AccountCard from "./components/AccountCard";
+import { AccountList, AccountsMenu, ErrorLine, SyncLine, othersRunning, sectionsOf } from "./components/Accounts";
+import AccountDetails, { AccountHead } from "./components/AccountDetails";
+import TwoPane, { PaneBar } from "./components/TwoPane";
 import AddAccount from "./components/AddAccount";
 import AttentionBlock from "./components/AttentionBlock";
-import { BackIcon, GearIcon, PlusIcon, SyncIcon } from "./components/icons";
+import { BackIcon, GearIcon, PlusIcon } from "./components/icons";
 import { PlaceMenu, placeLabel, PLACES, Sidebar, useLayout, type Marks, type Place } from "./components/Frame";
 import NeedsYou from "./components/NeedsYou";
-import { Empty, Failed, Loading } from "./components/Views";
+import { Callout, Empty, Failed, Loading } from "./components/Views";
 import { needsYou, type NeedsItem } from "./needsYou";
 import Settings from "./components/Settings";
 import { Jobs, HubCallout, Notifications, Sessions, type HostFilter } from "./components/HubViews";
 import { AddChannel, ChannelDetail, Channels, NO_SEL, ownerHosts, SourcesPage, type ChanSel } from "./components/Channels";
 import { AddMachine, CliButtonsAlone, CommandLine, HubMenu, Launchd, Machines, PAGE_TITLES, type SetupPage } from "./components/HubSetup";
-import { groupKey, shownName } from "./format";
+import { shownName } from "./format";
 import { badgeText, hostKey, hostLabel } from "./hub";
 import { unreadOf, useHub } from "./useHub";
 import { checkForUpdate, downloadUpdate, installBeforeQuit, installUpdate, nextUpdatePhase, restartToUpdate, type UpdatePhase } from "./update";
-import type { AccountStatus, SettingsPatch, SettingsView, StatusPayload } from "./types";
-import GroupHeader from "./components/GroupHeader";
-import type { GroupInfo } from "./components/MoveTo";
+import type { SettingsPatch, SettingsView, StatusPayload } from "./types";
 
 const REFRESH_MS = 30_000;
 const UPDATE_EVERY_MS = 6 * 3_600_000;
@@ -28,7 +28,9 @@ const UPDATE_RETRY_MS = 5 * 60_000;
 /** A page under a place. Its details replace the list, and Back returns to it. */
 type Nav = { place: Place; page: SetupPage | null; row?: string; chan?: ChanSel };
 
-const heading = () => document.querySelector<HTMLElement>(".bar h1 button") ?? document.querySelector<HTMLElement>(".bar h1");
+const RESTART_FAILED = "Could not restart to update.";
+
+const heading = () => document.querySelector<HTMLElement>(".bar h1 button") ?? document.querySelector<HTMLElement>(".bar h1") ?? document.querySelector<HTMLElement>(".back");
 const noFocus = () => !document.activeElement || document.activeElement === document.body;
 
 /** Set while a row that is still loading waits for focus. */
@@ -78,25 +80,51 @@ export default function App() {
   const [adding, setAdding] = useState(false);
   const [opening, setOpening] = useState<ReadonlySet<string>>(new Set());
   const [openErrors, setOpenErrors] = useState<Record<string, string>>({});
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [moved, setMoved] = useState<{ focus: string; text: string } | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  /** The account shown beside the list. Set once from "use next"; a later poll never moves it. */
+  const [selected, setSelected] = useState<string | null>(null);
+  /** The user picked it, so one column shows its details. */
+  const [chosen, setChosen] = useState(false);
+  const [restartingAll, setRestartingAll] = useState(false);
+  const [askRestart, setAskRestart] = useState(false);
+  const [restartError, setRestartError] = useState<string | null>(null);
+  /** Accounts being removed (ID to "folder to the Trash") and moved: they outlive the details that started them. */
+  const [removing, setRemoving] = useState<Record<string, boolean>>({});
+  const [moving, setMoving] = useState<ReadonlySet<string>>(new Set());
+  /** What to focus after the next render, and what to announce. */
+  const [moved, setMoved] = useState<{ focus?: string; text?: string } | null>(null);
+  /** Action errors for the list's footer, newest first; each stays until dismissed. */
+  const [notices, setNotices] = useState<{ id: number; text: string }[]>([]);
+  const noticeId = useRef(0);
+  const addNotice = useCallback((text: string) => {
+    // A new ID each time, so a repeated error is announced again.
+    const id = ++noticeId.current;
+    setNotices((n) => [{ id, text }, ...n.filter((x) => x.text !== text)]);
+  }, []);
+  const dropNotice = (text: string | null) => setNotices((n) => n.filter((x) => x.text !== text));
   const [syncError, setSyncError] = useState<string | null>(null);
   const latest = useRef(0);
+  const applied = useRef(0);
   const later = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** Counts clicks and key presses: an action that ends moves the focus only if there was none since it began. */
+  const acts = useRef(0);
 
-  // A result applies only if no newer refresh started after it, so a slow old read never overwrites fresh data.
+  // A result applies unless a newer one already did, so a slow old read never overwrites fresh data.
+  // The caller gets its own read either way.
   const refresh = useCallback(async (): Promise<StatusPayload | null> => {
     const mine = ++latest.current;
     try {
       const p = await api.getStatus();
-      if (mine !== latest.current) return null;
-      setPayload(p);
-      setError(null);
+      if (mine > applied.current) {
+        applied.current = mine;
+        setPayload(p);
+        setError(null);
+      }
       return p;
     } catch (e) {
-      if (mine !== latest.current) return null;
-      setError(`Could not read status: ${e}`);
+      if (mine > applied.current) {
+        applied.current = mine;
+        setError(`Could not read status: ${e}`);
+      }
       return null;
     }
   }, []);
@@ -214,7 +242,14 @@ export default function App() {
     return () => void un.then((f) => f());
   }, []);
 
+  const without = (s: ReadonlySet<string>, id: string) => new Set([...s].filter((x) => x !== id));
+  const nameOf = (p: StatusPayload | null | undefined, id: string) => {
+    const a = p?.accounts.find((x) => x.id === id);
+    return a ? shownName(a) : "Account";
+  };
+
   const onOpen = async (id: string) => {
+    if (opening.has(id) || id in removing) return;
     setOpening((s) => new Set(s).add(id));
     setOpenErrors(({ [id]: _gone, ...rest }) => rest);
     try {
@@ -222,18 +257,25 @@ export default function App() {
     } catch (e) {
       setOpenErrors((m) => ({ ...m, [id]: String(e) }));
     } finally {
-      setOpening((s) => {
-        const n = new Set(s);
-        n.delete(id);
-        return n;
-      });
+      setOpening((s) => without(s, id));
       void refresh();
     }
   };
+
+  // An account that was closed and now runs was opened another way: its failed Open is over.
+  const wasRunning = useRef<Record<string, boolean>>({});
+  useEffect(() => {
+    if (!payload) return;
+    const opened = payload.accounts.filter((a) => a.running && wasRunning.current[a.id] === false).map((a) => a.id);
+    wasRunning.current = Object.fromEntries(payload.accounts.map((a) => [a.id, a.running]));
+    if (opened.length) setOpenErrors((m) => Object.fromEntries(Object.entries(m).filter(([id]) => !opened.includes(id))));
+  }, [payload]);
 
   const onSaveFrame = async (id: string, color: string, label: string): Promise<string | null> => {
     try {
       await api.saveFrame(id, color, label);
+      // The draft is saved, so a question about dropping it is over.
+      if (view.current.onAccounts) setAsk(null);
       void refresh();
       return null;
     } catch (e) {
@@ -241,46 +283,93 @@ export default function App() {
     }
   };
 
+  /** The account the finished Add made, and which Add form is on screen. */
+  const added = useRef<{ id: string; name: string } | null>(null);
+  const addForm = useRef(0);
   const onAddAccount = async (name: string): Promise<string | null> => {
+    const form = addForm.current;
     try {
       await api.addAccount(name);
-      void refresh();
-      return null;
     } catch (e) {
       return String(e);
     }
+    const before = new Set(payload?.accounts.map((a) => a.id));
+    const id = (await refresh())?.accounts.find((a) => !before.has(a.id))?.id;
+    if (!id) return null;
+    if (view.current.adding && addForm.current === form) {
+      added.current = { id, name };
+      setSelected(id);
+      setChosen(true);
+    } else setMoved({ text: `${name} added.` });
+    return null;
+  };
+  // Saved or cancelled: the new account's Open, else back to +.
+  const closeAdd = () => {
+    const made = added.current;
+    added.current = null;
+    setAsk(null);
+    setAdding(false);
+    setMoved(made
+      ? { focus: `.pin [data-open-for="${CSS.escape(made.id)}"]`, text: `${made.name} added.` }
+      : { focus: '[aria-label="Add account"].icon-btn' });
   };
 
   const onRemoveAccount = async (id: string, trashFolder: boolean): Promise<string | null> => {
-    setNotice(null);
+    const order = payload ? sectionsOf(payload).order : [];
+    const at = order.indexOf(id);
+    const next = order[at + 1] ?? order[at - 1];
+    const name = nameOf(payload, id);
+    const start = acts.current;
+    const mine = view.current.selected === id;
+    const removed = () => {
+      const text = `${name} removed.`;
+      // The owner who moved on keeps their place.
+      if (!mine || acts.current !== start || !view.current.onAccounts) return setMoved({ text });
+      setSelected(next ?? null);
+      setChosen(false);
+      setMoved({ focus: next ? rowSelector(next) : ".empty-state .title", text });
+    };
+    setRemoving((m) => ({ ...m, [id]: trashFolder }));
     try {
-      await api.removeAccount(id, trashFolder);
-      void refresh();
+      try {
+        await api.removeAccount(id, trashFolder);
+      } catch (e) {
+        // The entry can be gone while the Trash step failed: its details are gone too, so the text goes to the list.
+        const p = await refresh();
+        if (!p || p.accounts.some((x) => x.id === id)) return String(e);
+        addNotice(`${name}: ${e}`);
+        removed();
+        return null;
+      }
+      await refresh();
+      removed();
       return null;
-    } catch (e) {
-      // The entry can be gone while the Trash step failed: its card is gone too, so the text goes to the list.
-      const p = await refresh();
-      if (p && !p.accounts.some((x) => x.id === id)) setNotice(String(e));
-      return String(e);
+    } finally {
+      setRemoving(({ [id]: _done, ...rest }) => rest);
     }
   };
 
-  // The card remounts in its new section, so focus, scroll and the announcement run after the new list renders.
+  // The row remounts in its new section, so focus and the announcement run after the new list renders.
   const onSetGroup = async (id: string, group: string | null): Promise<string | null> => {
+    const start = acts.current;
+    const name = nameOf(payload, id);
+    setMoving((s) => new Set(s).add(id));
     try {
       await api.setAccountGroup(id, group);
     } catch (e) {
       return String(e);
+    } finally {
+      setMoving((s) => without(s, id));
     }
-    const p = await refresh();
-    const acct = p?.accounts.find((x) => x.id === id);
-    const name = acct ? shownName(acct) : "Account";
-    setMoved({ focus: `[data-move-for="${CSS.escape(id)}"]`, text: group ? `${name} moved to ${group}.` : `${name} no longer syncs.` });
+    await refresh();
+    const idle = acts.current === start && view.current.selected === id;
+    setMoved({ focus: idle ? `[data-move-for="${CSS.escape(id)}"]` : undefined, text: group ? `${name} moved to ${group}.` : `${name} no longer syncs.` });
     return null;
   };
 
   // The section remounts under its new name, so focus follows like after a move.
   const onRenameGroup = async (from: string, to: string): Promise<string | null> => {
+    const start = acts.current;
     try {
       await api.renameGroup(from, to);
     } catch (e) {
@@ -288,26 +377,54 @@ export default function App() {
       return String(e);
     }
     await refresh();
-    setMoved({ focus: `[data-group-options="${CSS.escape(to)}"]`, text: `${from} renamed to ${to}.` });
+    setMoved({ focus: acts.current === start ? `[data-group-options="${CSS.escape(to)}"]` : undefined, text: `${from} renamed to ${to}.` });
     return null;
   };
 
   // The switch moves at once; a failed save puts it back.
-  const onEnvironments = async (group: string, on: boolean) => {
+  const onEnvironments = async (group: string, on: boolean): Promise<string | null> => {
     const show = (v: boolean) =>
       setPayload((p) => p && { ...p, environmentGroups: [...p.environmentGroups.filter((g) => g !== group), ...(v ? [group] : [])] });
     show(on);
     try {
       await api.setGroupEnvironments(group, on);
-      setNotice(null);
+      return null;
     } catch (e) {
       show(!on);
-      setNotice(`Could not save: ${e}`);
+      return `Could not save: ${e}`;
     }
   };
 
+  // The count in the question comes from a fresh read.
+  const onAskRestart = () => {
+    void refresh();
+    setAskRestart(true);
+  };
+  const restartAll = async () => {
+    setRestartingAll(true);
+    dropNotice(restartError);
+    setRestartError(null);
+    try {
+      await api.restartAllClaude();
+    } catch (e) {
+      const text = `Could not restart Claude windows: ${e}`;
+      setRestartError(text);
+      addNotice(text);
+    } finally {
+      setRestartingAll(false);
+      void refresh();
+    }
+  };
+  const openWindows = payload?.accounts.filter((a) => a.running).length;
+  const restartQuestion = () => {
+    const n = openWindows;
+    if (n === 0) return "No Claude window is open, so nothing restarts.";
+    if (n === 1) return "This quits and reopens 1 window. Work running in it stops.";
+    return `This quits and reopens ${n ?? "all open"} windows. Work running in them stops.`;
+  };
+
   useEffect(() => {
-    if (!moved) return;
+    if (!moved?.focus) return;
     const el = document.querySelector<HTMLElement>(moved.focus);
     el?.focus({ preventScroll: true });
     el?.scrollIntoView?.({ block: "nearest" });
@@ -339,6 +456,22 @@ export default function App() {
   const layout = useLayout();
   const sidebar = hubOn && layout === "wide";
 
+  const onAccounts = place === "accounts";
+  const account = payload?.accounts.find((a) => a.id === selected);
+  const startId = payload?.accounts.find((a) => a.useNext)?.id ?? (payload ? sectionsOf(payload).order[0] : undefined);
+  // A layout effect: a click right after the first paint must not be overwritten.
+  useLayoutEffect(() => {
+    if (account || !startId) return;
+    setSelected(startId);
+    // The account the user picked is gone: one column goes back to the list, not to another account.
+    setChosen(false);
+  }, [account, startId]);
+  const narrow = layout === "narrow";
+  const detailsOpen = onAccounts && narrow && (chosen || adding);
+  /** What a finished action finds on screen. */
+  const view = useRef({ selected, adding, onAccounts: false });
+  view.current = { selected, adding, onAccounts: onAccounts && !page };
+
   const chan = here.chan ?? NO_SEL;
   // The tray listener keeps the first render's `go`.
   const historyRef = useRef(history);
@@ -346,6 +479,69 @@ export default function App() {
   // A discarded way out also closes the Add account form, which outlives its page.
   const leave = (then: () => void) => (isDirty() ? setAsk(() => () => { setAdding(false); then(); }) : then());
   const stillHere = () => historyRef.current.list[historyRef.current.at] === here;
+
+  const select = (id: string) => {
+    if (id === selected) return;
+    const dirty = isDirty();
+    // While the question is up the focus stays on the row whose details show, so "Keep editing" returns there.
+    if (dirty && selected) document.querySelector<HTMLElement>(rowSelector(selected))?.focus();
+    leave(() => {
+      setAdding(false);
+      setSelected(id);
+      if (dirty) setMoved({ focus: rowSelector(id) });
+    });
+  };
+  const listScroll = useRef(0);
+  const scroller = () => document.querySelector<HTMLElement>(".list-scroll");
+  const saveScroll = () => {
+    if (narrow && !detailsOpen) listScroll.current = scroller()?.scrollTop ?? 0;
+  };
+  const show = (id: string, focus: boolean) => {
+    const to = () => {
+      saveScroll();
+      setAdding(false);
+      setSelected(id);
+      setChosen(true);
+      // In one column the list hides, so focus always follows.
+      if (focus || narrow) setMoved({ focus: ".pane-details .pane-scroll" });
+    };
+    // The open account again drops no draft, so it asks nothing.
+    if (id === selected && !adding) to();
+    else leave(to);
+  };
+  const startAdd = () => {
+    if (adding) return;
+    leave(() => {
+      saveScroll();
+      addForm.current++;
+      added.current = null;
+      setAdding(true);
+    });
+  };
+  /** Raised on Back, so a discarded draft does not wait in the hidden details. */
+  const [visit, setVisit] = useState(0);
+  const toList = () =>
+    leave(() => {
+      setVisit((v) => v + 1);
+      setAdding(false);
+      setChosen(false);
+      if (selected) setMoved({ focus: rowSelector(selected) });
+    });
+  useLayoutEffect(() => {
+    const el = scroller();
+    if (!detailsOpen && el && listScroll.current) el.scrollTop = listScroll.current;
+  }, [detailsOpen]);
+  // Folding can hide the focused element: the Back button or the selected row takes over.
+  // The last focused element, not the active one: the fold has already hidden it and dropped its focus.
+  useLayoutEffect(() => {
+    const el = focused.current?.el;
+    const row = () => selected && document.querySelector<HTMLElement>(rowSelector(selected))?.focus();
+    if (detailsOpen && el?.closest(".pane-list")) document.querySelector<HTMLElement>(".back")?.focus();
+    else if (narrow && !detailsOpen && el?.closest(".pane-details")) row();
+    else if (!narrow && el?.matches(".back") && !el.isConnected) row();
+    // The fold hid the details for a moment, until their open state was set.
+    else if (detailsOpen && noFocus() && el?.isConnected && el.closest(".pane-details")) (el as HTMLElement).focus();
+  }, [layout]);
 
   // The pressed or focused row is kept, so Back can return to it. A click does not focus a button in WebKit.
   const pressed = useRef<Element | null>(null);
@@ -392,15 +588,19 @@ export default function App() {
   useEffect(() => {
     const keep = (e: Event) => {
       const el = e.target as Element;
-      const list = el.closest("ul");
+      const list = el.closest("ul, [role=grid]");
       focused.current = { el, list, at: list ? Array.from(list.querySelectorAll("[data-row]")).indexOf(el) : -1 };
     };
     // A click on empty space drops focus on purpose.
     const drop = (e: Event) => {
+      acts.current++;
       focused.current = null;
       pressed.current = e.target as Element;
     };
-    const key = () => (pressed.current = null);
+    const key = () => {
+      acts.current++;
+      pressed.current = null;
+    };
     document.addEventListener("focusin", keep);
     document.addEventListener("pointerdown", drop);
     document.addEventListener("keydown", key, true);
@@ -429,7 +629,10 @@ export default function App() {
     let next: HTMLElement | null | undefined;
     if (!navigated && was && was.at >= 0) {
       const rows = was.list?.isConnected ? was.list.querySelectorAll<HTMLElement>("[data-row]:not(:disabled)") : undefined;
-      next = rows?.[Math.min(was.at, rows.length - 1)] ?? document.querySelector<HTMLElement>("#panel .empty-state .title");
+      // A row that only moved keeps the focus: the one now at its old place would become the selection.
+      const id = was.el.getAttribute("data-row-id");
+      next = (id ? document.querySelector<HTMLElement>(rowSelector(id)) : null)
+        ?? rows?.[Math.min(was.at, rows.length - 1)] ?? document.querySelector<HTMLElement>("#panel .empty-state .title");
     }
     (next ?? heading())?.focus();
   };
@@ -446,35 +649,57 @@ export default function App() {
     if (i.place === "jobs") setFilter(undefined);
     if (i.place === "jobs") focusWhenThere(rowSelector(`job/${hostKey(i.host)}/${i.name}`));
     if (i.place === "machines") focusWhenThere(rowSelector(`machine/${hostKey(i.host)}`));
-    if (i.type === "signin") focusWhenThere(rowSelector(i.name));
+    if (i.type === "signin") {
+      setAdding(false);
+      setSelected(i.name);
+      setChosen(true);
+      // In one column the row is hidden behind the details.
+      focusWhenThere(narrow ? ".pane-details .pane-scroll" : rowSelector(i.name));
+    }
   };
 
   const onKey = (e: KeyboardEvent) => {
-    if (e.defaultPrevented || ask) return;
+    // The webview's reload would drop a draft, whether or not the key does something here.
+    if ((hubOn ? e.metaKey : e.ctrlKey) && e.key.toLowerCase() === "r" && !e.defaultPrevented) {
+      e.preventDefault();
+    } else if (e.defaultPrevented) return;
+    if (ask) return;
+    const panel = document.getElementById("panel");
+    const open = (root: Element, kind: string) =>
+      Array.from(root.querySelectorAll<HTMLElement>(`[data-cancel="${kind}"]`)).find((b) => !b.closest("[inert], [hidden]"));
     const command = hubOn ? e.metaKey && !e.ctrlKey : e.ctrlKey;
     if (command && !e.altKey && !e.shiftKey) {
+      // An open dialog, popover or menu owns the keyboard, wherever the focus is.
+      if (document.querySelector("dialog, [role=dialog], [role=menu]")) return;
       const n = hubOn ? PLACES[Number(e.key) - 1] : undefined;
+      // The Accounts shortcuts, never while a field has the focus.
+      const k = onAccounts && !document.activeElement?.closest("input, textarea, select") ? e.key.toLowerCase() : "";
+      const asking = !!panel && !!open(panel, "confirm");
       if (n) goPlace(n[0]);
       else if (e.key === ",") goPlace("settings");
       else if (e.key === "[") step(-1);
       else if (e.key === "]") step(1);
+      else if (k === "r") refreshAll();
+      else if (k === "n" && !asking && payload && !payload.error) startAdd();
+      else if (k === "o" && !asking && !adding && account) void onOpen(account.id);
       else return;
       e.preventDefault();
       return;
     }
     if (e.key !== "Escape") return;
     // In order: cancel a confirm, close a form, go back. A filter and a menu handle Escape themselves.
-    const panel = document.getElementById("panel");
-    const open = (root: Element, kind: string) =>
-      Array.from(root.querySelectorAll<HTMLElement>(`[data-cancel="${kind}"]`)).find((b) => !b.closest("[inert], [hidden]"));
     const within = (root: Element) => open(root, "confirm") ?? open(root, "form");
     // The nearest one around the focus, else the first on the page.
     let cancel: HTMLElement | undefined;
     for (let el = document.activeElement; el && panel?.contains(el) && !cancel; el = el.parentElement) cancel = within(el);
     cancel ??= panel ? within(panel) : undefined;
+    // A save that runs cannot be cancelled.
+    if (cancel?.matches(":disabled")) return;
     if (cancel?.dataset.cancel === "form" && isDirty(cancel)) setAsk(() => () => cancel.click());
     else if (cancel) passDirty(() => cancel.click());
+    else if (detailsOpen) toList();
     else if (backTo) back();
+    else if (onAccounts && selected && document.activeElement?.closest(".pane-details")) document.querySelector<HTMLElement>(rowSelector(selected))?.focus();
     else return;
     e.preventDefault();
   };
@@ -507,60 +732,6 @@ export default function App() {
   };
 
 
-  const accountList = (p: StatusPayload, rows: AccountStatus[], groups: GroupInfo[]) => (
-    <ul className="a-list">
-      {rows.map((a) => (
-        <AccountCard
-          key={a.id}
-          a={a}
-          open={openId === a.id}
-          onToggle={(id) => setOpenId((cur) => (cur === id ? null : id))}
-          nowMs={p.nowMs}
-          opening={opening.has(a.id)}
-          openError={openErrors[a.id]}
-          otherRunning={p.accounts.some((o) => o.id !== a.id && o.running)}
-          onOpen={onOpen}
-          onSaveFrame={onSaveFrame}
-          onRemove={onRemoveAccount}
-          groups={groups}
-          canMove={p.accounts.length > 1 || a.group != null}
-          onSetGroup={onSetGroup}
-        />
-      ))}
-    </ul>
-  );
-
-  // One section per sync group in payload order, then the accounts that sync with none.
-  const accountSections = (p: StatusPayload) => {
-    const infos: GroupInfo[] = p.groups.map((g) => ({ name: g, environments: p.environmentGroups.includes(g), members: p.accounts.filter((a) => a.group != null && groupKey(a.group) === groupKey(g)).map((a) => ({ id: a.id, name: shownName(a) })) }));
-    const sections: { id: string; group?: GroupInfo; rows: AccountStatus[] }[] = infos.map((g, i) => ({
-      id: `grp-${i}`,
-      group: g,
-      rows: p.accounts.filter((a) => a.group != null && groupKey(a.group) === groupKey(g.name)),
-    }));
-    const loose = p.accounts.filter((a) => a.group == null);
-    if (loose.length > 0) sections.push({ id: "grp-none", rows: loose });
-    if (p.accounts.length === 1 || infos.length === 0) {
-      return (
-        <>
-          {p.accounts.length > 1 && <p className="dim">Accounts don't share sessions. To sync two, open an account and choose Move to.</p>}
-          {accountList(p, p.accounts, infos)}
-        </>
-      );
-    }
-    return sections.map((sec) => (
-      <section key={sec.group ? `g:${sec.group.name}` : sec.id} aria-labelledby={sec.id}>
-        {sec.group ? (
-          <GroupHeader id={sec.id} group={sec.group} names={p.groups} syncEnabled={p.syncEnabled}
-            onEnvironments={(on) => void onEnvironments(sec.group!.name, on)} onRename={(to) => onRenameGroup(sec.group!.name, to)} />
-        ) : (
-          <h2 className="group-h" id={sec.id}>Not synced</h2>
-        )}
-        {accountList(p, sec.rows, infos)}
-      </section>
-    ));
-  };
-
   const machineFilter = multi && (place === "notifications" || place === "jobs") && (
     <select className="host-pick" aria-label="Machine" title={filter === undefined ? undefined : hostLabel(filter)} value={filter === undefined ? "*" : hostKey(filter)}
       onChange={(e) => setFilter(e.target.value === "*" ? undefined : e.target.value === "." ? null : e.target.value)}>
@@ -570,15 +741,115 @@ export default function App() {
   );
   // Below 900 px the filter has its own row, which keeps its height while the machines load.
   const filterRow = !sidebar && <div className="list-bar">{machineFilter}</div>;
-  const restartNow = () => leave(() => void onRestart());
+  const restartNow = () => {
+    if (!restarting) leave(() => void onRestart());
+  };
   const restart = updatePhase === "ready" || restarting ? restartNow : null;
   const restartButton = (className: string) =>
     restart && (
-      <button type="button" className={className} title={`Version ${updateVersion} is ready`} disabled={restarting} onClick={restart}>
+      <button type="button" className={className} title={`Version ${updateVersion} is ready`} aria-disabled={restarting || undefined} onClick={restart}>
         {restarting ? "Restarting…" : "Restart to update"}
       </button>
     );
   const fileError = payload?.error && payload.accounts.length === 0;
+
+  const refreshAll = () => {
+    void refresh();
+    void refreshHub();
+  };
+  // Two panes unless one message has the whole width: empty, file error or a failed first read.
+  const panes = onAccounts && !page && (payload ? adding || (!fileError && payload.accounts.length > 0) : !error);
+  const syncFailed = syncError ?? (payload?.syncActive && payload.sync && !payload.sync.ok ? payload.syncLine : null);
+  const head = adding ? <h2>Add account</h2> : account && <AccountHead a={account} />;
+  const notes = (
+    <>
+      {/* Beside the details it goes to the footer, where it moves no row. The restart button stays for a retry. */}
+      {restartFailed && !panes && <Failed retry={restartNow}>{RESTART_FAILED}</Failed>}
+      {warning && <p className="error">{warning}</p>}
+    </>
+  );
+  const accountNotes = (
+    <>
+      {settingsError && <p className="error">{settingsError}</p>}
+      {/* A later failed read goes to the sync line, where it moves no row. */}
+      {!payload && error && <Failed retry={() => void refresh()}>{error}</Failed>}
+      {(!fileError || adding) && payload?.error && <p className="error" role="alert">{payload.error}</p>}
+      {/* Windows and Linux have no Needs You: warnings and the sync reason stay above the list. */}
+      {!hubOn && payload && <AttentionBlock warnings={payload.taskWarnings} />}
+      {!hubOn && syncFailed && <Callout hot>{syncFailed}</Callout>}
+    </>
+  );
+  const dismissNotice = () => {
+    if (!notices[0]) return setRestartFailed(false);
+    dropNotice(notices[0].text);
+    if (notices[0].text === restartError) setRestartError(null);
+  };
+  const stray = notices[0] ?? (panes && restartFailed ? { id: 0, text: RESTART_FAILED } : undefined);
+  const syncLine = onAccounts && (payload || stray) && (
+    <SyncLine p={payload} stray={stray} onDismiss={dismissNotice} error={syncError} readError={payload ? error : null} reasonAbove={!hubOn} onSync={() => void onSyncNow()} onRetry={() => void refresh()} />
+  );
+
+  const accountPanes = () => {
+    const groups = payload ? sectionsOf(payload).groups : [];
+    return (
+      <TwoPane
+        open={detailsOpen}
+        label={adding || !account ? undefined : `${shownName(account)} details`}
+        list={
+          <>
+            {notes}
+            {accountNotes}
+            {payload ? (
+              <AccountList p={payload} selected={adding ? null : selected} opening={opening} removing={removing} openErrors={openErrors} onSelect={select} onShow={show} onOpen={onOpen}
+                onEnvironments={onEnvironments} onRename={onRenameGroup} onStray={addNotice} />
+            ) : (
+              <>
+                {/* The group header's height, so the first row lands where its skeleton was. */}
+                <div className="skeleton-head" />
+                <Loading label="Reading accounts" rowHeight={73} />
+              </>
+            )}
+            {hubOn && payload && <AttentionBlock warnings={payload.taskWarnings} />}
+          </>
+        }
+        foot={syncLine || <div className="footer" />}
+        details={
+          <>
+            {/* In one column the footer is hidden with the list. */}
+            {detailsOpen && stray && <ErrorLine {...stray} onDismiss={dismissNotice} />}
+            {layout !== "wide" && head && <div className="pane-head">{head}</div>}
+            {adding ? (
+              <AddAccount names={payload?.accounts.map((a) => a.name) ?? []} onAdd={onAddAccount} onDone={closeAdd} onStray={addNotice} />
+            ) : (
+              payload && account && (
+                <AccountDetails
+                  key={`${account.id}/${visit}`}
+                  a={account}
+                  nowMs={payload.nowMs}
+                  opening={opening.has(account.id)}
+                  openError={openErrors[account.id]}
+                  alone={detailsOpen}
+                  otherRunning={othersRunning(payload.accounts, account.id)}
+                  removing={removing[account.id]}
+                  moving={moving.has(account.id)}
+                  onStray={addNotice}
+                  onEngaged={() => setChosen(true)}
+                  sessions={Array.isArray(hub.sessions) ? hub.sessions.filter((s) => s.account === account.id).length : 0}
+                  onSessions={() => goPlace("sessions")}
+                  onOpen={onOpen}
+                  onSaveFrame={onSaveFrame}
+                  onRemove={onRemoveAccount}
+                  groups={groups}
+                  canMove={payload.accounts.length > 1 || account.group != null}
+                  onSetGroup={onSetGroup}
+                />
+              )
+            )}
+          </>
+        }
+      />
+    );
+  };
 
   const content = () => {
     // A save or a remove can end after the user has gone elsewhere: it moves only a page still shown.
@@ -646,7 +917,9 @@ export default function App() {
                   syncEnabled={payload?.syncEnabled ?? true}
                   syncActive={payload?.syncActive ?? false}
                   onChange={onSettings}
-                  onRestartAll={api.restartAllClaude}
+                  onRestartAll={onAskRestart}
+                  restarting={restartingAll}
+                  restartError={restartError}
                   updater={{ phase: updatePhase, version: updateVersion, progress: updateProgress, check: runUpdateCheck, installNow: () => void onRestart() }}
                 />
               </>
@@ -656,51 +929,39 @@ export default function App() {
       default:
         return (
           <>
-            {settingsError && <p className="error">{settingsError}</p>}
-            {error && <p className="error">{error}</p>}
-            {payload?.error && <p className="error">{payload.error}</p>}
-            {fileError && <p className="empty path">{payload.accountsPath}</p>}
-            {adding && (
-              <AddAccount
-                names={payload?.accounts.map((a) => a.name) ?? []}
-                onAdd={onAddAccount}
-                onDone={() => setAdding(false)}
-              />
+            {accountNotes}
+            {fileError && (
+              <Failed retry={() => void refresh()}>
+                {payload.error}
+                <span className="path">{payload.accountsPath}</span>
+                Fix the file, then try again.
+              </Failed>
             )}
-            {payload && <AttentionBlock warnings={payload.taskWarnings} />}
-            {notice && (
-              <p className="error">
-                {notice} <button type="button" className="quiet" onClick={() => setNotice(null)}>Dismiss</button>
-              </p>
-            )}
-            {payload && payload.accounts.length > 0 && accountSections(payload)}
-            {payload && payload.accounts.length === 0 && !fileError && !adding && (
+            {payload && payload.accounts.length === 0 && !fileError && (
               <Empty title="No accounts yet">
                 <p className="dim">Add a Claude account to run it in its own window.</p>
-                <button type="button" className="btn primary" onClick={() => setAdding(true)}>Add account</button>
+                <button type="button" className="btn primary" onClick={startAdd}>Add account</button>
                 <p className="dim path">Accounts are read from {payload.accountsPath}.</p>
               </Empty>
             )}
-            {!payload && !error && <Loading label="Reading accounts" />}
           </>
         );
     }
   };
 
-  const onAccounts = place === "accounts";
   return (
     <div className={`frame${hubOn ? " mac" : ""}${sidebar ? " with-side" : ""}`}>
       <div className="sr-only" role="status" aria-live="polite">{moved?.text}</div>
       {sidebar && <Sidebar place={place} marks={marks} onPlace={goPlace} foot={restartButton("btn side-restart")} />}
       <div className="main">
-        <header className="bar" data-tauri-drag-region="deep">
-          {backTo && (
-            <button type="button" className="quiet back" aria-label={`Back to ${titleOf(backTo)}`} onClick={back}>
+        <PaneBar details={panes && layout === "wide" ? head ?? null : undefined}>
+          {(backTo || detailsOpen) && (
+            <button type="button" className="quiet back" aria-label={`Back to ${backTo ? titleOf(backTo) : "Accounts"}`} onClick={detailsOpen ? toList : back}>
               <BackIcon />
-              <span className="ellipsis">{titleOf(backTo)}</span>
+              <span className="ellipsis">{backTo ? titleOf(backTo) : "Accounts"}</span>
             </button>
           )}
-          {!backTo && hubOn && !sidebar ? (
+          {detailsOpen ? null : !backTo && hubOn && !sidebar ? (
             <h1 tabIndex={-1}><PlaceMenu key={place} place={place} marks={marks} onPlace={goPlace} restart={restart} restarting={restarting} /></h1>
           ) : (
             <h1 className="ellipsis" tabIndex={-1} title={titleOf({ place, page, chan })}>{titleOf({ place, page, chan })}</h1>
@@ -714,36 +975,30 @@ export default function App() {
             </button>
           )}
           {!hubOn && restartButton("btn")}
-          {onAccounts && !fileError && (
-            <button type="button" className="icon-btn" aria-label="Add account" title="Add account" onClick={() => setAdding(true)}>
+          {onAccounts && !fileError && !detailsOpen && (
+            <button type="button" className="icon-btn" aria-label="Add account" title="Add account" disabled={!payload} onClick={startAdd}>
               <PlusIcon />
             </button>
           )}
-          {!hubOn && onAccounts && (
+          {onAccounts && !detailsOpen && <AccountsMenu onRefresh={refreshAll} onRestartAll={hubOn ? onAskRestart : undefined} restarting={restartingAll} />}
+          {!hubOn && onAccounts && !detailsOpen && (
             <button type="button" className="icon-btn" aria-label="Settings" title="Settings" onClick={() => goPlace("settings")}>
               <GearIcon />
             </button>
           )}
-        </header>
-        <main className="content" id="panel" key={page === "channel" ? `${shownAt}/${chan.name}` : shownAt}>
-          <div className="column">
-            {page && layout === "narrow" && <p className="page-title" aria-hidden="true">{titleOf({ place, page, chan })}</p>}
-            {restartFailed && <Failed retry={restartNow}>Could not restart to update.</Failed>}
-            {warning && <p className="error">{warning}</p>}
-            {content()}
-          </div>
+        </PaneBar>
+        <main className={`content${panes ? " flush" : ""}`} id="panel" key={page === "channel" ? `${shownAt}/${chan.name}` : shownAt}>
+          {panes ? (
+            accountPanes()
+          ) : (
+            <div className="column">
+              {page && layout === "narrow" && <p className="page-title" aria-hidden="true">{titleOf({ place, page, chan })}</p>}
+              {notes}
+              {content()}
+            </div>
+          )}
         </main>
-        {onAccounts && payload && (
-          <footer className="footer">
-            <span className={`line ${syncError || (payload.sync && !payload.sync.ok) ? "bad" : ""}`}>{syncError ?? payload.syncLine}</span>
-            {payload.syncActive && (
-              <button type="button" className="quiet nowrap" disabled={payload.syncing} onClick={() => void onSyncNow()}>
-                <SyncIcon />
-                Sync now
-              </button>
-            )}
-          </footer>
-        )}
+        {!panes && syncLine}
       </div>
       {ask && (
         <DiscardDialog
@@ -751,6 +1006,20 @@ export default function App() {
           onDiscard={() => {
             setAsk(null);
             passDirty(ask);
+          }}
+        />
+      )}
+      {askRestart && (
+        <ConfirmDialog
+          title="Restart all Claude windows?"
+          body={restartQuestion()}
+          keep={openWindows === 0 ? "Close" : "Cancel"}
+          act={openWindows === 0 ? undefined : "Restart all"}
+          onKeep={() => setAskRestart(false)}
+          onAct={(dialog) => {
+            dialog?.close?.();
+            setAskRestart(false);
+            void restartAll();
           }}
         />
       )}

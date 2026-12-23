@@ -25,8 +25,11 @@ interface Props {
   /** False in a development build: Open at login cannot work there. */
   loginAvailable: boolean;
   onChange: (patch: SettingsPatch) => Promise<S>;
-  /** Resolves when done. Rejects with the line to show. */
-  onRestartAll: () => Promise<void>;
+  /** Asks first. App owns the run, so both places that start it show one state. */
+  onRestartAll: () => void;
+  restarting?: boolean;
+  /** What the last restart reported. */
+  restartError?: string | null;
   updater: Updater;
 }
 
@@ -46,11 +49,9 @@ const INTERVALS: ReadonlyArray<readonly [number, string]> = [
   [3600, "1 hour"],
 ];
 
-export default function Settings({ settings, os, syncEnabled, syncActive, loginAvailable, onChange, onRestartAll, updater }: Props) {
+export default function Settings({ settings, os, syncEnabled, syncActive, loginAvailable, onChange, onRestartAll, restarting = false, restartError, updater }: Props) {
   const [s, setS] = useState(settings);
   const [error, setError] = useState<string | null>(null);
-  const [restarting, setRestarting] = useState(false);
-  const [restartError, setRestartError] = useState<string | null>(null);
 
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [checkResult, setCheckResult] = useState<"idle" | "checking" | "up-to-date" | "error">("idle");
@@ -64,18 +65,6 @@ export default function Settings({ settings, os, syncEnabled, syncActive, loginA
       setCheckResult((await updater.check()) ? "idle" : "up-to-date");
     } catch {
       setCheckResult("error");
-    }
-  };
-
-  const restart = async () => {
-    setRestarting(true);
-    setRestartError(null);
-    try {
-      await onRestartAll();
-    } catch (e) {
-      setRestartError(String(e));
-    } finally {
-      setRestarting(false);
     }
   };
 
@@ -154,7 +143,7 @@ export default function Settings({ settings, os, syncEnabled, syncActive, loginA
           <span>Claude windows</span>
           <span className="hint">Use after a Claude update.</span>
         </div>
-        <button type="button" className="btn" disabled={restarting} onClick={() => void restart()}>
+        <button type="button" className="btn" aria-disabled={restarting || undefined} onClick={() => { if (!restarting) onRestartAll(); }}>
           {restarting ? "Restarting…" : "Restart all Claude windows"}
         </button>
       </div>

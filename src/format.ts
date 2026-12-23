@@ -85,3 +85,6 @@ export function firstGrapheme(s: string): string {
   const seg = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s)[Symbol.iterator]().next();
   return seg.done ? "" : seg.value.segment;
 }
+
+/** Wraps a right-to-left name in isolate marks, so it cannot reorder the sentence around it. */
+export const isolate = (s: string) => (/[\u0590-\u08ff\ufb1d-\ufefc]/.test(s) ? `\u2068${s}\u2069` : s);

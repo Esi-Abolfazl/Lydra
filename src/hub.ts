@@ -70,6 +70,19 @@ export function scheduleText(s: HubJob["job"]["schedule"]): string {
   return `${wd.map((d) => WEEKDAYS[d - 1]).join(", ")} at ${at}`;
 }
 
+/** A Claude task's cron, which Claude reads in local time: one time a day in words, anything else as it is. */
+export function cronText(cron: string): string {
+  const [, m, h, days] = /^([0-5]?\d) ([01]?\d|2[0-3]) \* \* (\*|[0-7](?:-[0-7])?(?:,[0-7](?:-[0-7])?)*)$/.exec(cron.trim()) ?? [];
+  if (!m) return cron;
+  const weekdays = new Set<number>();
+  for (const part of days === "*" ? [] : days.split(",")) {
+    const [from, to = from] = part.split("-").map(Number);
+    if (from > to) return cron;
+    for (let d = from; d <= to; d++) weekdays.add(d || 7);
+  }
+  return scheduleText({ at: [`${h.padStart(2, "0")}:${m.padStart(2, "0")}`], weekdays: [...weekdays].sort() });
+}
+
 /** The schedule in few words: hourly runs at one minute become ranges ("Hourly 00 to 05, 08 to 13"). */
 export function scheduleShort(s: HubJob["job"]["schedule"]): string {
   if (s.every) return `Every ${s.every.replace(/^(\d+)([mhd])$/, "$1 $2")}`;

@@ -5,7 +5,7 @@ Lydra is a tray app for macOS, Windows and Linux. It runs several Claude desktop
 ## What it does
 
 - Opens each account in its own Claude desktop window, side by side.
-- Syncs sessions between the accounts of one sync group on a timer. A session you start in one account shows up in the others of its group. Sync is off for new accounts. Accounts shows one section per sync group, then "Not synced". Open an account and choose "Move to" to put it in a group, start a new one, or take it out of every group. A group's ··· button opens its options, where you can also rename it. Upgrades keep every account in the group "Main".
+- Syncs sessions between the accounts of one sync group on a timer. A session you start in one account shows up in the others of its group. Sync is off for new accounts. Accounts shows one section per sync group, then "Not synced". Select an account and choose "Move to…" in its details to put it in a group, start a new one, or take it out of every group. A group's ··· button opens its options, where you can also rename it. Upgrades keep every account in the group "Main".
 - Can also sync the saved environments of Claude's new-session menu in the same groups: adds, edits and deletes. This is off until you turn on "Sync environments" in a group's options (the ··· button next to its name in Accounts). Each group has its own switch, and turning it off leaves each account with what it has. Claude keeps these in its browser storage, so Lydra adds its change there and touches nothing else in it. If a Claude update changes that storage, Lydra stops writing and the sync log says why. A change reaches an account when its Claude window is closed; "Restart all Claude windows" does that for all of them. Only environments on this computer sync. Cloud, SSH and Remote Control environments stay in their account, and so do environment variables and the model and effort of each environment. Claude allows 200 environments per login: when an account is full, the rest wait until there is room.
 - "Remove from Lydra" keeps the account's folder on disk. For an account Lydra created, with its Claude window closed, you can also move that folder to the Trash. It is never deleted for good.
 - Shows the 5-hour and weekly use of each account.
@@ -46,10 +46,12 @@ sudo apt install ./Lydra_*_Linux_x64.deb
 
 ## Use
 
-- **Add account**: click the + button and give it a name. Then click Open on its row and sign in to Claude there. Lydra asks for no sign-in of its own.
-- **Open**: click Open on an account's row to open its Claude window. Click the rest of the row to show its limits, tasks and edit options.
-- **Restart all Claude windows**: tray menu item or button in Settings. Use it after a Claude update. Lydra asks each window to quit, syncs once and reopens the ones that were open. A window that does not quit stays open and you quit it yourself.
-- **Scheduled tasks**: an account with tasks shows a "Scheduled tasks (N)" line in its details. Lydra never changes or copies a task.
+- **Accounts**: the list shows each account with its status and its 5-hour and weekly use. The details beside it show the selected account: every limit, running sessions (macOS), scheduled tasks, sync group, label and color, and "Remove from Lydra…". The list starts on the "Use next" account. In a narrow window the details replace the list, and "‹ Accounts" returns.
+- **Add account**: click the + button and give it a name. Then click Open and sign in to Claude there. Lydra asks for no sign-in of its own.
+- **Open**: click Open on an account's row, or under its details, to open its Claude window.
+- **Keyboard** (Ctrl replaces ⌘ on Windows and Linux): Up and Down move through the accounts, Right reaches Open, Return moves to the details and Escape goes back. ⌘N adds an account, ⌘O opens the selected one and ⌘R refreshes.
+- **Restart all Claude windows**: tray menu item, the ··· menu in Accounts, or the button in Settings. Use it after a Claude update. In the window, Lydra asks you first. It then asks each window to quit, syncs once and reopens the ones that were open. A window that does not quit stays open and you quit it yourself.
+- **Scheduled tasks**: an account with tasks shows a "Scheduled tasks" line in its details. Lydra never changes or copies a task.
 - **Sign in**: quit your other Claude windows first. The sign-in can open in another account.
 - **Settings**: on macOS choose Settings in the sidebar or the title menu; on Windows and Linux click the gear button.
   - Show in Dock (macOS): off keeps Lydra in the menu bar only.

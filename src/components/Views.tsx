@@ -1,5 +1,5 @@
 // The views a list shows when it has no rows: a warning box, empty, loading and error.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { WarnIcon } from "./icons";
 
 export function Callout({ children, acts, hot }: { children: ReactNode; acts?: ReactNode; hot?: boolean }) {
@@ -43,4 +43,20 @@ export function Loading({ label, rows = 3, rowHeight }: { label: string; rows?: 
       {slow && <p className="empty" role="status">{label}…</p>}
     </>
   );
+}
+
+/** The focus is in `root`, or nowhere: a confirm that closes may move it. Ask before the confirm leaves. */
+export const holdsFocus = (root: Element | null) => {
+  const el = document.activeElement;
+  return !el || el === document.body || !!root?.contains(el);
+};
+
+/** False once the component is gone: an action that ends then reports somewhere else. */
+export function useMounted() {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
+  return mounted;
 }
