@@ -290,6 +290,9 @@ export interface HubChannel {
   storedFor: string[];
 }
 
+/** What the window keeps in shared state: no address or chat ID, which can carry a token. */
+export type ChannelSummary = Pick<HubChannel, "name" | "kind" | "default" | "level" | "lastTest" | "lastDelivery">;
+
 export interface ChannelsView {
   channels: HubChannel[];
   /** The kinds this machine can send. */

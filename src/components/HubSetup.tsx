@@ -4,15 +4,14 @@ import * as api from "../api";
 import { groupFp, hostKey, hostLabel, machineLine, sameFp } from "../hub";
 import type { HubData } from "../useHub";
 import type { AgentApp, Machine } from "../types";
-import { Callout } from "./HubViews";
+import { Failed, Loading } from "./Views";
+import { passDirty, useDirty } from "./Discard";
 import { ChevronRightIcon } from "./icons";
 
-export type SetupPage = "machines" | "add-machine" | "channels" | "channel" | "add-channel" | "sources" | "cli" | "launchd";
+export type SetupPage = "add-machine" | "channel" | "add-channel" | "sources" | "cli" | "launchd";
 
 export const PAGE_TITLES: Record<SetupPage, string> = {
-  machines: "Machines",
   "add-machine": "Add a machine",
-  channels: "Channels",
   // The open channel's own name replaces this title.
   channel: "Channel",
   "add-channel": "Add a channel",
@@ -24,18 +23,16 @@ export const PAGE_TITLES: Record<SetupPage, string> = {
 /** The hub part of Settings: one row per page. */
 export function HubMenu({ onOpen }: { onOpen: (p: SetupPage) => void }) {
   const rows: [SetupPage, string][] = [
-    ["machines", "This Mac and the machines Lydra talks to"],
-    ["channels", "Where notifications go: desktop, Telegram, webhook"],
     ["cli", "Install the lydra command and connect agents"],
     ["launchd", "Existing launchd jobs to show under Jobs"],
   ];
   return (
     <section className="settings-group" aria-label="Background hub">
-      <p className="group-h">Background hub</p>
+      <h2 className="group-h">Background hub</h2>
       <ul className="a-list">
         {rows.map(([p, hint]) => (
           <li key={p} className="a-item">
-            <button type="button" className="row-toggle nav-row" onClick={() => onOpen(p)}>
+            <button type="button" className="row-toggle nav-row" data-row-id={p} onClick={() => onOpen(p)}>
               <span className="h-main"><b>{PAGE_TITLES[p]}</b><span className="a-sub">{hint}</span></span>
               <span aria-hidden="true" className="chev"><ChevronRightIcon /></span>
             </button>
@@ -49,13 +46,13 @@ export function HubMenu({ onOpen }: { onOpen: (p: SetupPage) => void }) {
 // ---------------------------------------------------------------- Machines
 
 export function Machines({ d, onAdd, onRemoved }: { d: HubData; onAdd: () => void; onRemoved: (key: string) => void }) {
-  if (!d.view) return <p className="empty">{d.error ?? "Loading machines…"}</p>;
+  if (!d.view) return d.error ? <p className="error">{d.error}</p> : <Loading label="Loading machines" />;
   return (
     <>
       <ul className="a-list">
         {d.view.machines.map((m) => <MachineRow key={hostKey(m.name)} m={m} onRemoved={onRemoved} />)}
       </ul>
-      <div><button type="button" className="btn" onClick={onAdd}>Add a machine</button></div>
+      <div><button type="button" className="btn" data-row-id="add-machine" onClick={onAdd}>Add a machine</button></div>
     </>
   );
 }
@@ -77,7 +74,7 @@ function MachineRow({ m, onRemoved }: { m: Machine; onRemoved: (key: string) => 
     <li className="a-item" data-open={open || undefined}>
       <div className="h-row lead">
         <span className={`dot ${line.dot}`} aria-hidden="true" />
-        <button type="button" className="row-toggle" aria-expanded={open} onClick={() => { setOpen(!open); setConfirm(false); }}>
+        <button type="button" className="row-toggle" data-row-id={`machine/${hostKey(m.name)}`} aria-expanded={open} onClick={() => { setOpen(!open); setConfirm(false); }}>
           <span className="h-main">
             <span className="h-title"><b>{hostLabel(m.name)}</b></span>
             <span className="a-sub"><span className={line.bad ?? ""}>{line.text}</span></span>
@@ -104,7 +101,7 @@ function MachineRow({ m, onRemoved }: { m: Machine; onRemoved: (key: string) => 
           <div className="remove">
             <p className="note">Remove {hostLabel(m.name)} from Lydra? lydrad keeps running there.</p>
             <div className="actions">
-              <button type="button" className="btn" onClick={() => setConfirm(false)}>Cancel</button>
+              <button type="button" className="btn" data-cancel="confirm" onClick={() => setConfirm(false)}>Cancel</button>
               <button type="button" className="btn danger" onClick={() => void remove()}>Remove machine</button>
             </div>
           </div>
@@ -128,6 +125,7 @@ export function AddMachine({ names, onDone }: { names: string[]; onDone: () => v
   const [pasted, setPasted] = useState("");
   const [check, setCheck] = useState<"match" | "mismatch" | null>(null);
   const slug = name.trim().toLowerCase();
+  const form = useDirty(name !== "" || url !== "https://" || token !== "" || seen !== null);
 
   const connect = async () => {
     setErr(null);
@@ -150,7 +148,7 @@ export function AddMachine({ names, onDone }: { names: string[]; onDone: () => v
     setErr(null);
     try {
       await api.hubAddHost(slug, url.trim(), token, seen!);
-      onDone();
+      passDirty(onDone);
     } catch (e) {
       setErr(String(e));
       setBusy(false);
@@ -166,7 +164,7 @@ export function AddMachine({ names, onDone }: { names: string[]; onDone: () => v
 
   if (seen === null)
     return (
-      <form className="tile form" onSubmit={(e) => { e.preventDefault(); void connect(); }}>
+      <form ref={form} className="tile form" onSubmit={(e) => { e.preventDefault(); void connect(); }}>
         <p className="dim step">Step 1 of 2</p>
         <label className="field">Name<input className={nameErr ? "bad" : ""} aria-invalid={!!nameErr} value={name} onChange={(e) => setName(e.target.value)} placeholder="nas" autoFocus /></label>
         {nameErr && <p className="result bad" role="alert">{nameErr}</p>}
@@ -179,13 +177,13 @@ export function AddMachine({ names, onDone }: { names: string[]; onDone: () => v
         <p className="dim hint">Connect reads the machine's certificate. Nothing is sent or saved yet.</p>
         {err && <p className="result bad" role="alert">{err}</p>}
         <div className="acts end">
-          <button type="button" className="btn" onClick={onDone}>Cancel</button>
+          <button type="button" className="btn" data-cancel="form" onClick={() => passDirty(onDone)}>Cancel</button>
           <button type="submit" className="btn primary" disabled={busy}>{busy ? "Connecting…" : "Connect"}</button>
         </div>
       </form>
     );
   return (
-    <form className="tile form" onSubmit={(e) => {
+    <form ref={form} className="tile form" onSubmit={(e) => {
       e.preventDefault();
       if (check === "match") void add();
       else setCheck(sameFp(pasted, seen) ? "match" : "mismatch");
@@ -200,7 +198,7 @@ export function AddMachine({ names, onDone }: { names: string[]; onDone: () => v
       {check === "mismatch" && <p className="result bad" role="alert">This fingerprint does not match the machine at {host}. Nothing was saved.</p>}
       {err && <p className="result bad" role="alert">{err}</p>}
       <div className="acts end">
-        <button type="button" className="btn" onClick={() => { setSeen(null); setCheck(null); setPasted(""); }}>Back</button>
+        <button type="button" className="btn" data-cancel="confirm" onClick={() => { setSeen(null); setCheck(null); setPasted(""); }}>Back</button>
         {check === "match" ? (
           <button type="submit" className="btn primary" disabled={busy}>{busy ? "Adding…" : "Add machine"}</button>
         ) : (
@@ -330,6 +328,7 @@ export function AgentApps({ agents }: { agents: AgentAppsState }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const picker = useDirty<HTMLDivElement>(adding && other.trim() !== "");
   // Whether other machines can reach this hub; null while unknown, which keeps the warning.
   const [remote, setRemote] = useState<boolean | null>(null);
   useEffect(() => {
@@ -369,7 +368,7 @@ export function AgentApps({ agents }: { agents: AgentAppsState }) {
       <h2 id="agent-apps-h" className="group-h">Agent apps</h2>
       <p className="dim hint">Each app gets its own token. Revoke one to cut off only that app.</p>
       {loadErr ? (
-        <Callout hot acts={<button type="button" className="btn" onClick={() => void load()}>Try again</button>}>Could not load agent apps: {loadErr}</Callout>
+        <Failed retry={() => void load()}>Could not load agent apps: {loadErr}</Failed>
       ) : !apps ? (
         <p className="empty">Loading agent apps…</p>
       ) : (
@@ -401,7 +400,7 @@ export function AgentApps({ agents }: { agents: AgentAppsState }) {
                           : `Revoke ${a.name}? ${a.name} stops reaching this hub at once. Jobs it added keep running.`}
                       </p>
                       <div className="acts">
-                        <button type="button" className="btn" disabled={!!busy} onClick={() => setConfirm(null)}>Cancel</button>
+                        <button type="button" className="btn" data-cancel="confirm" disabled={!!busy} onClick={() => setConfirm(null)}>Cancel</button>
                         <button type="button" className="btn danger" disabled={!!busy} onClick={() => void revoke(a)}>
                           {busy === a.slug ? "Revoking…" : a.legacy ? "Revoke legacy token" : `Revoke ${a.name}`}
                         </button>
@@ -414,7 +413,7 @@ export function AgentApps({ agents }: { agents: AgentAppsState }) {
             </ul>
           )}
           {adding ? (
-            <div className="picker">
+            <div ref={picker} className="picker">
               <p className="note">Pick an app or type its name.</p>
               <div className="acts">
                 {PRESETS.map((p) => {
@@ -432,7 +431,7 @@ export function AgentApps({ agents }: { agents: AgentAppsState }) {
               </form>
               <p className="dim hint">Shown on jobs and notifications this app adds.</p>
               <div className="acts">
-                <button type="button" className="btn" onClick={() => { setAdding(false); setOther(""); setResult(null); }}>Cancel</button>
+                <button type="button" className="btn" data-cancel="form" onClick={() => { setAdding(false); setOther(""); setResult(null); }}>Cancel</button>
               </div>
             </div>
           ) : (

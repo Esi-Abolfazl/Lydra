@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState } from "react";
 import { groupKey, joinNames, shownName } from "../format";
 import type { AccountStatus } from "../types";
 import { CheckIcon, ChevronDownIcon, PlusIcon } from "./icons";
+import Menu from "./Menu";
 
 /** One sync group and the names of its accounts. */
 export interface GroupInfo {
@@ -19,8 +19,6 @@ interface Props {
   onSetGroup: (id: string, group: string | null) => Promise<string | null>;
 }
 
-const MENU_W = 200;
-const GAP = 4;
 const DEFAULT_HINT = "Enter creates · Esc goes back";
 
 /** "In {Group}" or "Not synced", and a Move to menu: any group, a new one, or none. Moving into a group that has other accounts asks first. */
@@ -32,9 +30,7 @@ export default function MoveTo({ a, groups, onSetGroup }: Props) {
   const [confirm, setConfirm] = useState<GroupInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
   const confirmBtn = useRef<HTMLButtonElement>(null);
   const newGroupBtn = useRef<HTMLButtonElement>(null);
   const refocusNewGroup = useRef(false);
@@ -51,59 +47,6 @@ export default function MoveTo({ a, groups, onSetGroup }: Props) {
     if (refocus) btn.current?.focus();
   };
 
-  // A fixed popover: the open row clips its children (overflow hidden), so it is placed from the button's rect.
-  const place = () => {
-    const b = btn.current?.getBoundingClientRect();
-    if (!b) return;
-    const h = menu.current?.offsetHeight ?? 0;
-    const left = Math.max(GAP, Math.min(b.right - MENU_W, window.innerWidth - MENU_W - GAP));
-    const below = b.bottom + GAP;
-    const want = below + h > window.innerHeight && b.top - GAP - h >= 0 ? b.top - GAP - h : below;
-    const top = Math.max(GAP, Math.min(want, window.innerHeight - h - GAP));
-    setPos({ left, top });
-  };
-  useLayoutEffect(() => {
-    if (!open) return;
-    place();
-    window.addEventListener("resize", place);
-    // A scroll elsewhere moves the button away from the menu: close instead of chasing it.
-    const scroll = (e: Event) => {
-      if (!menu.current?.contains(e.target as Node)) close(false);
-    };
-    window.addEventListener("scroll", scroll, true);
-    const ro = new ResizeObserver(place);
-    if (menu.current) ro.observe(menu.current);
-    return () => {
-      window.removeEventListener("resize", place);
-      window.removeEventListener("scroll", scroll, true);
-      ro.disconnect();
-    };
-  }, [open, naming]);
-
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: Event) => {
-      const t = e.target as Node;
-      if (!menu.current?.contains(t) && !btn.current?.contains(t)) close(false);
-    };
-    const blur = () => close(false);
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close(true);
-    };
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", esc);
-    window.addEventListener("blur", blur);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("keydown", esc);
-      window.removeEventListener("blur", blur);
-    };
-  }, [open]);
-
-  const items = () => Array.from(menu.current?.querySelectorAll<HTMLButtonElement>("button.mm-item") ?? []);
-  useEffect(() => {
-    if (open && !naming) items()[0]?.focus({ preventScroll: true });
-  }, [open]);
   useEffect(() => {
     if (open && !naming && refocusNewGroup.current) {
       refocusNewGroup.current = false;
@@ -161,31 +104,14 @@ export default function MoveTo({ a, groups, onSetGroup }: Props) {
     else close(false);
   };
 
-  const onMenuKey = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      if (naming) {
-        refocusNewGroup.current = true;
-        setNaming(false);
-        setDraft("");
-        setCreateError(null);
-      } else close(true);
-      return;
-    }
-    if (e.key === "Tab") {
-      // Focus goes back to Move to first, so the browser's Tab continues from the row, not from the page end.
-      btn.current?.focus();
-      close(false);
-      return;
-    }
-    if ((e.target as HTMLElement).tagName === "INPUT") return;
-    const list = items();
-    const at = list.indexOf(document.activeElement as HTMLButtonElement);
-    const to = e.key === "ArrowDown" ? (at + 1) % list.length : e.key === "ArrowUp" ? (at - 1 + list.length) % list.length : e.key === "Home" ? 0 : e.key === "End" ? list.length - 1 : -1;
-    if (to < 0) return;
-    e.preventDefault();
-    list[to]?.focus({ preventScroll: true });
+  // Escape in the new group step goes back to the groups.
+  const leaveNaming = () => {
+    if (!naming) return false;
+    refocusNewGroup.current = true;
+    setNaming(false);
+    setDraft("");
+    setCreateError(null);
+    return true;
   };
 
   const row = (key: string, label: string, onPick: () => void, g?: GroupInfo) => {
@@ -209,9 +135,8 @@ export default function MoveTo({ a, groups, onSetGroup }: Props) {
           <ChevronDownIcon />
         </button>
       </div>
-      {open &&
-        createPortal(
-          <div ref={menu} className="move-menu" role="menu" aria-label={`Move ${me} to`} style={{ left: pos?.left ?? 0, top: pos?.top ?? 0 }} onKeyDown={onMenuKey}>
+      {open && (
+          <Menu anchor={btn} onClose={close} onEscape={leaveNaming} className="move-menu" label={`Move ${me} to`}>
             {row("none", "Not synced", () => void moveTo(null))}
             <div className="mm-sep" role="separator" />
             {groups.map((g) => row(g.name, g.name, () => void moveTo(g), g))}
@@ -235,14 +160,13 @@ export default function MoveTo({ a, groups, onSetGroup }: Props) {
                 <span className="mm-count" />
               </button>
             )}
-          </div>,
-          document.body,
+          </Menu>
         )}
       {confirm && (
         <div className="move-confirm">
           <p>{`Move ${me} to ${confirm.name}? ${joinNames([me, ...others(confirm).map((m) => m.name)])} will share sessions${confirm.environments ? " and environments" : ""}.`}</p>
           <div className="acts end">
-            <button type="button" className="quiet" disabled={busy} onClick={() => { setConfirm(null); setError(null); }}>Cancel</button>
+            <button type="button" className="quiet" data-cancel="confirm" disabled={busy} onClick={() => { setConfirm(null); setError(null); }}>Cancel</button>
             <button ref={confirmBtn} type="button" className="btn primary" disabled={busy} onClick={() => void doConfirm()}>{busy ? "Moving…" : "Move"}</button>
           </div>
         </div>

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { trayIcons } from "../api";
 import type { TrayIcon, TrayPictures } from "../types";
 import { CheckIcon, ChevronDownIcon } from "./icons";
+import Menu from "./Menu";
 
 const CHOICES: ReadonlyArray<readonly [TrayIcon, string, string]> = [
   ["dragons", "Two dragons", "Tall dragon: 5-hour limit. Short dragon: weekly limits."],
@@ -28,7 +29,6 @@ export default function TrayIconPicker({ label, value, onPick }: { label: string
   const [open, setOpen] = useState(false);
   // Without the pictures the names still tell the choices apart.
   const [pictures, setPictures] = useState<TrayPictures | null>(null);
-  const root = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const [, name, hint] = CHOICES.find(([v]) => v === value) ?? CHOICES[0];
 
@@ -36,53 +36,22 @@ export default function TrayIconPicker({ label, value, onPick }: { label: string
     trayIcons().then(setPictures, () => {});
   }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    root.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
-    const away = (e: Event) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const blur = () => setOpen(false);
-    document.addEventListener("pointerdown", away);
-    window.addEventListener("blur", blur);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      window.removeEventListener("blur", blur);
-    };
-  }, [open]);
-
-  const close = () => {
+  const close = (refocus: boolean) => {
     setOpen(false);
-    btn.current?.focus();
-  };
-
-  const onKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape") {
-      e.stopPropagation();
-      close();
-      return;
-    }
-    // Focus returns to the button first, so Tab goes on from there.
-    if (e.key === "Tab") return close();
-    const list = Array.from(e.currentTarget.querySelectorAll<HTMLElement>("button"));
-    const at = list.indexOf(document.activeElement as HTMLElement);
-    const to = { ArrowDown: (at + 1) % list.length, ArrowUp: (at - 1 + list.length) % list.length, Home: 0, End: list.length - 1 }[e.key];
-    if (to === undefined) return;
-    e.preventDefault();
-    list[to].focus();
+    if (refocus) btn.current?.focus();
   };
 
   return (
     <div className="row wrap">
       <span id={`${id}-label`}>{label}</span>
-      <div className="tray-pick" ref={root}>
+      <div className="tray-pick">
         <button ref={btn} type="button" className="btn" aria-haspopup="menu" aria-expanded={open} aria-labelledby={`${id}-label ${id}-name`} aria-describedby={`${id}-hint`} onClick={() => setOpen(!open)}>
           <span id={`${id}-name`} className={pictures ? "sr-only" : undefined}>{name}</span>
           <Strip pictures={pictures?.[value]} />
           <ChevronDownIcon />
         </button>
         {open && (
-          <div className="tray-menu" role="menu" aria-labelledby={`${id}-label`} onKeyDown={onKey}>
+          <Menu anchor={btn} onClose={close} className="tray-menu" labelledBy={`${id}-label`} initial='[aria-checked="true"]'>
             {CHOICES.map(([v, title]) => (
               <button
                 key={v}
@@ -92,7 +61,7 @@ export default function TrayIconPicker({ label, value, onPick }: { label: string
                 aria-checked={v === value}
                 onClick={() => {
                   if (v !== value) onPick(v);
-                  close();
+                  close(true);
                 }}
               >
                 <span className="mm-mark">{v === value && <CheckIcon />}</span>
@@ -100,7 +69,7 @@ export default function TrayIconPicker({ label, value, onPick }: { label: string
                 <Strip pictures={pictures?.[v]} />
               </button>
             ))}
-          </div>
+          </Menu>
         )}
       </div>
       <span className="hint" id={`${id}-hint`}>{hint}</span>

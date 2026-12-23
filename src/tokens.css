@@ -1,35 +1,59 @@
-/* Tokens from the launcher's design.html (:root, .theme-dark, .theme-light). light-dark() picks per OS theme. */
+/* The "Classic Mac app" look (.impeccable/mocks/decision/canon.html). light-dark() picks per OS theme. */
 :root {
   color-scheme: light dark;
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Helvetica Neue", sans-serif;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", sans-serif;
   --fs-body: 13px;
   --fs-small: 12px;
   --fs-tag: 11px;
-  --tile-radius: 8px;
+  --fs-title: 15px;
+  --tile-radius: 10px;
   --btn-radius: 6px;
   --s1: 4px;
   --s2: 8px;
   --s3: 12px;
   --meter-h: 6px;
+  --bar-h: 52px;
   --badge-text: #ffffff;
 
-  --win-bg: light-dark(#f4f4f5, #262624);
-  --title-rule: light-dark(#e1e1e4, #33332f);
-  --tile-bg: light-dark(#ffffff, #2f2f2c);
-  --tile-edge: light-dark(#e1e1e4, #3a3a37);
-  --btn-bg: light-dark(#ffffff, #3b3b38);
-  --btn-edge: light-dark(#cfcfd4, #4a4a46);
-  --btn-hover: light-dark(#f0f0f2, #45453f);
-  --text: light-dark(#1d1d1f, #ecebe6);
-  --dim: light-dark(#6e6e73, #9c9b95);
+  --page: light-dark(#ffffff, #1f1f1e);
+  --ink: light-dark(#1d1d1f, #eceae5);
+  --dim: light-dark(#6a6a6f, #a09f99);
+  --line: light-dark(#e6e6e8, #363634);
+  --track: light-dark(#e4e4e7, #40403d);
+  --att: light-dark(#b8402c, #ffa08e);
+  --side: light-dark(#ececee, #292927);
+  --group: light-dark(#f6f6f7, #2a2a28);
+  --sel: light-dark(#ffefb5, #4a3f1c);
+  --sel-edge: light-dark(#7a5c00, #ffd51d);
+  --sel-dim: light-dark(#55555a, #c4c2b9);
+  /* Saffron is only ever a fill: main button, current place, switches. Never text, never a warning. */
+  --saffron: #ffc606;
+  --saffron-hover: #f2b900;
+  --saffron-ink: #101012;
+  --count: light-dark(#5b5b60, #75746e);
+  --ok: light-dark(#15803d, #4ade80);
+  --shadow: light-dark(0 8px 24px rgba(0, 0, 0, 0.14), 0 8px 24px rgba(0, 0, 0, 0.45));
+
+  /* The names the screens already use. */
+  --win-bg: var(--page);
+  --text: var(--ink);
+  --title-rule: var(--line);
+  --tile-bg: var(--group);
+  --tile-edge: var(--line);
+  --btn-bg: light-dark(#ffffff, #3a3a37);
+  --btn-edge: light-dark(#d3d3d7, #50504c);
+  --btn-hover: light-dark(#ececee, #454541);
+  --btn-press: light-dark(#dadade, #2c2c2a);
+  /* Switches, fields and selects have no text that marks them, so their edge needs 3:1. */
+  --ctl-edge: light-dark(#8a8a90, #7d7c76);
+  --menu-bg: light-dark(#ffffff, #323230);
+  --focus: var(--ink);
   --warn: light-dark(#c08a1e, #e9b44c);
   /* #c08a1e is 2.9:1 on white; text uses a darker step for 4.5:1. */
   --warn-text: light-dark(#8a5f0e, #e9b44c);
-  --hot: light-dark(#cf4a34, #ff7a63);
-  /* --hot as small text: 4.5:1 on button and tile backgrounds, hover fill included. */
-  --hot-text: light-dark(#b8402c, #ffa08e);
+  --hot: var(--att);
+  --hot-text: var(--att);
   /* Fable's own shade (owner's pick); its dark value equals usage-band FABLE (pills.ts), checked in format.test.ts. 5-hour and 7-day use usage-band's meterColor (format.ts). */
   --sfab: light-dark(#7444f0, #8a5cff);
   --sfab-track: light-dark(#e9e1fd, #352a59);
-  --focus: light-dark(#2563eb, #8fb4ff);
 }

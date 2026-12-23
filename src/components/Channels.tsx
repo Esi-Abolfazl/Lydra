@@ -5,7 +5,8 @@ import { hostKey, hostLabel, timeText } from "../hub";
 import type { HubData } from "../useHub";
 import type { ChannelKind, ChannelLevel, ChannelReach, ChannelResult, HubSource } from "../types";
 import { KIND_LABEL, LEVEL_TEXT, MoreCue, NotifyBlock, REACH_TEXT, errorText, outcomeText, resultText, skipReason, summaryOf, useChannelData, useScrollCue, validSource } from "./ChannelParts";
-import { Callout } from "./HubViews";
+import { Callout, Failed, Loading } from "./Views";
+import { useDirty } from "./Discard";
 import { Sub } from "./JobChange";
 import { ChevronRightIcon } from "./icons";
 
@@ -28,16 +29,6 @@ export const ownerHosts = (d: HubData) => (d.view?.machines ?? []).filter((m) =>
 const hostOf = (d: HubData, sel: ChanSel) => (sel.host === undefined ? ownerHosts(d)[0]?.name ?? null : sel.host);
 
 const NoOwner = () => <Callout>No machine with an owner token is online. Channels are set on each machine through its owner token.</Callout>;
-
-const Loading = () => (
-  <ul className="a-list" aria-busy="true" aria-label="Loading">
-    {[0, 1, 2].map((i) => <li key={i} className="a-item skeleton" />)}
-  </ul>
-);
-
-const Failed = ({ error, retry }: { error: string; retry: () => void }) => (
-  <Callout hot acts={<button type="button" className="btn" onClick={retry}>Try again</button>}>Could not load channels: {error}</Callout>
-);
 
 // ---------------------------------------------------------------- Channels list (B1)
 
@@ -63,7 +54,7 @@ export function Channels({ d, sel, onSel, onOpen, onSources, onAdd }: {
           </select>
         </label>
       )}
-      {error ? <Failed error={error} retry={() => void reload()} /> : !view || !sources ? <Loading /> : (
+      {error ? <Failed retry={() => void reload()}>Could not load channels: {error}</Failed> : !view || !sources ? <Loading label="Loading channels" /> : (
         <>
           {view.channels.length === 0 ? (
             <p className="empty">No channels. Notifications are kept in history only.</p>
@@ -74,7 +65,7 @@ export function Channels({ d, sel, onSel, onOpen, onSources, onAdd }: {
                 return (
                   <li key={c.name} className="a-item">
                     <div className="h-row">
-                      <button type="button" className="row-toggle" onClick={() => onOpen(c.name)}>
+                      <button type="button" className="row-toggle" data-row-id={`channel/${c.name}`} onClick={() => onOpen(c.name)}>
                         <span className="h-main">
                           <span className="h-title">
                             <span className={`dot ${last ? (last.ok ? "on" : "hot") : "off"}`} role="img" aria-label={last ? (last.ok ? "Last delivery ok" : "Last delivery failed") : "No delivery yet"} />
@@ -98,7 +89,7 @@ export function Channels({ d, sel, onSel, onOpen, onSources, onAdd }: {
           <ul className="a-list">
             <li className="a-item">
               <div className="h-row">
-                <button type="button" className="row-toggle" onClick={onSources}>
+                <button type="button" className="row-toggle" data-row-id="sources" onClick={onSources}>
                   <span className="h-main">
                     <span className="h-title"><b>Sources</b></span>
                     <Sub parts={[`${sources.length} source${sources.length === 1 ? "" : "s"}`, changed > 0 && `${changed} with their own settings`]} />
@@ -108,7 +99,7 @@ export function Channels({ d, sel, onSel, onOpen, onSources, onAdd }: {
               </div>
             </li>
           </ul>
-          <div><button type="button" className="btn" onClick={onAdd}>Add a channel</button></div>
+          <div><button type="button" className="btn" data-row-id="add-channel" onClick={onAdd}>Add a channel</button></div>
         </>
       )}
     </>
@@ -189,8 +180,8 @@ export function ChannelDetail({ d, sel, onBack }: { d: HubData; sel: ChanSel; on
     return () => clearTimeout(t);
   }, [save]);
 
-  if (error) return <Failed error={error} retry={() => void reload()} />;
-  if (!view || !sources) return <Loading />;
+  if (error) return <Failed retry={() => void reload()}>Could not load channels: {error}</Failed>;
+  if (!view || !sources) return <Loading label="Loading channels" />;
   if (!ch) return <p className="empty">That channel no longer exists.</p>;
 
   const info = KIND_INFO[ch.kind];
@@ -303,7 +294,7 @@ export function ChannelDetail({ d, sel, onBack }: { d: HubData; sel: ChanSel; on
               <div className="remove asking">
                 <p className="note">Remove the token? Requests go out without it.</p>
                 <div className="actions">
-                  <button type="button" className="btn" disabled={dropping} onClick={() => edit(null)}>Cancel</button>
+                  <button type="button" className="btn" data-cancel="confirm" disabled={dropping} onClick={() => edit(null)}>Cancel</button>
                   <button type="button" className="btn danger" disabled={dropping} onClick={() => {
                     setDropping(true);
                     setDropErr(null);
@@ -359,7 +350,7 @@ export function ChannelDetail({ d, sel, onBack }: { d: HubData; sel: ChanSel; on
               </p>
             )}
             <div className="actions">
-              <button type="button" className="btn" onClick={() => setConfirm(false)}>Cancel</button>
+              <button type="button" className="btn" data-cancel="confirm" onClick={() => setConfirm(false)}>Cancel</button>
               <button type="button" className="btn danger" onClick={() => void remove()}>Remove channel</button>
             </div>
           </div>
@@ -374,6 +365,13 @@ export function ChannelDetail({ d, sel, onBack }: { d: HubData; sel: ChanSel; on
 
 const EXC_PREVIEW = 5;
 const EXC_FILTER_ABOVE = 8;
+
+/** Escape clears a filter before it goes back. */
+function clearOnEscape(e: React.KeyboardEvent, value: string, set: (v: string) => void) {
+  if (e.key !== "Escape" || !value) return;
+  e.preventDefault();
+  set("");
+}
 
 /** The exception rows: the first few, then all of them on request. A filter shows from 9 rows up. */
 function ExceptionList({ listed, channel, mode, host, disabled, reload }: {
@@ -392,7 +390,7 @@ function ExceptionList({ listed, channel, mode, host, disabled, reload }: {
   return (
     <>
       {listed.length > EXC_FILTER_ABOVE && (
-        <label className="field"><input type="text" placeholder="Filter sources" aria-label="Filter sources" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        <label className="field"><input type="text" placeholder="Filter sources" aria-label="Filter sources" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => clearOnEscape(e, q, setQ)} /></label>
       )}
       <ul className="a-list">
         {vis.map((s) => <ExceptionRow key={s.source} s={s} channel={channel} mode={mode} host={host} disabled={disabled} reload={reload} />)}
@@ -451,6 +449,7 @@ function SourcePicker({ sources, channel, mode, host, reload, onDone }: {
   const [extra, setExtra] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const root = useDirty<HTMLDivElement>(picked.size > 0 || extra.trim() !== "");
   const x = extra.trim().toLowerCase();
   const extraBad = x !== "" && !validSource(x);
   const all = new Set([...picked, ...(x && !extraBad ? [x] : [])]);
@@ -478,8 +477,8 @@ function SourcePicker({ sources, channel, mode, host, reload, onDone }: {
     setBusy(false);
   };
   return (
-    <div className="tile pick">
-      <label className="field"><input type="text" placeholder="Filter sources" aria-label="Filter sources" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+    <div ref={root} className="tile pick">
+      <label className="field"><input type="text" placeholder="Filter sources" aria-label="Filter sources" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => clearOnEscape(e, q, setQ)} /></label>
       <div className="pick-list" data-more={more > 0 || undefined} ref={listRef} onScroll={measure}>
         {shown.map((s) => (
           <label key={s.source} className="ck"><input type="checkbox" checked={picked.has(s.source)} disabled={busy} onChange={() => toggle(s.source)} /> <span className="mono">{s.source}</span></label>
@@ -493,7 +492,7 @@ function SourcePicker({ sources, channel, mode, host, reload, onDone }: {
       {extraBad && <p id="extra-err" className="result bad" role="alert">Use a to z, 0 to 9, dot, dash or underscore.</p>}
       {err && <p className="result bad lines" role="alert">{err}</p>}
       <div className="acts end">
-        <button type="button" className="btn" disabled={busy} onClick={onDone}>Cancel</button>
+        <button type="button" className="btn" data-cancel="form" disabled={busy} onClick={onDone}>Cancel</button>
         <button type="button" className="btn primary" disabled={busy || all.size === 0} onClick={() => void apply()}>
           {busy ? "Saving…" : all.size === 0 ? "Pick sources" : `Turn ${mode} for ${all.size}`}
         </button>
@@ -506,9 +505,10 @@ function SecretForm({ kind, onCancel, onSave }: { kind: ChannelKind; onCancel: (
   const [v, setV] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const form = useDirty(v !== "");
   const label = KIND_INFO[kind].secret!.label.replace(" (optional)", "");
   return (
-    <form className="form" onSubmit={(e) => {
+    <form ref={form} className="form"onSubmit={(e) => {
       e.preventDefault();
       setBusy(true);
       setErr(null);
@@ -518,7 +518,7 @@ function SecretForm({ kind, onCancel, onSave }: { kind: ChannelKind; onCancel: (
       <p className="dim hint">The machine stores it in secrets.json and never shows it again.</p>
       {err && <p id="secret-err" className="result bad" role="alert">{err}</p>}
       <div className="acts end">
-        <button type="button" className="btn" disabled={busy} onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn" data-cancel="form" disabled={busy} onClick={onCancel}>Cancel</button>
         <button type="submit" className="btn primary" disabled={busy || !v.trim()}>{busy ? "Saving…" : "Save"}</button>
       </div>
     </form>
@@ -529,9 +529,10 @@ function FieldForm({ kind, value, onCancel, onSave }: { kind: ChannelKind; value
   const [v, setV] = useState(value);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const form = useDirty(v !== value);
   const f = KIND_INFO[kind].field!;
   return (
-    <form className="form" onSubmit={(e) => {
+    <form ref={form} className="form"onSubmit={(e) => {
       e.preventDefault();
       const bad = fieldError(kind, v);
       if (bad) return setErr(bad);
@@ -542,7 +543,7 @@ function FieldForm({ kind, value, onCancel, onSave }: { kind: ChannelKind; value
       <label className="field">{f.label}<input className="mono" autoFocus aria-invalid={!!err} aria-describedby={err ? "field-err" : undefined} value={v} placeholder={f.placeholder} onChange={(e) => setV(e.target.value)} /></label>
       {err && <p id="field-err" className="result bad" role="alert">{err}</p>}
       <div className="acts end">
-        <button type="button" className="btn" disabled={busy} onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn" data-cancel="form" disabled={busy} onClick={onCancel}>Cancel</button>
         <button type="submit" className="btn primary" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
       </div>
     </form>
@@ -567,8 +568,9 @@ export function AddChannel({ d, sel, onCancel, onCreated }: { d: HubData; sel: C
   const [busy, setBusy] = useState(false);
   type Fail = { id: "name" | "secret" | "field" | "form"; text: string };
   const [fails, setFails] = useState<Fail[]>([]);
-  if (error) return <Failed error={error} retry={() => void reload()} />;
-  if (!view) return <Loading />;
+  const form = useDirty(kind !== null || name !== null || secret !== "" || field !== "" || reach !== "all" || level !== "all");
+  if (error) return <Failed retry={() => void reload()}>Could not load channels: {error}</Failed>;
+  if (!view) return <Loading label="Loading channels" />;
   const bad = (id: "name" | "secret" | "field") => ({ "aria-invalid": fails.some((f) => f.id === id), "aria-describedby": fails.some((f) => f.id === id) ? `add-err-${id}` : undefined });
   const msg = (id: "name" | "secret" | "field" | "form") => fails.filter((f) => f.id === id).map((f) => <p key={id} id={`add-err-${id}`} className="result bad" role="alert">{f.text}</p>);
 
@@ -607,7 +609,7 @@ export function AddChannel({ d, sel, onCancel, onCreated }: { d: HubData; sel: C
     }
   };
   return (
-    <form className="tile form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+    <form ref={form} className="tile form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       <div className="field" role="radiogroup" aria-labelledby="kind-l">
         <span id="kind-l">Kind</span>
         {KIND_ORDER.map((x) => {
@@ -635,7 +637,7 @@ export function AddChannel({ d, sel, onCancel, onCreated }: { d: HubData; sel: C
       )}
       {msg("form")}
       <div className="acts end">
-        <button type="button" className="btn" onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn" data-cancel="form" onClick={onCancel}>Cancel</button>
         <button type="submit" className="btn primary" disabled={busy || !k}>{busy ? "Saving…" : "Add channel"}</button>
       </div>
     </form>
@@ -652,8 +654,8 @@ export function SourcesPage({ d, sel, onAdd }: { d: HubData; sel: ChanSel; onAdd
   // Arriving from a notification opens that source's switches.
   const [open, setOpen] = useState<string | null>(sel.filter || null);
   const pinned = useRef<{ source: string; changed: boolean } | null>(null);
-  if (error) return <Failed error={error} retry={() => void reload()} />;
-  if (!view || !sources) return <Loading />;
+  if (error) return <Failed retry={() => void reload()}>Could not load channels: {error}</Failed>;
+  if (!view || !sources) return <Loading label="Loading channels" />;
   const needle = q.trim().toLowerCase();
   const hit = sources.filter((s) => s.source.includes(needle));
   // The open source stays in the group it was in when opened, so a save that changes its exceptions
@@ -672,7 +674,7 @@ export function SourcesPage({ d, sel, onAdd }: { d: HubData; sel: ChanSel; onAdd
   );
   return (
     <>
-      <label className="field"><input type="text" placeholder="Filter sources" aria-label="Filter sources" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+      <label className="field"><input type="text" placeholder="Filter sources" aria-label="Filter sources" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => clearOnEscape(e, q, setQ)} /></label>
       {hit.length === 0 && <p className="empty">{needle ? `No source matches ${q.trim()}.` : "No sources yet. A source shows here after its first notification."}</p>}
       {changed.length > 0 && <section aria-labelledby="src-changed"><h2 id="src-changed" className="group-h">Changed ({changed.length})</h2>{rows(changed)}</section>}
       {rest.length > 0 && <section aria-labelledby="src-all"><h2 id="src-all" className="group-h">All sources ({rest.length})</h2>{rows(rest)}</section>}
@@ -714,7 +716,7 @@ function SourceRow({ s, host, open, online, onAdd, onToggle, reload }: { s: HubS
           <div className="remove asking">
             <p className="note">Remove the channel settings for <Dotted id={s.source} />? The job is gone, so nothing uses them.</p>
             <div className="actions">
-              <button type="button" className="btn" disabled={busy} onClick={() => setAsking(false)}>Cancel</button>
+              <button type="button" className="btn" data-cancel="confirm" disabled={busy} onClick={() => setAsking(false)}>Cancel</button>
               <button type="button" className="btn danger" disabled={busy} onClick={() => void clear()}>{busy ? "Removing…" : "Remove settings"}</button>
             </div>
           </div>

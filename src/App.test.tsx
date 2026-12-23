@@ -16,6 +16,8 @@ vi.mock("./api", () => ({
   onRequestQuit: vi.fn().mockResolvedValue(() => {}),
   logMessage: vi.fn().mockResolvedValue(undefined),
   quitApp: vi.fn().mockResolvedValue(undefined),
+  CHANNELS_CHANGED: "lydra:channels-changed",
+  hubEditJob: vi.fn(async () => null),
 }));
 vi.mock("./update", async () => ({
   checkForUpdate: vi.fn().mockResolvedValue(null),
@@ -27,6 +29,7 @@ vi.mock("./update", async () => ({
 }));
 
 import App from "./App";
+import { EditForm } from "./components/JobChange";
 import * as api from "./api";
 import * as update from "./update";
 import { HOME, NOW, payload, WORK } from "./test/fixtures";
@@ -265,13 +268,14 @@ describe("App", () => {
     expect(line).toHaveClass("bad");
   });
 
-  it("the settings button opens the page and Back returns", async () => {
+  it("the gear opens Settings and Back returns", async () => {
+    mocked(api.getSettings).mockResolvedValue({ ...SETTINGS, os: "windows" });
     render(<App />);
     await screen.findByRole("group", { name: "Work account" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(await screen.findByRole("switch", { name: "Open at login" })).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Work account" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Accounts" }));
     expect(await screen.findByRole("group", { name: "Work account" })).toBeInTheDocument();
   });
 
@@ -290,7 +294,8 @@ describe("App", () => {
   it("saves a setting through the api and keeps the result", async () => {
     mocked(api.updateSettings).mockResolvedValue({ ...SETTINGS.settings, autoUpdate: false });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    await screen.findByRole("group", { name: "Work account" });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     fireEvent.click(await screen.findByRole("switch", { name: "Install updates automatically" }));
     await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ autoUpdate: false }));
     await waitFor(() => expect(screen.getByRole("switch", { name: "Install updates automatically" })).not.toBeChecked());
@@ -329,7 +334,8 @@ describe("App", () => {
     mocked(api.getSettings).mockResolvedValue({ ...SETTINGS, settings: { ...SETTINGS.settings, autoUpdate: false } });
     mocked(update.checkForUpdate).mockResolvedValue({ version: "2.0.0" });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    await screen.findByRole("group", { name: "Work account" });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(await screen.findByText("v2.0.0 available")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Install & restart" }));
     await waitFor(() => expect(update.restartToUpdate).toHaveBeenCalled());

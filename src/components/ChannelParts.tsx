@@ -1,4 +1,5 @@
 // Pieces the channel pages and the job and notification rows share: texts, the notifications block and data loading.
+import { useDirty } from "./Discard";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DependencyList } from "react";
 import * as api from "../api";
@@ -130,6 +131,7 @@ export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly,
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const { ref: list, more, measure } = useScrollCue<HTMLUListElement>([open, filter, chs.length]);
+  const picker = useDirty<HTMLDivElement>(!readOnly && open && chs.some((c) => sel.has(c.name) !== c.sends));
 
   if (chs.length === 0)
     return (
@@ -211,7 +213,7 @@ export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly,
       ) : !open ? (
         <div className="nb-acts"><button type="button" className="btn" onClick={begin}>Change channels…</button></div>
       ) : (
-        <div className="nb-pick pick">
+        <div ref={picker} className="nb-pick pick">
           {chs.length > 8 && (
             <label className="field"><input type="text" placeholder="Filter channels" aria-label="Filter channels" value={filter} onChange={(e) => setFilter(e.target.value)} /></label>
           )}
@@ -230,7 +232,7 @@ export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly,
           {shown.length === 0 && <p className="empty">No channel matches {filter.trim()}.</p>}
           {err && <p className="result bad lines" role="alert">{err}</p>}
           <div className="nb-acts end">
-            <button type="button" className="btn" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
+            <button type="button" className="btn" data-cancel="form" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
             <button type="button" className="btn primary" disabled={busy} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</button>
           </div>
         </div>

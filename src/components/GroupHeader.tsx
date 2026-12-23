@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from "react";
+import { useDirty } from "./Discard";
 import { groupKey } from "../format";
 import { MoreIcon } from "./icons";
 import type { GroupInfo } from "./MoveTo";
@@ -27,6 +28,7 @@ export default function GroupHeader({ id, group, names, syncEnabled, onEnvironme
   const btn = useRef<HTMLButtonElement>(null);
   const uid = useId();
 
+  const root = useDirty<HTMLDivElement>(open && draft.trim() !== name);
   const active = members.length > 1;
   const to = draft.trim();
   const same = names.find((n) => n !== name && groupKey(n) === groupKey(to));
@@ -35,6 +37,7 @@ export default function GroupHeader({ id, group, names, syncEnabled, onEnvironme
 
   const toggle = () => {
     setOpen(!open);
+    if (open) btn.current?.focus();
     setDraft(name);
     setError(null);
   };
@@ -47,7 +50,8 @@ export default function GroupHeader({ id, group, names, syncEnabled, onEnvironme
   };
 
   return (
-    <>
+    // The options button is this form's Cancel, so Escape asks before it drops a typed name.
+    <div ref={root} style={{ display: "contents" }}>
       <div className="group-line">
         <h2 className="group-h" id={id}>
           {name}
@@ -55,17 +59,12 @@ export default function GroupHeader({ id, group, names, syncEnabled, onEnvironme
             {active ? ` · ${members.length} accounts share sessions${environments ? " and environments" : ""}` : " · add 1 more account to sync"}
           </span>
         </h2>
-        <button ref={btn} type="button" className="icon-btn" data-group-options={name} aria-label={`${name} options`} title="Group options" aria-expanded={open} aria-controls={open ? `${uid}-panel` : undefined} disabled={busy} onClick={toggle}>
+        <button ref={btn} type="button" className="icon-btn" data-cancel={open ? "form" : undefined} data-group-options={name} aria-label={`${name} options`} title="Group options" aria-expanded={open} aria-controls={open ? `${uid}-panel` : undefined} disabled={busy} onClick={toggle}>
           <MoreIcon />
         </button>
       </div>
       {open && (
-        <div className="group-panel" id={`${uid}-panel`} role="group" aria-label={`${name} options`}
-          onKeyDown={(e) => {
-            if (e.key !== "Escape" || busy) return;
-            toggle();
-            btn.current?.focus();
-          }}>
+        <div className="group-panel" id={`${uid}-panel`} role="group" aria-label={`${name} options`}>
           <div className="group-opt">
             <div className="text">
               <span className="opt-label">
@@ -89,6 +88,6 @@ export default function GroupHeader({ id, group, names, syncEnabled, onEnvironme
           </form>
         </div>
       )}
-    </>
+    </div>
   );
 }

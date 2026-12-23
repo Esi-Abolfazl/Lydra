@@ -5,8 +5,8 @@ Lydra is a tray app for macOS, Windows and Linux. It runs several Claude desktop
 ## What it does
 
 - Opens each account in its own Claude desktop window, side by side.
-- Syncs sessions between the accounts of one sync group on a timer. A session you start in one account shows up in the others of its group. Sync is off for new accounts. The Accounts tab shows one section per sync group, then "Not synced". Open an account and choose "Move to" to put it in a group, start a new one, or take it out of every group. A group's ··· button opens its options, where you can also rename it. Upgrades keep every account in the group "Main".
-- Can also sync the saved environments of Claude's new-session menu in the same groups: adds, edits and deletes. This is off until you turn on "Sync environments" in a group's options (the ··· button next to its name on the Accounts tab). Each group has its own switch, and turning it off leaves each account with what it has. Claude keeps these in its browser storage, so Lydra adds its change there and touches nothing else in it. If a Claude update changes that storage, Lydra stops writing and the sync log says why. A change reaches an account when its Claude window is closed; "Restart all Claude windows" does that for all of them. Only environments on this computer sync. Cloud, SSH and Remote Control environments stay in their account, and so do environment variables and the model and effort of each environment. Claude allows 200 environments per login: when an account is full, the rest wait until there is room.
+- Syncs sessions between the accounts of one sync group on a timer. A session you start in one account shows up in the others of its group. Sync is off for new accounts. Accounts shows one section per sync group, then "Not synced". Open an account and choose "Move to" to put it in a group, start a new one, or take it out of every group. A group's ··· button opens its options, where you can also rename it. Upgrades keep every account in the group "Main".
+- Can also sync the saved environments of Claude's new-session menu in the same groups: adds, edits and deletes. This is off until you turn on "Sync environments" in a group's options (the ··· button next to its name in Accounts). Each group has its own switch, and turning it off leaves each account with what it has. Claude keeps these in its browser storage, so Lydra adds its change there and touches nothing else in it. If a Claude update changes that storage, Lydra stops writing and the sync log says why. A change reaches an account when its Claude window is closed; "Restart all Claude windows" does that for all of them. Only environments on this computer sync. Cloud, SSH and Remote Control environments stay in their account, and so do environment variables and the model and effort of each environment. Claude allows 200 environments per login: when an account is full, the rest wait until there is room.
 - "Remove from Lydra" keeps the account's folder on disk. For an account Lydra created, with its Claude window closed, you can also move that folder to the Trash. It is never deleted for good.
 - Shows the 5-hour and weekly use of each account.
 - Lets you give each account a color and a label.
@@ -51,7 +51,7 @@ sudo apt install ./Lydra_*_Linux_x64.deb
 - **Restart all Claude windows**: tray menu item or button in Settings. Use it after a Claude update. Lydra asks each window to quit, syncs once and reopens the ones that were open. A window that does not quit stays open and you quit it yourself.
 - **Scheduled tasks**: an account with tasks shows a "Scheduled tasks (N)" line in its details. Lydra never changes or copies a task.
 - **Sign in**: quit your other Claude windows first. The sign-in can open in another account.
-- **Settings**: click the gear button in the window.
+- **Settings**: on macOS choose Settings in the sidebar or the title menu; on Windows and Linux click the gear button.
   - Show in Dock (macOS): off keeps Lydra in the menu bar only.
   - Menu bar icon ("Tray icon" on Windows and Linux): "Two dragons" shows the 5-hour limit in the tall dragon and the weekly limits in the short one. "App tile" and "Border" show the highest limit.
   - Open at login: Lydra starts hidden in the tray.
@@ -61,7 +61,9 @@ sudo apt install ./Lydra_*_Linux_x64.deb
 
 ## Background hub (macOS)
 
-The window has four tabs: Accounts, Notifications, Jobs and Sessions. `lydrad`, a background service, does the work, so notifications and jobs keep going when the window is closed.
+The window has a sidebar with Accounts, Needs You, Notifications, Jobs, Sessions, Channels, Machines and Settings. Below 900px the sidebar becomes a menu in the title. `lydrad`, a background service, does the work, so notifications and jobs keep going when the window is closed.
+
+- **Needs You**: what waits for you now, such as an approval, a failed job or a sign-in.
 
 - **Notifications**: what your scripts and agents sent, newest first. Click "Show in Finder" on a notification that names a file to reveal it. "Mark all read" clears the count in the menu bar. With more than one machine, a menu at the top picks one machine or all.
 - **Jobs**: commands that run on a schedule. A job an agent adds waits under "Needs approval" until you click "Approve and enable". Each job keeps its runs from the last 24 hours (`run.recent` in the jobs API: start time, exit and whether you ran it by hand). Open a job to see its command, schedule, who added it and the last 20 lines of its log. "Edit" changes a job at once.
@@ -69,9 +71,9 @@ The window has four tabs: Accounts, Notifications, Jobs and Sessions. `lydrad`, 
   - "Added by" names the agent app from its token. The model, folder and session next to it are what the agent reported; Lydra cannot check them.
   - Jobs also show "Last changed by" after an approved change or your edit. Revoking an app keeps its jobs.
 - **Sessions**: the Claude Code sessions running on this Mac. Stop asks first, then sends the session a stop signal.
-- **Settings** (gear) holds the hub pages:
-  - Machines: this Mac and the machines you added, with their state. "Add a machine" checks the machine's certificate fingerprint for you.
-  - Channels: where notifications go (desktop, Telegram, webhook). Each channel sends every source or only the sources you turn on, at a level you pick. Open a channel to send a test, see its recent deliveries and turn single sources off or on. The Sources page lists every source with one switch per channel; a job's own settings are in its row under Jobs. Tokens are stored on the machine and never shown again. Webhooks do not carry Added by.
+- **Channels**: where notifications go (desktop, Telegram, webhook). Each channel sends every source or only the sources you turn on, at a level you pick. Open a channel to send a test, see its recent deliveries and turn single sources off or on. The Sources page lists every source with one switch per channel; a job's own settings are in its row under Jobs. Tokens are stored on the machine and never shown again. Webhooks do not carry Added by.
+- **Machines**: this Mac and the machines you added, with their state. "Add a machine" checks the machine's certificate fingerprint for you.
+- **Settings** holds two hub pages:
   - Command line and agents: installs the `lydra` command, copies the setup for one agent app, and lists the agent apps. Each app has its own token; "Revoke" cuts off only that app.
   - launchd jobs: pick existing launchd jobs to show under Jobs. Lydra can start and stop them. It never edits, loads or removes them.
 
@@ -154,7 +156,7 @@ docker exec lydrad lydra token show
 docker exec lydrad lydra token show --fingerprint
 ```
 
-In the Lydra window, open Settings, Machines, "Add a machine". Paste the token, then the fingerprint; Lydra compares it for you. To approve the NAS's jobs from the window, paste its owner token instead of the agent token:
+In the Lydra window, open Machines, "Add a machine". Paste the token, then the fingerprint; Lydra compares it for you. To approve the NAS's jobs from the window, paste its owner token instead of the agent token:
 
 ```bash
 docker exec lydrad cat /data/owner.token

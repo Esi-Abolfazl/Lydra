@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useDirty } from "./Discard";
 import { labelOk, PALETTE } from "../format";
 import type { AccountStatus } from "../types";
 
@@ -14,6 +15,7 @@ export default function FrameEditor({ a, onSave, onDone }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const valid = labelOk(label);
+  const root = useDirty<HTMLDivElement>(label !== a.label || color !== a.color.toLowerCase());
 
   const save = async () => {
     if (!valid || saving) return;
@@ -25,7 +27,7 @@ export default function FrameEditor({ a, onSave, onDone }: Props) {
   };
 
   return (
-    <div className="editor">
+    <div ref={root} className="editor">
       <label>
         <span className="sr-only" style={{ position: "absolute", left: -9999 }}>Label</span>
         <input
@@ -53,7 +55,7 @@ export default function FrameEditor({ a, onSave, onDone }: Props) {
       {!valid && <p className="note">Up to 16 characters, no : or ,</p>}
       {error && <p className="error">{error}</p>}
       <div className="actions">
-        <button type="button" className="quiet" onClick={onDone}>Cancel</button>
+        <button type="button" className="quiet" data-cancel="form" onClick={onDone}>Cancel</button>
         <button type="button" className="btn" disabled={!valid || saving} onClick={save}>Save</button>
       </div>
     </div>

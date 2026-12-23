@@ -77,7 +77,7 @@ export const hubPutChannel = (host: Host, name: string, body: ChannelBody) => ch
 /** Removes the channel, its secret and every source exception for it. */
 export const hubDeleteChannel = (host: Host, name: string) => changed(hub<unknown>({ op: "deleteChannel", host, name }));
 /** One test to this channel, ignoring rules and level. Resolves with the outcome, failed or not. */
-export const hubTestChannel = (host: Host, name: string) => hub<ChannelResult>({ op: "testChannel", host, name });
+export const hubTestChannel = (host: Host, name: string) => changed(hub<ChannelResult>({ op: "testChannel", host, name }));
 export const hubSources = (host: Host, key?: string) => hub<HubSource[]>({ op: "sources", host, key });
 /** `default` removes the exception. */
 export const hubSetSource = (host: Host, source: string, channel: string, state: "on" | "off" | "default") =>

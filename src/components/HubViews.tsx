@@ -4,24 +4,13 @@ import { CLAIMS_NOTE, ChangeBlock, EditForm, OriginRows, Sub, actError, addedPar
 import * as api from "../api";
 import { badgeText, dayStrip, dayText, exitText, failedChannels, hostKey, hostLabel, isStderrLine, jobGroup, lastResultShort, lastRunText, logLineText, machineLine, nextRunText, scheduleShort, scheduleText, timeText, type JobGroup } from "../hub";
 import { unreadOf, type HubData } from "../useHub";
+import { Callout, Empty, Loading } from "./Views";
 import { JobNotifications, REACH_TEXT, lcFirst, outcomeText, skipReason } from "./ChannelParts";
-import type { AdoptedJob, HubChannel, HubJob, HubNote, LiveSession, LogTimeFormat, Machine, NoteLevel } from "../types";
-import { BellIcon, CheckIcon, CircleCheckIcon, CircleXIcon, TrashIcon, TriangleAlertIcon, WarnIcon, ChevronRightIcon } from "./icons";
+import type { AdoptedJob, ChannelSummary, HubJob, HubNote, LiveSession, LogTimeFormat, Machine, NoteLevel } from "../types";
+import { BellIcon, CheckIcon, CircleCheckIcon, CircleXIcon, TrashIcon, TriangleAlertIcon, ChevronRightIcon } from "./icons";
 
 /** `undefined` is every machine; `null` is this Mac. */
 export type HostFilter = string | null | undefined;
-
-export function Callout({ children, acts, hot }: { children: ReactNode; acts?: ReactNode; hot?: boolean }) {
-  return (
-    <div className={`callout${hot ? " hot" : ""}`} role={hot ? "alert" : undefined}>
-      <WarnIcon />
-      <div className="body">
-        <p>{children}</p>
-        {acts && <div className="acts">{acts}</div>}
-      </div>
-    </div>
-  );
-}
 
 const Code = ({ children }: { children: ReactNode }) => <span className="code">{children}</span>;
 
@@ -88,22 +77,36 @@ function hostsOf(d: HubData, filter: HostFilter): Machine[] {
   return filter === undefined ? all : all.filter((m) => m.name === filter);
 }
 
-/** One callout per covered host that cannot be read now. */
+const troubled = (d: HubData, filter: HostFilter) => hostsOf(d, filter).filter((m) => m.name !== null && m.state !== "online" && m.state !== "mismatch");
+
+/** One callout per covered host that cannot be read now. Offline hosts go under the list instead. */
 function HostProblems({ d, filter, onOpenMachines }: { d: HubData; filter: HostFilter; onOpenMachines: () => void }) {
   return (
     <>
-      {hostsOf(d, filter)
-        .filter((m) => m.name !== null && m.state !== "online" && m.state !== "mismatch")
+      {troubled(d, filter)
+        .filter((m) => m.state !== "offline")
+        .map((m) => {
+          const hot = m.state === "pin" || m.state === "refused" || m.state === "error";
+          return (
+            <Callout key={hostKey(m.name)} hot={hot} acts={m.state === "pin" || m.state === "refused" ? <button type="button" className="btn" onClick={onOpenMachines}>Open machines</button> : undefined}>
+              {`${hostLabel(m.name)}: ${machineLine(m).text}`}
+            </Callout>
+          );
+        })}
+    </>
+  );
+}
+
+function OfflineLines({ d, filter }: { d: HubData; filter: HostFilter }) {
+  return (
+    <>
+      {troubled(d, filter)
+        .filter((m) => m.state === "offline")
         .map((m) => {
           const k = hostKey(m.name);
           const at = d.seen[k];
           const upTo = at ? ` Showing what it sent up to ${timeText(new Date(at).toISOString())}.` : "";
-          const hot = m.state === "pin" || m.state === "refused" || m.state === "error";
-          return (
-            <Callout key={k} hot={hot} acts={m.state === "pin" || m.state === "refused" ? <button type="button" className="btn" onClick={onOpenMachines}>Open machines</button> : undefined}>
-              {m.state === "offline" ? `${hostLabel(m.name)} is offline.${upTo}` : `${hostLabel(m.name)}: ${machineLine(m).text}`}
-            </Callout>
-          );
+          return <p key={k} className="empty">{`${hostLabel(m.name)} is offline.${upTo}`}</p>;
         })}
     </>
   );
@@ -148,19 +151,6 @@ export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onDropp
       onRefresh();
     }
   };
-  // Channel names and levels come from the machine: once per machine here, not once per open row. A token that cannot read them loses the "(removed)" and level hints.
-  // Refetched when the set of online owner machines changes, or when a channel changes (api.ts fires CHANNELS_CHANGED).
-  const [chansBy, setChansBy] = useState<Record<string, HubChannel[]>>({});
-  const [chanTick, setChanTick] = useState(0);
-  const ownerHosts = hosts.filter((m) => m.owner && m.state === "online").map((m) => m.name);
-  useEffect(() => {
-    const bump = () => setChanTick((t) => t + 1);
-    window.addEventListener(api.CHANNELS_CHANGED, bump);
-    return () => window.removeEventListener(api.CHANNELS_CHANGED, bump);
-  }, []);
-  useEffect(() => {
-    for (const h of ownerHosts) api.hubChannels(h).then((v) => setChansBy((p) => ({ ...p, [hostKey(h)]: v.channels })), () => {});
-  }, [ownerHosts.map(hostKey).join("|"), chanTick]);
   const readNotes = notes.filter((n) => !unread.has(n));
   const [confirmClear, setConfirmClear] = useState(false);
   const clearRead = async () => {
@@ -189,11 +179,7 @@ export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onDropp
   const localNotes = new Set(d.notes[hostKey(null)] ?? []);
 
   if (!loaded && live)
-    return (
-      <ul className="a-list" aria-busy="true" aria-label="Loading notifications">
-        {[0, 1, 2].map((i) => <li key={i} className="a-item skeleton" />)}
-      </ul>
-    );
+    return <Loading label="Loading notifications" />;
 
   const days: [string, HubNote[]][] = [];
   for (const n of notes) {
@@ -206,11 +192,10 @@ export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onDropp
       <HostProblems d={d} filter={filter} onOpenMachines={onOpenMachines} />
       {notes.length === 0 ? (
         loaded && (
-          <div className="empty-state">
-            <p className="title">Nothing yet</p>
+          <Empty title="Nothing yet">
             <p className="dim">Scripts send notifications with <Code>lydra notify</Code>.</p>
             {onEmptyCli}
-          </div>
+          </Empty>
         )
       ) : (
         <>
@@ -221,7 +206,7 @@ export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onDropp
                 <>
                   <span>Delete {readNotes.length} read?</span>
                   <button type="button" className="btn danger" disabled={marking} onClick={() => void clearRead()}>Delete</button>
-                  <button type="button" className="btn" disabled={marking} onClick={() => setConfirmClear(false)}>Cancel</button>
+                  <button type="button" className="btn" data-cancel="confirm" disabled={marking} onClick={() => setConfirmClear(false)}>Cancel</button>
                 </>
               ) : (
                 <>
@@ -234,16 +219,17 @@ export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onDropp
           {err && <p className="error">{err}</p>}
           {days.map(([day, list]) => (
             <section key={day} aria-label={day}>
-              <p className="group-h">{day}</p>
+              <h2 className="group-h">{day}</h2>
               <ul className="a-list">
                 {list.map((n) => (
-                  <NoteRow key={`${hostKey(from.get(n)!.name)}/${n.id}`} n={n} m={from.get(n)!} chans={chansBy[hostKey(from.get(n)!.name)] ?? null} unread={unread.has(n)} multi={multi && filter === undefined} local={localNotes.has(n)} onRefresh={onRefresh} onDropped={onDropped} onChangeWhere={onChangeWhere} />
+                  <NoteRow key={`${hostKey(from.get(n)!.name)}/${n.id}`} n={n} m={from.get(n)!} chans={d.channels[hostKey(from.get(n)!.name)] ?? null} unread={unread.has(n)} multi={multi && filter === undefined} local={localNotes.has(n)} onRefresh={onRefresh} onDropped={onDropped} onChangeWhere={onChangeWhere} />
                 ))}
               </ul>
             </section>
           ))}
         </>
       )}
+      <OfflineLines d={d} filter={filter} />
     </>
   );
 }
@@ -271,7 +257,7 @@ function RunBoxes({ run }: { run: NonNullable<HubNote["run"]> }) {
 }
 
 /** Where a notice went, one row per channel: the outcome and why the channel was picked or skipped. */
-function DeliveredTo({ n, m, chans, onChangeWhere }: { n: HubNote; m: Machine; chans: HubChannel[] | null; onChangeWhere: (rule: string, host: string | null) => void }) {
+function DeliveredTo({ n, m, chans, onChangeWhere }: { n: HubNote; m: Machine; chans: ChannelSummary[] | null; onChangeWhere: (rule: string, host: string | null) => void }) {
   const out = (v: string) => <span className={v === "ok" ? "ok" : v.startsWith("error:") ? "hot" : ""}>{outcomeText(v)}</span>;
   // A notification from another machine: what this Mac's channels did, then that machine's own channels.
   const sets = [...(n.relayed ? [{ by: n.relayed, chans: null, where: hostLabel(null) }] : []), { by: n, chans, where: n.relayed ? hostLabel(m.name) : null }];
@@ -306,7 +292,7 @@ function NoteRow({ n, m, chans, unread, multi, local, onRefresh, onDropped, onCh
   n: HubNote;
   m: Machine;
   /** The machine's channels, read once by the list; null when its token cannot read them. */
-  chans: HubChannel[] | null;
+  chans: ChannelSummary[] | null;
   unread: boolean;
   multi: boolean;
   local: boolean;
@@ -424,13 +410,11 @@ const GROUPS: [JobGroup, string][] = [
 
 export function Jobs({ d, filter, multi, fmt, onRefresh, onOpenMachines, onAddChannel }: { d: HubData; filter: HostFilter; multi: boolean; fmt: LogTimeFormat; onRefresh: () => void; onOpenMachines: () => void; onAddChannel: (host: string | null) => void }) {
   const hosts = hostsOf(d, filter);
-  const rows = hosts.flatMap((m) => {
-    const j = d.jobs[hostKey(m.name)];
-    return Array.isArray(j) ? j.map((job) => ({ m, job })) : [];
-  });
+  const rows = hosts.flatMap((m) => (d.jobs[hostKey(m.name)] ?? []).map((job) => ({ m, job })));
+  // An unreachable machine already has its own line (HostProblems).
   const errors = hosts.flatMap((m) => {
-    const j = d.jobs[hostKey(m.name)];
-    return j && !Array.isArray(j) ? [`${hostLabel(m.name)}: ${j.error}`] : [];
+    const e = d.jobErrors[hostKey(m.name)];
+    return e && (m.state === "online" || m.state === "mismatch") ? [`${hostLabel(m.name)}: ${e}`] : [];
   });
   const adopted = filter === undefined || filter === null ? d.adopted?.items ?? [] : [];
   const loaded = hosts.some((m) => d.jobs[hostKey(m.name)]);
@@ -438,17 +422,17 @@ export function Jobs({ d, filter, multi, fmt, onRefresh, onOpenMachines, onAddCh
     <>
       <HostProblems d={d} filter={filter} onOpenMachines={onOpenMachines} />
       {errors.map((e) => <Callout key={e} hot>{e}</Callout>)}
+      {!loaded && errors.length === 0 && hosts.some((m) => m.state === "online" || m.state === "mismatch") && <Loading label="Loading jobs" />}
       {loaded && rows.length === 0 && adopted.length === 0 && (
-        <div className="empty-state">
-          <p className="title">No jobs{filter === undefined ? "" : ` on ${hostLabel(filter)}`}</p>
+        <Empty title={`No jobs${filter === undefined ? "" : ` on ${hostLabel(filter)}`}`}>
           <p className="dim">Agents add them with <Code>job_add</Code>; you approve them here.</p>
-        </div>
+        </Empty>
       )}
       {GROUPS.map(([g, title]) => {
         const list = rows.filter((r) => jobGroup(r.job) === g);
         return list.length > 0 && (
           <section key={g} aria-label={title}>
-            <p className="group-h">{title}</p>
+            <h2 className="group-h">{title}</h2>
             <ul className="a-list">
               {list.map(({ m, job }) => <JobRow key={`${hostKey(m.name)}/${job.job.name}`} m={m} j={job} multi={multi && filter === undefined} fmt={fmt} onRefresh={onRefresh} onAddChannel={onAddChannel} />)}
             </ul>
@@ -457,18 +441,22 @@ export function Jobs({ d, filter, multi, fmt, onRefresh, onOpenMachines, onAddCh
       })}
       {adopted.length > 0 && (
         <section aria-label="Adopted from launchd">
-          <p className="group-h">Adopted from launchd · read only</p>
+          <h2 className="group-h">Adopted from launchd · read only</h2>
           <ul className="a-list">
             {adopted.map((a) => <AdoptedRow key={a.label} a={a} fmt={fmt} onRefresh={onRefresh} />)}
           </ul>
         </section>
       )}
+      <OfflineLines d={d} filter={filter} />
     </>
   );
 }
 
+const unreachable = (m: Machine) => m.state !== "online" && m.state !== "mismatch";
+
 /** Why owner actions are off on this machine, or null when they work. */
 function ownerBlock(m: Machine): string | null {
+  if (unreachable(m)) return `${hostLabel(m.name)} can't be reached, so its jobs are read only.`;
   if (m.state === "mismatch") return `${hostLabel(m.name)} runs another API version, so its jobs are read only here.`;
   if (!m.owner) return `Approving and editing jobs on ${hostLabel(m.name)} needs its owner token. Add the machine again with it.`;
   return null;
@@ -553,14 +541,14 @@ function JobRow({ m, j, multi, fmt, onRefresh, onAddChannel }: { m: Machine; j: 
     : g === "running" ? [j.run.lastRunAt && `Started ${timeText(j.run.lastRunAt)}`]
     : [scheduleShort(j.job.schedule), result ? <span className={result.state === "failed" ? "hot" : result.state === "ok" ? "ok" : ""}>{result.text}</span> : "not run yet"];
   const main =
-    g === "running" ? <button type="button" className="btn" disabled={!!busy} onClick={() => void act("stop")}>{busy === "stop" ? "Stopping…" : "Stop"}</button>
-    : g === "scheduled" ? <button type="button" className="btn" disabled={!!busy || m.state === "mismatch"} onClick={() => void act("run")}>{busy === "run" ? "Starting…" : "Run now"}</button>
+    g === "running" ? <button type="button" className="btn" disabled={!!busy || unreachable(m)} onClick={() => void act("stop")}>{busy === "stop" ? "Stopping…" : "Stop"}</button>
+    : g === "scheduled" ? <button type="button" className="btn" disabled={!!busy || m.state === "mismatch" || unreachable(m)} onClick={() => void act("run")}>{busy === "run" ? "Starting…" : "Run now"}</button>
     : g === "off" ? <button type="button" className="btn" disabled={!!busy || !!block} title={block ?? undefined} onClick={() => void act("enable")}>{busy === "enable" ? "Enabling…" : "Enable"}</button>
     : <span />;
   return (
     <li className="a-item" data-open={open || undefined}>
       <div className="h-row">
-        <button type="button" className="row-toggle" aria-expanded={open} onClick={() => { setOpen(!open); setConfirm(false); setDone(null); }}>
+        <button type="button" className="row-toggle" data-row-id={`job/${hostKey(m.name)}/${name}`} aria-expanded={open} onClick={() => { setOpen(!open); setConfirm(false); setDone(null); }}>
           <span className="h-main">
             <span className="h-title">
               {dot && <span className={`dot ${dot === "none" ? "off" : dot}`} role="img" aria-label={dotLabel[dot]} />}
@@ -629,7 +617,7 @@ function JobRow({ m, j, multi, fmt, onRefresh, onAddChannel }: { m: Machine; j: 
                 <>
                   <p className="note">Remove {name} from {hostLabel(m.name)}? Its log goes too.</p>
                   <div className="actions">
-                    <button type="button" className="btn" onClick={() => setConfirm(false)}>Cancel</button>
+                    <button type="button" className="btn" data-cancel="confirm" onClick={() => setConfirm(false)}>Cancel</button>
                     <button type="button" className="btn danger" disabled={!!busy} onClick={() => void act("remove")}>{busy === "remove" ? "Removing…" : "Remove job"}</button>
                   </div>
                 </>
@@ -712,14 +700,13 @@ function ago(startSecs: number): string {
 }
 
 export function Sessions({ d, onRefresh }: { d: HubData; onRefresh: () => void }) {
-  if (d.sessions === null) return <p className="empty">Loading sessions…</p>;
+  if (d.sessions === null) return <Loading label="Loading sessions" />;
   if (d.sessions === "unknown") return <Callout hot>Lydra could not read running processes, so it cannot list sessions.</Callout>;
   if (d.sessions.length === 0)
     return (
-      <div className="empty-state">
-        <p className="title">No sessions</p>
+      <Empty title="No sessions">
         <p className="dim">No Claude Code sessions are running.</p>
-      </div>
+      </Empty>
     );
   return (
     <>
@@ -764,7 +751,7 @@ function SessionRow({ s, onRefresh }: { s: LiveSession; onRefresh: () => void })
           <div className="confirm">
             <p>Stop “{title}”? Claude gets a stop signal. Work it has not saved may be lost.</p>
             <div className="acts">
-              <button type="button" className="btn" onClick={() => setConfirm(false)}>Cancel</button>
+              <button type="button" className="btn" data-cancel="confirm" onClick={() => setConfirm(false)}>Cancel</button>
               <button type="button" className="btn danger" onClick={() => void stop()}>Stop session</button>
             </div>
           </div>

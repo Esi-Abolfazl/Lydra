@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import { hostKey } from "./hub";
-import type { AdoptedJob, HubJob, HubNote, LiveSession, MachinesView } from "./types";
+import type { AdoptedJob, ChannelSummary, HubJob, HubNote, LiveSession, MachinesView } from "./types";
 
 const REFRESH_MS = 30_000;
 
@@ -14,7 +14,12 @@ export interface HubData {
   notes: Record<string, HubNote[]>;
   /** The copies this Mac sent through its channels for other machines. `notes` holds the originals only. */
   copies: HubNote[];
-  jobs: Record<string, HubJob[] | { error: string }>;
+  /** Kept from the last good read; missing means "not read", never "no jobs". */
+  jobs: Record<string, HubJob[]>;
+  jobErrors: Record<string, string>;
+  /** Read for this Mac and online owner machines only. */
+  channels: Record<string, ChannelSummary[]>;
+  channelErrors: Record<string, string>;
   /** When each host was last reachable. */
   seen: Record<string, number>;
   adopted: { candidates: string[]; items: AdoptedJob[] } | null;
@@ -22,7 +27,7 @@ export interface HubData {
   sessions: LiveSession[] | "unknown" | null;
 }
 
-const EMPTY: HubData = { view: null, error: null, notes: {}, copies: [], jobs: {}, seen: {}, adopted: null, sessions: null };
+const EMPTY: HubData = { view: null, error: null, notes: {}, copies: [], jobs: {}, jobErrors: {}, channels: {}, channelErrors: {}, seen: {}, adopted: null, sessions: null };
 
 /** Lists each relayed notification once: on its own machine, with what this Mac's channels did. */
 function split(raw: Record<string, HubNote[]>): Pick<HubData, "notes" | "copies"> {
@@ -44,54 +49,111 @@ function split(raw: Record<string, HubNote[]>): Pick<HubData, "notes" | "copies"
   return { notes, copies };
 }
 
+const without = <T,>(o: Record<string, T>, key: string): Record<string, T> => {
+  const { [key]: _gone, ...rest } = o;
+  return rest;
+};
+
 export function useHub(enabled: boolean) {
   const [d, setD] = useState<HubData>(EMPTY);
   const notesRef = useRef<Record<string, HubNote[]>>({});
-  const busy = useRef(false);
+  // One per source, so a sleeping machine holds back only its own reads. The value is the read asked for meanwhile.
+  const busy = useRef(new Map<string, (() => Promise<void>) | null>());
+  // Raised by `forget`: a read that started before it must not put the machine's rows back.
+  const gen = useRef<Record<string, number>>({});
+  const removals = useRef(0);
+
+  const once = useCallback(async (key: string, f: () => Promise<void>) => {
+    if (busy.current.has(key)) return void busy.current.set(key, f);
+    // Runs again only when asked during the last run, however often: asks come from outside, so this ends.
+    for (let next: (() => Promise<void>) | null | undefined = f; next; next = busy.current.get(key)) {
+      busy.current.set(key, null);
+      await next().catch(() => {});
+    }
+    busy.current.delete(key);
+  }, []);
+
+  /** A host's notifications and jobs, merged as soon as they answer. */
+  const readHost = useCallback((host: string | null) => {
+    const k = hostKey(host);
+    return once(`host:${k}`, async () => {
+      const g = gen.current[k];
+      const gone = () => gen.current[k] !== g;
+      const have = notesRef.current[k];
+      const after = have?.length ? have[have.length - 1].id : null;
+      const notes = async () => {
+        const add = await api.hubHistory(host, after);
+        // Added to the list as it is now: a delete during the read must hold.
+        if (gone()) return;
+        notesRef.current = { ...notesRef.current, [k]: [...(notesRef.current[k] ?? []), ...add] };
+        setD((o) => ({ ...o, ...split(notesRef.current) }));
+      };
+      const jobs = async () => {
+        try {
+          const list = await api.hubJobs(host);
+          if (!gone()) setD((o) => ({ ...o, jobs: { ...o.jobs, [k]: list }, jobErrors: without(o.jobErrors, k) }));
+        } catch (e) {
+          if (!gone()) setD((o) => ({ ...o, jobErrors: { ...o.jobErrors, [k]: String(e) } }));
+        }
+      };
+      await Promise.allSettled([notes(), jobs()]);
+    });
+  }, [once]);
+
+  const readChannels = useCallback((host: string | null) => {
+    const k = hostKey(host);
+    return once(`channels:${k}`, async () => {
+      const g = gen.current[k];
+      try {
+        const list = (await api.hubChannels(host)).channels.map(({ name, kind, default: reach, level, lastTest, lastDelivery }) => ({ name, kind, default: reach, level, lastTest, lastDelivery }));
+        if (gen.current[k] === g) setD((o) => ({ ...o, channels: { ...o.channels, [k]: list }, channelErrors: without(o.channelErrors, k) }));
+      } catch (e) {
+        if (gen.current[k] === g) setD((o) => ({ ...o, channelErrors: { ...o.channelErrors, [k]: String(e) } }));
+      }
+    });
+  }, [once]);
 
   const refresh = useCallback(async () => {
-    if (!enabled || busy.current) return;
-    busy.current = true;
-    try {
+    if (!enabled) return;
+    // This Mac's reads do not wait for the machine list, which can wait on a sleeping machine.
+    // shortcut: remote reads and the mark-read result still wait for the slowest machine in the list, add a
+    // per-host status operation in hub_view.rs when the Machines screen is built.
+    const here = Promise.allSettled([readHost(null), readChannels(null)]);
+    const adopted = once("adopted", async () => {
+      const a = await api.hubAdopted();
+      setD((o) => ({ ...o, adopted: a }));
+    });
+    const sessions = once("sessions", async () => {
+      let s: HubData["sessions"];
+      try {
+        s = await api.hubSessions();
+      } catch {
+        s = "unknown";
+      }
+      setD((o) => ({ ...o, sessions: s }));
+    });
+    const hosts = once("machines", async () => {
       let view: MachinesView;
+      const before = removals.current;
       try {
         view = await api.hubMachines();
       } catch (e) {
         setD((o) => ({ ...o, error: String(e) }));
         return;
       }
+      // A machine removed during the read is still in this answer; the removal asked for another read.
+      if (removals.current !== before) return;
       const live = view.machines.filter((m) => m.state === "online" || m.state === "mismatch");
-      const fresh: [string, boolean, HubNote[]][] = [];
-      const jobs: HubData["jobs"] = {};
-      await Promise.all(
-        live.map(async (m) => {
-          const k = hostKey(m.name);
-          const have = notesRef.current[k];
-          const after = have?.length ? have[have.length - 1].id : null;
-          const [h, j] = await Promise.allSettled([api.hubHistory(m.name, after), api.hubJobs(m.name)]);
-          if (h.status === "fulfilled") fresh.push([k, !!have, h.value]);
-          jobs[k] = j.status === "fulfilled" ? j.value : { error: String(j.reason) };
-        }),
-      );
-      // Added to the list as it is now: a delete or a removed machine during the reads must hold.
-      const notes = { ...notesRef.current };
-      for (const [k, had, add] of fresh) if (!had || notes[k]) notes[k] = [...(notes[k] ?? []), ...add];
-      notesRef.current = notes;
-      const [adopted, sessions] = await Promise.allSettled([api.hubAdopted(), api.hubSessions()]);
       const now = Date.now();
-      setD((o) => ({
-        view,
-        error: null,
-        ...split(notesRef.current),
-        jobs,
-        seen: { ...o.seen, ...Object.fromEntries(live.map((m) => [hostKey(m.name), now])) },
-        adopted: adopted.status === "fulfilled" ? adopted.value : o.adopted,
-        sessions: sessions.status === "fulfilled" ? sessions.value : "unknown",
-      }));
-    } finally {
-      busy.current = false;
-    }
-  }, [enabled]);
+      setD((o) => ({ ...o, view, error: null, seen: { ...o.seen, ...Object.fromEntries(live.map((m) => [hostKey(m.name), now])) } }));
+      // Not awaited here, so the next poll can read the machine list while one host is still answering.
+      void Promise.allSettled([
+        ...live.filter((m) => m.name !== null).map((m) => readHost(m.name)),
+        ...live.filter((m) => m.name !== null && m.state === "online" && m.owner).map((m) => readChannels(m.name)),
+      ]);
+    });
+    await Promise.allSettled([here, adopted, sessions, hosts]);
+  }, [enabled, once, readHost, readChannels]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -99,16 +161,21 @@ export function useHub(enabled: boolean) {
     const t = setInterval(() => void refresh(), REFRESH_MS);
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
+    window.addEventListener(api.CHANNELS_CHANGED, onFocus);
     return () => {
       clearInterval(t);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener(api.CHANNELS_CHANGED, onFocus);
     };
   }, [enabled, refresh]);
 
-  /** A removed machine's cached notifications go with it. */
+  /** A removed machine's cached rows go with it. */
   const forget = useCallback((key: string) => {
-    const { [key]: _gone, ...rest } = notesRef.current;
-    notesRef.current = rest;
+    notesRef.current = without(notesRef.current, key);
+    gen.current[key] = (gen.current[key] ?? 0) + 1;
+    removals.current++;
+    for (const k of [`host:${key}`, `channels:${key}`]) if (busy.current.has(k)) busy.current.set(k, null);
+    setD((o) => ({ ...o, view: o.view && { ...o.view, machines: o.view.machines.filter((m) => hostKey(m.name) !== key) }, ...split(notesRef.current), jobs: without(o.jobs, key), jobErrors: without(o.jobErrors, key), channels: without(o.channels, key), channelErrors: without(o.channelErrors, key) }));
   }, []);
 
   /** Deleted notifications leave the cache: history reads only fetch IDs after the newest one held. */

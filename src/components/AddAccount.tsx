@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useDirty } from "./Discard";
 
 interface Props {
   /** Names of the accounts that exist (the uniqueness check; the backend decides in the end). */
@@ -24,6 +25,7 @@ export default function AddAccount({ names, onAdd, onDone }: Props) {
   const [name, setName] = useState("");
   const [backendError, setBackendError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const root = useDirty<HTMLElement>(name.trim() !== "");
   const problem = nameProblem(name, names);
   const canSave = name.trim() !== "" && !problem && !saving;
 
@@ -37,7 +39,7 @@ export default function AddAccount({ names, onAdd, onDone }: Props) {
   };
 
   return (
-    <section className="tile add" aria-label="Add account">
+    <section ref={root} className="tile add" aria-label="Add account">
       <div className="editor">
         <input
           type="text"
@@ -57,7 +59,7 @@ export default function AddAccount({ names, onAdd, onDone }: Props) {
           </p>
         )}
         <div className="actions">
-          <button type="button" className="quiet" onClick={onDone}>Cancel</button>
+          <button type="button" className="quiet" data-cancel="form" onClick={onDone}>Cancel</button>
           <button type="button" className="btn" disabled={!canSave} onClick={() => void save()}>Add</button>
         </div>
       </div>

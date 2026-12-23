@@ -83,7 +83,7 @@ function RemoveBlock({ a, onRemove }: { a: AccountStatus; onRemove: Props["onRem
             </>
           )}
           <div className="actions">
-            <button ref={keepBtn} type="button" className="btn" onClick={() => { setAsking(false); setTrash(false); }}>Keep</button>
+            <button ref={keepBtn} type="button" className="btn" data-cancel="confirm" onClick={() => { setAsking(false); setTrash(false); }}>Keep</button>
             <button type="button" className="btn danger" disabled={busy} onClick={remove}>Remove</button>
           </div>
         </>
@@ -162,7 +162,7 @@ export default function AccountCard({ a, open, onToggle, nowMs, opening, openErr
     <li className="a-item" data-open={open || undefined}>
       <div role="group" aria-label={`${a.name} account`}>
         <div className="rowhead">
-          <button type="button" className={`row-toggle${minis.length > 0 ? " has-mini" : ""}`} aria-expanded={open} aria-controls={detailId} onClick={() => onToggle(a.id)}>
+          <button type="button" className={`row-toggle${minis.length > 0 ? " has-mini" : ""}`} data-row-id={a.id} aria-expanded={open} aria-controls={detailId} onClick={() => onToggle(a.id)}>
             <span className="chip" style={{ background: a.color, color: textOn(a.color) }} aria-hidden="true">
               {firstGrapheme(shown)}
             </span>

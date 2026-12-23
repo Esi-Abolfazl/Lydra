@@ -1,0 +1,153 @@
+---
+name: Lydra
+description: A classic Mac app with a gray sidebar, a list, details, and saffron as the only accent.
+colors:
+  page: "#ffffff"
+  ink: "#1d1d1f"
+  dim: "#6a6a6f"
+  line: "#e6e6e8"
+  side: "#ececee"
+  group: "#f6f6f7"
+  saffron: "#ffc606"
+  saffron-ink: "#101012"
+  sel: "#ffefb5"
+  sel-edge: "#7a5c00"
+  att: "#b8402c"
+typography:
+  title:
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, system-ui, Segoe UI, sans-serif"
+    fontSize: "15px"
+    fontWeight: 650
+    lineHeight: "20px"
+  body:
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, system-ui, Segoe UI, sans-serif"
+    fontSize: "13px"
+    lineHeight: 1.4
+  small:
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, system-ui, Segoe UI, sans-serif"
+    fontSize: "12px"
+  mono:
+    fontFamily: "ui-monospace, SF Mono, Menlo, monospace"
+    fontSize: "11.5px"
+rounded:
+  control: "6px"
+  row: "8px"
+  box: "10px"
+spacing:
+  s1: "4px"
+  s2: "8px"
+  s3: "12px"
+components:
+  button-primary:
+    backgroundColor: "{colors.saffron}"
+    textColor: "{colors.saffron-ink}"
+    rounded: "{rounded.control}"
+    height: "26px"
+  list-row-selected:
+    backgroundColor: "{colors.sel}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.row}"
+---
+
+# Design System: Lydra
+
+## Overview
+
+**Creative North Star: "The tool that came with the Mac"**
+
+Lydra looks like a utility the system shipped with: a source list, a list and details, in the
+system font. Calm rows stay gray. Color appears only where it says something.
+
+It is not a dark operations dashboard, and it has no card per type of thing.
+
+The values above are the light theme. `src/tokens.css` owns every value for both themes, so change it
+there first.
+
+**Key Characteristics:**
+
+- One saffron button per view, pinned at the bottom of the details.
+- Problems use clay red with an icon and words, never color alone.
+- Light and dark are equal. Both follow the system.
+
+## Colors
+
+Neutral grays, one saffron accent, one clay red for problems.
+
+### Primary
+
+- **Saffron** (`--saffron`): a fill with ink text on it. Main button, current place, switches that are on.
+- **Pale saffron** (`--sel`, with a 1px inset `--sel-edge`): the selected row. Dim text on it uses `--sel-dim`.
+
+### Neutral
+
+- **Page, sidebar, group** (`--page`, `--side`, `--group`): the three surfaces.
+- **Ink and dim** (`--ink`, `--dim`): text, and second lines.
+- **Line, button edge, control edge** (`--line`, `--btn-edge`, `--ctl-edge`): hairlines, buttons, and fields
+  or switches. Fields and switches have no text that marks them, so their edge is darker.
+
+### Named Rules
+
+**The Saffron Rule.** Saffron is only ever a fill. It is never text, a thin line, a badge or a warning.
+
+**The Meter Rule.** Meter colors belong to usage-band (`meterColor` in `src/format.ts`). Lydra never sets
+its own. The one exception is Fable's violet (`--sfab`).
+
+## Typography
+
+**Font:** the system font. Commands, paths and source names use the system monospace. Numbers are tabular.
+
+### Hierarchy
+
+- **Title** (650, 15px): the place or page name in the toolbar.
+- **Body** (400, 13px): rows and values. A row's name is 600.
+- **Small** (400, 12px): second lines, hints and section labels.
+
+## Layout
+
+| Window | Shows |
+| --- | --- |
+| 900px and up | Sidebar 200, list 360, details |
+| 680 to 899px | List and details. The toolbar title is the menu of places |
+| 400 to 679px | One column. Details replace the list, with a named Back button |
+
+The toolbar is 52px high, the pinned action bar 56px. Spacing steps are 4, 8 and 12px.
+
+## Elevation & Depth
+
+Flat. Surfaces and hairlines separate things. Only menus and the discard dialog have a shadow (`--shadow`).
+
+## Shapes
+
+Controls have a 6px radius, rows 8px, boxes 10px. A list inside details sits in one box with hairlines
+between its rows.
+
+## Components
+
+The parts live in `src/App.css` and `src/components/`. Use them before you write a new one.
+
+- **Buttons** (`.btn`, `.primary`, `.quiet`, `.danger`, `.icon-btn`): 26px high, 32px in the pinned bar. A
+  destructive button has red text and a red edge, never a red fill.
+- **Navigation** (`Frame.tsx`): the sidebar and the menu of places.
+- **List** (`.lrow`, `useRoving.ts`): one Tab stop. Up, Down, Home and End move. The selected row has
+  `aria-current="true"`.
+- **Two panes** (`TwoPane.tsx`): list, details and the pinned bar.
+- **Menu** (`Menu.tsx`): the only popover menu. A click outside only closes it.
+- **Views** (`Views.tsx`): warning, error with a retry, empty and loading.
+- **Discard** (`Discard.tsx`): a form calls `useDirty`, puts its ref on the form's root, and leaving it asks first.
+- **Icons** (`icons.tsx`): every icon comes from Lucide.
+
+## Do's and Don'ts
+
+### Do:
+
+- **Do** keep body text at 4.5:1 and control edges and focus rings at 3:1, in both themes.
+- **Do** show focus on every control: a 2px ink ring, 2px outside it, or inside where the box would cut it.
+- **Do** keep a loading list as high as the list that replaces it.
+- **Do** let long names wrap. Shorten only in the toolbar, with the full name on the page.
+
+### Don't:
+
+- **Don't** put a box inside a box.
+- **Don't** put a small label above a heading, or a colored bar down one side of a box.
+- **Don't** draw an icon by hand or type a character as an icon.
+- **Don't** repeat a selected account's small meters beside its details.
