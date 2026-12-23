@@ -47,6 +47,14 @@ export const TrashIcon = () => (
   </svg>
 );
 
+// Lucide "circle-alert" (ISC license), on its 24 grid like CheckIcon.
+export const NoteIcon = () => (
+  <svg {...svg} width={14} height={14} viewBox="0 0 24 24" strokeWidth={2.25}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M12 8v4M12 16h.01" />
+  </svg>
+);
+
 // Lucide "ellipsis" (ISC license), on its 24 grid like CheckIcon.
 export const MoreIcon = () => (
   <svg {...svg} viewBox="0 0 24 24" strokeWidth={2.25}>

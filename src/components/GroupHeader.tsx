@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react";
 import { groupKey } from "../format";
 import { MoreIcon } from "./icons";
 import type { GroupInfo } from "./MoveTo";
+import NoteTip from "./NoteTip";
 
 interface Props {
   /** The h2's id: it labels the section. */
@@ -67,7 +68,12 @@ export default function GroupHeader({ id, group, names, syncEnabled, onEnvironme
           }}>
           <div className="group-opt">
             <div className="text">
-              <label htmlFor={`${uid}-env`}>Sync environments</label>
+              <span className="opt-label">
+                <label htmlFor={`${uid}-env`}>Sync environments</label>
+                <NoteTip label="About environment variables">
+                  Environment variables don't sync. They can hold passwords or tokens, so Lydra never reads them. Set them in each account's Claude window.
+                </NoteTip>
+              </span>
               <span className="hint" id={`${uid}-env-hint`}>
                 {!syncEnabled ? "Sync is off on this system." : active ? "An account gets changes when its Claude window is closed." : "Add 1 more account to sync."}
               </span>

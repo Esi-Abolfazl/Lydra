@@ -284,6 +284,20 @@ section > .a-list { margin-top: 0; }
 .group-opt + .group-opt { border-top: 1px solid var(--tile-edge); }
 .group-opt > .text { flex: 1; min-width: 0; display: grid; }
 .group-opt .hint { color: var(--dim); }
+.opt-label { position: relative; display: flex; align-items: center; gap: 2px; }
+/* A label's note. The outer box's padding joins it to the button, so the pointer can move onto the text. */
+.note-tip { display: inline-flex; }
+.note-tip > .icon-btn { width: 24px; height: 24px; margin-block: -3px; }
+.note-tip > .icon-btn[aria-expanded="true"] { background: var(--btn-hover); color: var(--text); }
+.note-tip > .icon-btn:focus-visible { position: relative; z-index: 41; outline-offset: -2px; }
+.note-tip-box { position: absolute; z-index: 40; top: 100%; left: 0; width: 100%; max-width: 300px; padding-top: 1px; padding-bottom: var(--s2); animation: note-tip-in 125ms 150ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+.note-tip-box.pinned { animation-delay: 0ms; }
+.note-tip-box > span {
+  display: block; padding: var(--s2) 10px; font-size: var(--fs-small); color: var(--text); text-wrap: pretty;
+  background: var(--btn-bg); border: 1px solid var(--btn-edge); border-radius: var(--tile-radius);
+  box-shadow: light-dark(0 8px 24px rgba(0, 0, 0, 0.14), 0 8px 24px rgba(0, 0, 0, 0.45));
+}
+@keyframes note-tip-in { from { opacity: 0; } }
 .group-opt input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--focus); }
 .group-opt .mm-input[aria-invalid="true"] { border-color: var(--hot); }
 .group-opt > p { flex-basis: 100%; margin: 0; font-size: var(--fs-small); overflow-wrap: anywhere; }
