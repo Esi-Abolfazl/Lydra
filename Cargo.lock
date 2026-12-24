@@ -1778,6 +1778,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower",
+ "unicode-general-category",
 ]
 
 [[package]]

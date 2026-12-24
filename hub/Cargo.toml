@@ -10,6 +10,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 tokio = { version = "1", features = ["process", "time", "rt", "rt-multi-thread", "net", "signal", "sync", "macros", "io-util"] }
+unicode-general-category = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio", "service"] }

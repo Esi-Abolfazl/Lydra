@@ -27,7 +27,7 @@ pub enum Op {
     JobAct { host: Option<String>, name: String, act: String, spec_hash: Option<String> },
     /// An owner edit: a `PUT /v1/jobs/{n}` patch. It applies at once and drops a waiting change.
     EditJob { host: Option<String>, name: String, patch: Value },
-    /// `approve` (with the change hash the owner reviewed) or `dismiss` a pending change.
+    /// `approve` or `dismiss` a pending change, with the change hash the owner reviewed.
     ChangeAct { host: Option<String>, name: String, act: String, change_hash: Option<String> },
     /// Agent apps with a token on `host`.
     Agents { host: Option<String> },
@@ -256,7 +256,11 @@ mod imp {
                         let h = change_hash.ok_or("Reload the job and approve again.")?;
                         c.post(&format!("/v1/jobs/{name}/change/approve"), json!({ "changeHash": h })).await.map_err(edit)
                     }
-                    "dismiss" => c.delete(&format!("/v1/jobs/{name}/change")).await.map_err(edit),
+                    "dismiss" => {
+                        // A hash is hex, so the query needs no encoding. An older lydrad ignores it.
+                        let q = change_hash.map(|h| format!("?changeHash={h}")).unwrap_or_default();
+                        c.delete(&format!("/v1/jobs/{name}/change{q}")).await.map_err(edit)
+                    }
                     _ => Err("unknown action".into()),
                 }
             }

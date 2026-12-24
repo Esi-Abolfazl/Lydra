@@ -1,6 +1,6 @@
 # 0002. lydrad is the only hub store writer, agent tokens cannot approve jobs, and Lydra never needs user-folder access
 
-Status: accepted · Date: 2026-12-19 · Amended: 2026-12-21 (job tokens), 2026-12-20 (pending changes, agent app tokens, Added by, notification details and delete, notification level and failed run)
+Status: accepted · Date: 2026-12-19 · Amended: 2026-12-24 (change base check, dismiss hash, hidden characters), 2026-12-21 (job tokens), 2026-12-20 (pending changes, agent app tokens, Added by, notification details and delete, notification level and failed run)
 
 ## Invariants
 
@@ -15,7 +15,8 @@ Status: accepted · Date: 2026-12-19 · Amended: 2026-12-21 (job tokens), 2026-1
 - **A live session is stopped with SIGTERM only,** after a pid and start-time recheck. Detection fails closed. Wrong code: SIGKILL, or a stop by pid alone.
 
 - **An agent never changes an approved job.** An agent-token edit on an enabled or disabled job writes only `change.json`; load, state check and write happen under one `hub.jobs` guard. An owner edit writes `job.json` and drops a waiting change. Wrong code: an agent path that writes `job.json` of a non-pending job. Enforced in `edit_job` (`hub/src/api.rs`).
-- **An approval binds to the spec the owner reviewed.** `approve` carries `specHash` and change approve carries `changeHash`, both checked under `hub.jobs` (409 `changed` on a mismatch); `enable` refuses a pending job. Wrong code: an approve without a hash. Enforced in `approve`, `enable` and `approve_change`.
+- **An approval binds to the spec the owner reviewed.** `approve` carries `specHash` and change approve carries `changeHash`, both checked under `hub.jobs` (409 `changed` on a mismatch). Change approve also needs the job it was made from; only a switch between enabled and disabled may differ. Dismiss carries `?changeHash=` and keeps a different, newer change (409 `changed`); a client without it dismisses any change; `enable` and `disable` refuse a pending job. Wrong code: an approve without a hash. Enforced in `approve`, `enable`, `approve_change` and `dismiss_change`.
+- **A new or edited job has no control, format or line break characters in its folder or environment names.** Add and edit refuse them (400). A folder may hold U+200C and U+200D, which Persian and emoji names need; the window shows them as text. A stored job still loads and runs; its next edit must remove them. A change stored before this check stays approvable. Enforced in `Job::validate` (`hub/src/jobs.rs`).
 - **The scheduler and runner read only `job.json`.** Wrong code: merging `change.json` into a run. Enforced in `hub/src/scheduler.rs` and `hub/src/runner.rs`.
 - **Only an owner token approves or dismisses a change, and issues or revokes agent app tokens.** Enforced by the owner router in `router` (`hub/src/api.rs`).
 - **Added by takes the app from the token only.** Session, entrypoint, folder, model and MCP client are claims, each length- and form-checked and dropped on a miss. Wrong code: a header or body field that sets `app`. Enforced in `origin` (`hub/src/api.rs`). Added by stays the first app; `changedBy` records the app of the last approved change or the owner edit.

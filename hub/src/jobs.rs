@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
+use unicode_general_category::{get_general_category, GeneralCategory};
 
 pub const MIN_EVERY_SECS: u64 = 60;
 pub const DEFAULT_TIMEOUT: u64 = 3600;
@@ -62,7 +63,7 @@ pub struct Change {
     /// The full new spec. Its `state` is ignored: approving keeps the job's state.
     pub job: Job,
     pub added_by: Option<Origin>,
-    /// SHA-256 of the `job.json` it was made from.
+    /// SHA-256 of the `job.json` it was made from. A later Turn off or Enable keeps it valid.
     pub base_hash: String,
     pub created: String,
 }
@@ -87,6 +88,10 @@ impl Change {
         )
     }
 
+    pub fn exists(store: &Store, name: &str) -> bool {
+        Change::path(store, name).exists()
+    }
+
     /// True when there was one.
     pub fn remove(store: &Store, name: &str) -> std::io::Result<bool> {
         match std::fs::remove_file(Change::path(store, name)) {
@@ -101,7 +106,17 @@ impl Change {
 /// owner sees and the hash they approve can never come from two reads.
 fn read_hashed<T: serde::de::DeserializeOwned>(path: &Path) -> Option<(T, String)> {
     let b = std::fs::read(path).ok()?;
-    Some((serde_json::from_slice(&b).ok()?, crate::auth::hex(&Sha256::digest(&b))))
+    Some((serde_json::from_slice(&b).ok()?, hash_of(&b)))
+}
+
+fn hash_of(b: &[u8]) -> String {
+    crate::auth::hex(&Sha256::digest(b))
+}
+
+/// Control, format (bidi overrides, zero-width space) and line break characters: unseen on screen.
+fn is_hidden(c: char) -> bool {
+    use GeneralCategory::{Control, Format, LineSeparator, ParagraphSeparator};
+    matches!(get_general_category(c), Control | Format | LineSeparator | ParagraphSeparator)
 }
 
 fn default_timeout() -> u64 {
@@ -187,6 +202,13 @@ impl Job {
             if !c.starts_with('/') {
                 return Err("cwd: must be an absolute path".into());
             }
+            // Persian folder names need the zero-width non-joiner, emoji the joiner. The window shows both as text.
+            if c.chars().any(|x| is_hidden(x) && !matches!(x, '\u{200c}' | '\u{200d}')) {
+                return Err("cwd: remove the control or invisible characters".into());
+            }
+        }
+        if self.env.keys().any(|k| k.chars().any(is_hidden)) {
+            return Err("env: remove the control or invisible characters from the names".into());
         }
         let s = &self.schedule;
         match (&s.every, &s.at) {
@@ -218,10 +240,22 @@ impl Job {
 
     pub fn save(&self, store: &Store) -> std::io::Result<()> {
         // Fails when the job dir is gone: a removed job must not come back (`add_job` makes the dir).
-        write_atomic(
-            &store.job_dir(&self.name).join("job.json"),
-            &serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?,
-        )
+        write_atomic(&store.job_dir(&self.name).join("job.json"), &self.to_file()?)
+    }
+
+    /// The bytes of `job.json`.
+    fn to_file(&self) -> std::io::Result<Vec<u8>> {
+        serde_json::to_vec_pretty(self).map_err(std::io::Error::other)
+    }
+
+    /// The `job.json` hash this job had in the other approved state. None for a pending job.
+    pub fn hash_in_other_state(&self) -> Option<String> {
+        let state = match self.state {
+            JobState::Enabled => JobState::Disabled,
+            JobState::Disabled => JobState::Enabled,
+            JobState::Pending => return None,
+        };
+        Some(hash_of(&Job { state, ..self.clone() }.to_file().ok()?))
     }
 
     pub fn list(store: &Store) -> Vec<(Job, String)> {

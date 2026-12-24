@@ -537,14 +537,15 @@ struct ChangeReq {
 }
 
 /// Copies the reviewed change into `job.json`, keeping the job's state. Both the change and
-/// the spec it was made from must still be the ones the owner saw.
+/// the spec it was made from must still be the ones the owner saw; only Turn off or Enable may
+/// have touched the spec since.
 async fn approve_change(State(hub): State<Arc<Hub>>, Path(n): Path<String>, body: Bytes) -> Res {
     let r: ChangeReq = parse(&body)?;
     let job = {
         let _g = hub.jobs.lock().unwrap();
         let (cur, spec) = Job::load_hashed(&hub.store, &n).ok_or_else(|| ApiErr::new(StatusCode::NOT_FOUND, "no-such-job"))?;
         let (c, hash) = Change::load(&hub.store, &n).ok_or_else(|| ApiErr::new(StatusCode::NOT_FOUND, "no-change"))?;
-        if hash != r.change_hash || spec != c.base_hash {
+        if hash != r.change_hash || (spec != c.base_hash && cur.hash_in_other_state().as_ref() != Some(&c.base_hash)) {
             return Err(conflict("changed"));
         }
         let job = Job { name: cur.name.clone(), state: cur.state, created_by: cur.created_by.clone(), added_by: cur.added_by.clone(), changed_by: c.added_by.clone(), ..c.job };
@@ -556,9 +557,24 @@ async fn approve_change(State(hub): State<Arc<Hub>>, Path(n): Path<String>, body
     Ok(Json(json!({ "job": job })))
 }
 
-async fn dismiss_change(State(hub): State<Arc<Hub>>, Path(n): Path<String>) -> Res {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DismissQ {
+    change_hash: Option<String>,
+}
+
+/// `changeHash` is in the query because an older lydrad ignores it there. Without it, any
+/// waiting change goes.
+async fn dismiss_change(State(hub): State<Arc<Hub>>, Path(n): Path<String>, Query(q): Query<DismissQ>) -> Res {
     let _g = hub.jobs.lock().unwrap();
     load(&hub, &n)?;
+    if let Some(seen) = q.change_hash {
+        // A file that does not load is not what the owner saw either.
+        let now = Change::load(&hub.store, &n).map(|(_, hash)| hash);
+        if now.as_ref() != Some(&seen) && Change::exists(&hub.store, &n) {
+            return Err(conflict("changed"));
+        }
+    }
     if !Change::remove(&hub.store, &n).map_err(|_| internal())? {
         return Err(ApiErr::new(StatusCode::NOT_FOUND, "no-change"));
     }
@@ -631,6 +647,10 @@ async fn revoke_agent(State(hub): State<Arc<Hub>>, Path(slug): Path<String>) -> 
 async fn disable(State(hub): State<Arc<Hub>>, Path(n): Path<String>) -> Res {
     let _g = hub.jobs.lock().unwrap();
     let mut job = load(&hub, &n)?;
+    // Else disable and enable would turn a job on that nobody approved.
+    if job.state == JobState::Pending {
+        return Err(conflict("pending"));
+    }
     job.state = JobState::Disabled;
     job.save(&hub.store).map_err(|_| internal())?;
     Ok(Json(json!({ "job": job })))
@@ -857,5 +877,95 @@ mod tests {
         assert_eq!(remote.oneshot(req).await.unwrap().status(), StatusCode::UNAUTHORIZED);
         hub.job_tokens.lock().unwrap().clear();
         assert_eq!(call("POST", "/v1/notify", jt, json!({})).await, StatusCode::UNAUTHORIZED);
+    }
+
+    /// A hub on a temporary folder and a caller that answers status and body.
+    #[allow(clippy::type_complexity)]
+    fn fixture() -> (tempfile::TempDir, Arc<Hub>, impl AsyncFn(&str, &str, bool, Value) -> (StatusCode, Value)) {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::new(d.path().to_path_buf()).unwrap();
+        let mut sec = Secrets::default();
+        auth::ensure(&store, &mut sec).unwrap();
+        let agent = std::fs::read_to_string(store.agent_token()).unwrap();
+        let owner = std::fs::read_to_string(d.path().join("owner.token")).unwrap();
+        let hub = Hub::new(store, "t".into(), Config::default(), sec);
+        let app = router(hub.clone(), true);
+        let call = async move |m: &str, path: &str, as_owner: bool, body: Value| {
+            let tok = if as_owner { &owner } else { &agent };
+            let req = Request::builder().method(m).uri(path).header(AUTHORIZATION, format!("Bearer {tok}")).body(Body::from(body.to_string())).unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            let st = res.status();
+            let b = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            (st, serde_json::from_slice(&b).unwrap_or(Value::Null))
+        };
+        (d, hub, call)
+    }
+
+    fn job_body() -> Value {
+        json!({ "name": "j", "schedule": { "every": "1h" }, "cmd": ["/bin/true"], "state": "enabled" })
+    }
+
+    #[tokio::test]
+    async fn the_owner_decides_only_on_what_they_saw() {
+        let (d, hub, call) = fixture();
+        call("POST", "/v1/jobs", true, job_body()).await;
+        for (before, after, state) in [("disable", None, JobState::Disabled), ("disable", Some("enable"), JobState::Enabled)] {
+            let cmd = json!(["/bin/echo", before, after.unwrap_or("off")]);
+            call("PUT", "/v1/jobs/j", false, json!({ "cmd": cmd })).await;
+            let h = json!({ "changeHash": Change::load(&hub.store, "j").unwrap().1 });
+            call("POST", "/v1/jobs/j/disable", true, json!({})).await;
+            if let Some(a) = after {
+                call("POST", &format!("/v1/jobs/j/{a}"), true, json!({})).await;
+            }
+            assert_eq!(call("POST", "/v1/jobs/j/change/approve", true, h).await.0, StatusCode::OK);
+            let j = Job::load(&hub.store, "j").unwrap();
+            assert_eq!((json!(j.cmd), j.state), (cmd, state));
+        }
+        // Another field changed after the review: still refused, state toggle or not.
+        call("PUT", "/v1/jobs/j", false, json!({ "cmd": ["/bin/false"] })).await;
+        let h = json!({ "changeHash": Change::load(&hub.store, "j").unwrap().1 });
+        let mut j = Job::load(&hub.store, "j").unwrap();
+        (j.timeout_secs, j.state) = (5, JobState::Disabled);
+        j.save(&hub.store).unwrap();
+        let (st, b) = call("POST", "/v1/jobs/j/change/approve", true, h).await;
+        assert_eq!((st, &b["error"]), (StatusCode::CONFLICT, &json!("changed")));
+
+        // Dismiss removes only the change on screen.
+        call("PUT", "/v1/jobs/j", false, json!({ "timeoutSecs": 5 })).await;
+        let old = Change::load(&hub.store, "j").unwrap().1;
+        call("PUT", "/v1/jobs/j", false, json!({ "timeoutSecs": 6 })).await;
+        let (st, b) = call("DELETE", &format!("/v1/jobs/j/change?changeHash={old}"), true, json!({})).await;
+        assert_eq!((st, &b["error"]), (StatusCode::CONFLICT, &json!("changed")));
+        let new = Change::load(&hub.store, "j").unwrap().1;
+        assert_eq!(call("DELETE", &format!("/v1/jobs/j/change?changeHash={new}"), true, json!({})).await.0, StatusCode::OK);
+        // A client without the hash works as before.
+        call("PUT", "/v1/jobs/j", false, json!({ "timeoutSecs": 7 })).await;
+        assert_eq!(call("DELETE", "/v1/jobs/j/change", true, json!({})).await.0, StatusCode::OK);
+        assert!(Change::load(&hub.store, "j").is_none());
+
+        // Hidden characters: refused, but not the marks that Persian and emoji names need.
+        for (field, v) in [("env", json!({ "A\nB": "1" })), ("cwd", json!("/tmp/a\u{202e}b")), ("cwd", json!("/tmp/a\u{200b}"))] {
+            let mut body = job_body();
+            body[field] = v;
+            assert_eq!(call("POST", "/v1/jobs", true, body).await.0, StatusCode::BAD_REQUEST, "add {field}");
+        }
+        assert_eq!(call("PUT", "/v1/jobs/j", true, json!({ "cwd": "/tmp/پروژه\u{200c}ها" })).await.0, StatusCode::OK);
+        let (st, _) = call("PUT", "/v1/jobs/j", true, json!({ "env": { "A\nB": "1" } })).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        // A job stored before the check: it runs, can be edited into a valid one and removed.
+        let cwd = d.path().join("a\u{200b}b");
+        std::fs::create_dir(&cwd).unwrap();
+        let mut j = Job::load(&hub.store, "j").unwrap();
+        j.state = JobState::Enabled;
+        j.cwd = Some(cwd.to_str().unwrap().into());
+        j.env.insert("A\nB".into(), "1".into());
+        j.save(&hub.store).unwrap();
+        assert_eq!(call("POST", "/v1/jobs/j/run", true, json!({})).await.0, StatusCode::OK);
+        let fix = json!({ "cwd": "", "envRemove": ["A\nB"] });
+        assert_eq!(call("PUT", "/v1/jobs/j", true, fix).await.0, StatusCode::OK);
+        assert_eq!(call("DELETE", "/v1/jobs/j", true, json!({})).await.0, StatusCode::OK);
+        // Off and on is no way around the approval.
+        call("POST", "/v1/jobs", false, json!({ "name": "p", "schedule": { "every": "1h" }, "cmd": ["/bin/true"] })).await;
+        assert_eq!(call("POST", "/v1/jobs/p/disable", true, json!({})).await.0, StatusCode::CONFLICT);
     }
 }
