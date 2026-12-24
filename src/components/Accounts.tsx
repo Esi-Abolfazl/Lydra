@@ -168,7 +168,7 @@ interface ListProps {
   onOpen: RowProps["onOpen"];
   onEnvironments: (group: string, on: boolean) => Promise<string | null>;
   onRename: (from: string, to: string) => Promise<string | null>;
-  onStray?: (text: string) => void;
+  onStray?: (group: string, text: string) => void;
 }
 
 export function AccountList({ p, selected, opening, removing = {}, openErrors, onSelect, onShow, onOpen, onEnvironments, onRename, onStray }: ListProps) {
@@ -193,7 +193,7 @@ export function AccountList({ p, selected, opening, removing = {}, openErrors, o
         {sections.map((sec, i) => (
           <div key={sec.group ? `g:${sec.group.name}` : `none-${!!sec.flat}`} role="rowgroup" aria-labelledby={sec.flat ? undefined : `${uid}-${i}`}>
             {sec.group ? (
-              <GroupHeader id={`${uid}-${i}`} group={sec.group} names={p.groups} syncEnabled={p.syncEnabled} onStray={onStray}
+              <GroupHeader id={`${uid}-${i}`} group={sec.group} names={p.groups} syncEnabled={p.syncEnabled} onStray={onStray && ((text) => onStray(sec.group!.name, text))}
                 onEnvironments={(on) => onEnvironments(sec.group!.name, on)} onRename={(to) => onRename(sec.group!.name, to)} />
             ) : (
               !sec.flat && (
@@ -246,10 +246,11 @@ export function AccountsMenu({ onRefresh, onRestartAll, restarting }: { onRefres
 interface Notice {
   id: number;
   text: string;
+  quiet?: boolean;
 }
 
 /** An action error on a footer line of its own, with Dismiss. `quiet`: already announced where it happened. */
-export function ErrorLine({ id, text, onDismiss, quiet }: Notice & { onDismiss: () => void; quiet?: boolean }) {
+export function ErrorLine({ id, text, onDismiss, quiet }: Notice & { onDismiss: () => void }) {
   // The message takes its room from the list, so the focused row can end up under it.
   useLayoutEffect(() => {
     document.activeElement?.closest("[data-row]")?.scrollIntoView({ block: "nearest" });
@@ -284,7 +285,7 @@ export function SyncLine({ p, stray, onDismiss, error, readError, reasonAbove, o
   const short = bad && !stray ? line.split(/ · |: /)[0] : line;
   return (
     <div className="footer">
-      <span key={stray?.id} className={`line${bad ? " bad" : ""}${stray || (full && short !== line) ? " full" : ""}`} role={stray || readError ? "alert" : undefined}>{full ? line : short}</span>
+      <span key={stray?.id} className={`line${bad ? " bad" : ""}${stray || (full && short !== line) ? " full" : ""}`} role={(stray && !stray.quiet) || readError ? "alert" : undefined}>{full ? line : short}</span>
       {stray && <button type="button" className="quiet nowrap" onClick={onDismiss}>Dismiss</button>}
       {short !== line && (readError || !reasonAbove) && (
         <button type="button" className="quiet nowrap" aria-expanded={full} onClick={() => setFull(!full)}>{full ? "Hide" : "Show"}</button>

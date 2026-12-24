@@ -271,29 +271,35 @@ export function jobGroup(j: HubJob): JobGroup {
   return j.job.state === "enabled" ? "scheduled" : "off";
 }
 
-/** What a machine row says under its name, and its dot. */
-export function machineLine(m: Machine): { text: string; dot: "on" | "off" | "warn" | "hot"; bad?: "warn" | "hot" } {
+/** What a machine's state is, in one line. `seen`: when it was last reachable. */
+export function machineLine(m: Machine, seen?: number): { text: string; bad?: "warn" | "hot" } {
   switch (m.state) {
+    case "checking":
+      return { text: "Checking…" };
     case "online":
-      return { text: ["Online", m.version && `lydrad ${m.version}`, m.uptime != null && uptimeText(m.uptime)].filter(Boolean).join(" · "), dot: "on" };
+      return { text: ["Online", m.uptime != null && uptimeText(m.uptime)].filter(Boolean).join(", ") };
     case "mismatch":
-      return { text: `lydrad ${m.version ?? "?"} speaks API ${m.apiVersion ?? "?"}. This app needs API 1. Update it. Showing its data read only.`, dot: "warn", bad: "warn" };
+      return { text: newerApi(m) ? "Uses a newer API. Update Lydra." : `Update lydrad on ${hostLabel(m.name)}.`, bad: "warn" };
     case "pin":
-      return { text: "Certificate changed. Lydra stopped talking to it.", dot: "hot", bad: "hot" };
+      return { text: "Certificate changed", bad: "hot" };
     case "refused":
-      return { text: "The token was refused. Remove the machine and add it again.", dot: "hot", bad: "hot" };
+      return { text: "The token was refused", bad: "hot" };
     case "down":
-      return { text: "lydrad is not running.", dot: "off" };
+      return { text: "lydrad is not running." };
     case "offline":
-      return { text: m.error ?? "Offline", dot: "off" };
+      return { text: `Offline, ${seen ? `last reached ${timeText(new Date(seen).toISOString())}` : "not reached since Lydra started"}` };
     default:
-      return { text: m.error ?? "Could not read this machine.", dot: "hot", bad: "hot" };
+      return { text: m.error ?? "Could not read this machine.", bad: "hot" };
   }
 }
+
+/** The API version this window speaks (hub_view.rs `API`). */
+export const newerApi = (m: Machine) => (m.apiVersion ?? 0) > 1;
 
 /** "3", or "99+" past 99. */
 export const badgeText = (n: number) => (n > 99 ? "99+" : String(n));
 
 /** The fingerprint in groups of 4, as the add flow and the machine row show it. */
-export const groupFp = (fp: string) => fp.replace(/[^0-9a-f]/gi, "").toUpperCase().replace(/(.{4})(?=.)/g, "$1 ");
-export const sameFp = (a: string, b: string) => a.replace(/[^0-9a-f]/gi, "").toUpperCase() === b.replace(/[^0-9a-f]/gi, "").toUpperCase();
+export const hexOf = (s: string) => s.replace(/[^0-9a-f]/gi, "").toUpperCase();
+export const groupFp = (fp: string) => hexOf(fp).replace(/(.{4})(?=.)/g, "$1 ");
+export const sameFp = (a: string, b: string) => hexOf(a) === hexOf(b);

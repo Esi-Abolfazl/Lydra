@@ -49,8 +49,8 @@ sudo apt install ./Lydra_*_Linux_x64.deb
 - **Accounts**: the list shows each account with its status and its 5-hour and weekly use. The details beside it show the selected account: every limit, running sessions (macOS), scheduled tasks, sync group, label and color, and "Remove from Lydra…". The list starts on the "Use next" account. In a narrow window the details replace the list, and "‹ Accounts" returns.
 - **Add account**: click the + button and give it a name. Then click Open and sign in to Claude there. Lydra asks for no sign-in of its own.
 - **Open**: click Open on an account's row, or under its details, to open its Claude window.
-- **Keyboard** (Ctrl replaces ⌘ on Windows and Linux): Up and Down move through the accounts, Right reaches Open, Return moves to the details and Escape goes back. ⌘N adds an account, ⌘O opens the selected one and ⌘R refreshes.
-- **Restart all Claude windows**: tray menu item, the ··· menu in Accounts, or the button in Settings. Use it after a Claude update. Lydra asks you first, in the window; the tray item opens the window to ask. It then asks each window to quit, syncs once and reopens the ones that were open. A window that does not quit stays open and you quit it yourself.
+- **Keyboard** (Ctrl replaces ⌘ on Windows and Linux): Up and Down move through the accounts, Right reaches Open, Return moves to the details and Escape goes back. ⌘N adds an account, ⌘O opens the selected one and ⌘R refreshes. ⌘N also adds a channel or a machine in those places, and Control-⌘-S hides or shows the sidebar.
+- **Restart all Claude windows**: tray menu item, or the ··· menu in Accounts. Use it after a Claude update. Lydra asks you first, in the window; the tray item opens the window to ask. It then asks each window to quit, syncs once and reopens the ones that were open. A window that does not quit stays open and you quit it yourself.
 - **Scheduled tasks**: an account with tasks shows a "Scheduled tasks" line in its details. Lydra never changes or copies a task.
 - **Sign in**: quit your other Claude windows first. The sign-in can open in another account.
 - **Settings**: on macOS choose Settings in the sidebar or the title menu; on Windows and Linux click the gear button.
@@ -73,9 +73,9 @@ The window has a sidebar with Accounts, Needs You, Notifications, Jobs, Sessions
   - "Added by" names the agent app from its token. The model, folder and session next to it are what the agent reported; Lydra cannot check them.
   - Jobs also show "Last changed by" after an approved change or your edit. Revoking an app keeps its jobs.
 - **Sessions**: the Claude Code sessions running on this Mac. Each shows its account and folder; click the account to open it in Accounts. Stop asks in the row first, then sends the session a stop signal. The row shows "Stopping…" until the session ends; after 30 seconds it says the session still runs, and you can stop it again.
-- **Channels**: where notifications go (desktop, Telegram, webhook), as two lists beside details, grouped by machine. **Channels** shows each channel's last delivery. A failure shows at the top of its details, with the fix for that kind of channel pinned under them; "Send test" sits there when all is well. Each channel sends every source or only the sources you turn on, at a level you pick. The details also hold recent deliveries, the turned-off or turned-on sources, the address or chat ID and token, and "Remove channel…". **Sources** lists every source, the ones that differ from the defaults first, with one switch per channel that saves at once. A job's own channels are also in its details under Jobs. A failed save or test that you have moved away from shows in a line under the list until you dismiss it or the same save works. Tokens are stored on the machine and never shown again. A `lydrad` older than this app does not refuse to overwrite a channel added elsewhere, so update your machines. Webhooks do not carry Added by.
-- **Machines**: this Mac and the machines you added, with their state. "Add a machine" checks the machine's certificate fingerprint for you.
-- **Settings** holds one hub page, Command line and agents: it installs the `lydra` command, copies the setup for one agent app, and lists the agent apps. Each app has its own token; "Revoke" cuts off only that app.
+- **Channels**: where notifications go (desktop, Telegram, webhook), as two lists beside details, grouped by machine. **Channels** shows each channel's last delivery. A failure shows at the top of its details, with the fix for that kind of channel pinned under them; "Send test" sits there when all is well. Each channel sends every source or only the sources you turn on, at a level you pick. The details also hold recent deliveries, the turned-off or turned-on sources, the address or chat ID and token, and "Remove channel…". **Sources** lists every source, the ones that differ from the defaults first, with one switch per channel that saves at once. A job's own channels are also in its details under Jobs. A failed save or test that you have moved away from shows in a line at the bottom of the window until you dismiss it or the same save works. Tokens are stored on the machine and never shown again. A `lydrad` older than this app does not refuse to overwrite a channel added elsewhere, so update your machines. Webhooks do not carry Added by.
+- **Machines**: this Mac and the machines you added (a home server that runs `lydrad` in Docker), beside the details of the one you pick. A machine with a problem says it at the top: offline, the token was refused, the certificate changed or another API version. The details show the address, fingerprint, token kind and versions, links to its jobs, notifications and channels, and "Remove machine…". "+" adds a machine in two steps and checks its certificate fingerprint for you; "Add again…" starts with the name and address filled in. A sleeping machine does not hold up the others.
+- **Settings** is one page, and each control saves at once. "Agents and command line" installs the `lydra` command, lists the agent apps and copies the setup of each. Each app has its own token; "Revoke…" cuts off only that app.
 - **launchd jobs**: "Choose launchd jobs…" in the ⋯ menu of Jobs picks existing ones to show there. Lydra can start and stop them. It never edits, loads or removes them.
 
 The first launch installs lydrad as a login item. After an update Lydra registers it again, which can take a minute; the window says "Starting the background hub" until it is back. If you turn it off in System Settings, Login Items, Lydra leaves it off and says so.
@@ -84,9 +84,9 @@ The first launch installs lydrad as a login item. After an update Lydra register
 
 The `lydra` command sends notifications and adds background jobs. Agents call it, or its MCP server.
 
-Install it from the Lydra window: Settings, "Command line and agents", "Install command line tool". The action links `~/.local/bin/lydra` to the tool inside the app.
+Install it from the Lydra window: Settings, "Agents and command line", "Install command line tool". The action links `~/.local/bin/lydra` to the tool inside the app.
 
-Connect an agent app: Settings, "Command line and agents", "Copy agent setup", then pick the app. Lydra creates the app's token and copies its MCP command, for example:
+Connect an agent app: Settings, "Agents and command line", "Add app…", then "Copy setup" on its row. Lydra creates the app's token and copies its MCP command, for example:
 
 ```bash
 claude mcp add --scope user lydra -- ~/.local/bin/lydra mcp --app claude-cli
@@ -157,7 +157,7 @@ docker exec lydrad lydra token show
 docker exec lydrad lydra token show --fingerprint
 ```
 
-In the Lydra window, open Machines, "Add a machine". Paste the token, then the fingerprint; Lydra compares it for you. To approve the NAS's jobs from the window, paste its owner token instead of the agent token:
+In the Lydra window, open Machines and click "+". Paste the token, then the fingerprint; Lydra compares it for you. To approve the NAS's jobs from the window, paste its owner token instead of the agent token:
 
 ```bash
 docker exec lydrad cat /data/owner.token
@@ -208,9 +208,9 @@ Without usage-band, Lydra shows percentages from Claude's own usage history, wit
 
 ## Updates
 
-Lydra checks for updates when it starts and every 6 hours after, even with "Install updates automatically" off. Settings shows the version and a "Check for updates" button. When a release exists, Settings shows "Install & restart".
+Lydra checks for updates when it starts and every 6 hours after, even with "Install updates automatically" off. Settings shows the version and a "Check for updates" button. When a release exists, Settings shows "Install and restart".
 
-With "Install updates automatically" on, a new version downloads in the background. On macOS and Linux it installs at once and runs from the next launch. On Windows the installer closes the app, so the update installs when you quit. With it off, nothing downloads until you choose "Install & restart". A "Restart to update" button appears when an update is ready.
+With "Install updates automatically" on, a new version downloads in the background. On macOS and Linux it installs at once and runs from the next launch. On Windows the installer closes the app, so the update installs when you quit. With it off, nothing downloads until you choose "Install and restart". A "Restart to update" button appears when an update is ready. A form you change while it installs keeps Lydra open: press the button when you are done.
 
 ## Develop
 

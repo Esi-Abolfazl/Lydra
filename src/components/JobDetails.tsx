@@ -134,7 +134,7 @@ function HubDetails({ row, m, j, d, fmt, multi, decs, said, onDecide, onEditing,
   const editBtn = bar("edit", "Edit", edit, "aside", owner, !!busy || r.saving);
   const remove = bar("remove", "Remove", ask, "aside danger", owner, !!busy, { "data-remove": true });
 
-  const open = addOwner ? bar("machines", "Open machines", onOpenMachines, "primary") : null;
+  const open = addOwner ? bar("machines", "Open machine", onOpenMachines, "primary") : null;
   const lines = change ? diffOf(spec, change.job) : [];
   const actions = confirm ? (
     <>

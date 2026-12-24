@@ -4,8 +4,7 @@ import * as api from "../api";
 import { isolate, ranText } from "../format";
 import { badgeText, dayText, exitText, failedChannels, hostKey, hostLabel, showOverrides, timeText } from "../hub";
 import type { HubNote, Machine } from "../types";
-import { unreadOf, type HubData } from "../useHub";
-import { ErrorLine } from "./Accounts";
+import { about, other, unreadOf, type Failure, type HubData } from "../useHub";
 import { FilterChip, HostProblems, OfflineLines, hostsOf, type HostFilter } from "./HubViews";
 import { BellIcon, CheckAllIcon, CircleCheckIcon, CircleXIcon, MoreIcon, TriangleAlertIcon } from "./icons";
 import Menu, { MenuItem } from "./Menu";
@@ -61,30 +60,22 @@ export function filterNotes(notes: Note[], { seg, text, source }: NoteFilter, he
       .some((t) => t?.toLowerCase().includes(find))));
 }
 
-/** A failed action, shown in the strip under the list, or with its note's details. */
-interface Problem {
-  id: number;
-  kind: "delete" | "mark" | "clear";
-  key?: string;
-  text: string;
-  /** Its note's details were on screen when it failed: they announce it, else the strip does. */
-  inDetails: boolean;
-  /** Its note's details showed it since, so the strip does not announce it again. */
-  seen?: boolean;
-}
-
-/** The same object when nothing goes, so React skips the render. */
-const only = <T,>(o: Record<string, T>, keep: (key: string) => boolean): Record<string, T> =>
-  Object.keys(o).every(keep) ? o : Object.fromEntries(Object.entries(o).filter(([k]) => keep(k)));
+/** What the window's line of failures calls the actions here. */
+const MARK_ALL = "notes mark all";
+const CLEAR = "notes clear";
+export const deleteFail = (key: string) => `notes delete ${key}`;
+export const markFail = (key: string) => `notes mark ${key}`;
+/** The note a failure is about. */
+export const failedNote = (f: Failure) => /^notes (?:delete|mark) (?!all$)(.+)$/.exec(f.channel)?.[1];
 
 interface Options {
   d: HubData;
   host: HostFilter;
   selected: string | null;
-  /** The note whose details are on screen. */
-  open: string | null;
-  /** Notifications is the place shown: leaving it drops the errors. */
+  /** Notifications is the place shown. */
   onPlace: boolean;
+  tell: (here: undefined, f: Failure) => void;
+  untell: (gone: (f: Failure) => boolean) => void;
   /** Counts clicks and key presses (App). */
   acts: RefObject<number>;
   onDropped: (key: string, ids: string[]) => void;
@@ -93,23 +84,16 @@ interface Options {
 }
 
 /** Lives in App, so a filter or a running delete outlasts a visit elsewhere. */
-export function useNotes({ d, host, selected, open, onPlace, acts, onDropped, refresh, say }: Options) {
+export function useNotes({ d, host, selected, onPlace, tell, untell, acts, onDropped, refresh, say }: Options) {
   const [filter, setFilterState] = useState(NO_FILTER);
   /** Read here, before the next poll says so. */
   const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
   const [held, setHeld] = useState<string | null>(null);
   const [marking, setMarking] = useState(false);
   const [deleting, setDeleting] = useState<ReadonlySet<string>>(new Set());
-  /** Newest first. */
-  const [problems, setProblems] = useState<Problem[]>([]);
-  const [readErrors, setReadErrors] = useState<Record<string, string>>({});
   /** The open "Delete read…" question: the notes it covers, fixed when it opened. */
   const [asking, setAsking] = useState<ReadonlySet<string> | null>(null);
   const [clearing, setClearing] = useState(false);
-  const problemId = useRef(0);
-  const openNow = useRef(open);
-  openNow.current = open;
-
   const all = notesOf(d, marked);
   const hosts = hostsOf(d, host);
   const covered = all.filter((x) => host === undefined || x.m.name === host);
@@ -119,45 +103,31 @@ export function useNotes({ d, host, selected, open, onPlace, acts, onDropped, re
     setFilterState((f) => ({ ...f, ...next }));
   };
   const clearFilter = () => setFilter(NO_FILTER);
-  const fail = (key: string, text: string | null) =>
-    setReadErrors(({ [key]: _old, ...rest }) => (text === null ? rest : { ...rest, [key]: text }));
-  const drop = (gone: (p: Problem) => boolean) => setProblems((list) => (list.some(gone) ? list.filter((p) => !gone(p)) : list));
-  const report = (kind: Problem["kind"], text: string, key?: string) => {
-    const p = { id: ++problemId.current, kind, key, text, inDetails: !!key && openNow.current === key };
-    setProblems((list) => [p, ...list.filter((x) => x.kind !== kind || x.key !== key)]);
-  };
-
   // What is about a note that left goes with it: its mark, its errors.
   useEffect(() => {
     const here = new Set(all.map((x) => x.key));
     setMarked((s) => ([...s].every((k) => here.has(k)) ? s : new Set([...s].filter((k) => here.has(k)))));
-    setReadErrors((o) => only(o, (k) => here.has(k)));
-    drop((p) => !!p.key && !here.has(p.key));
+    untell((f) => {
+      const key = failedNote(f);
+      return !!key && !here.has(key);
+    });
   }, [d.notes]);
   const anyUnread = covered.some((x) => x.unread);
   useEffect(() => {
-    if (!anyUnread) drop((p) => p.kind === "mark");
-  }, [anyUnread, problems]);
-  useEffect(() => {
-    if (onPlace) return;
-    setProblems([]);
-    setReadErrors({});
-  }, [onPlace]);
-  useEffect(() => {
-    if (problems.some((p) => !p.seen && p.key && p.key === open)) setProblems((list) => list.map((p) => (p.key === open ? { ...p, seen: true } : p)));
-  }, [open, problems]);
+    if (onPlace && !anyUnread) untell(about(MARK_ALL));
+  }, [anyUnread]);
   useLayoutEffect(() => setAsking(null), [host]);
 
   const markRead = async (x: Note) => {
     if (!x.unread) return;
     setHeld(x.key);
     setMarked((s) => new Set(s).add(x.key));
-    fail(x.key, null);
+    untell(about(markFail(x.key)));
     try {
       await api.hubMarkNoteRead(x.m.name, x.n.id);
     } catch (e) {
       setMarked((s) => new Set([...s].filter((k) => k !== x.key)));
-      fail(x.key, `Could not mark as read: ${e}`);
+      tell(undefined, other(markFail(x.key), `Could not mark as read: ${e}`, x.m.name));
     }
     refresh();
   };
@@ -170,7 +140,7 @@ export function useNotes({ d, host, selected, open, onPlace, acts, onDropped, re
       return keys.length ? [{ m, id: list[list.length - 1].id, keys }] : [];
     });
     setMarking(true);
-    drop((p) => p.kind === "mark");
+    untell(about(MARK_ALL));
     const failed: string[] = [];
     for (const { m, id, keys } of targets) {
       try {
@@ -181,7 +151,7 @@ export function useNotes({ d, host, selected, open, onPlace, acts, onDropped, re
       }
     }
     setMarking(false);
-    if (failed.length) report("mark", `Could not mark as read: ${failed.join(" ")}`);
+    if (failed.length) tell(undefined, other(MARK_ALL, `Could not mark as read: ${failed.join(" ")}`));
     else say("All marked as read.");
     refresh();
   };
@@ -192,18 +162,18 @@ export function useNotes({ d, host, selected, open, onPlace, acts, onDropped, re
     const named = `“${isolate(noteTitle(x.n))}”`;
     const away = awayNote(x.m);
     if (away) {
-      report("delete", `${away.slice(0, -1)}, so ${named} stays.`, x.key);
+      tell(undefined, other(deleteFail(x.key), `${away.slice(0, -1)}, so ${named} stays.`, x.m.name));
       return false;
     }
     setDeleting((s) => new Set(s).add(x.key));
-    drop((p) => p.kind === "delete" && p.key === x.key);
+    untell(about(deleteFail(x.key)));
     let gone = false;
     try {
       await api.hubDeleteNotes(x.m.name, [x.n.id]);
       onDropped(hostKey(x.m.name), [x.n.id]);
       gone = true;
     } catch (e) {
-      report("delete", `Could not delete ${named}: ${e}`, x.key);
+      tell(undefined, other(deleteFail(x.key), `Could not delete ${named}: ${e}`, x.m.name));
     }
     setDeleting((s) => new Set([...s].filter((k) => k !== x.key)));
     refresh();
@@ -215,7 +185,7 @@ export function useNotes({ d, host, selected, open, onPlace, acts, onDropped, re
   const names = hosts.filter((m) => doable.some((x) => x.m === m)).map((m) => hostLabel(m.name));
   const skipped = hosts.filter((m) => !online(m) && read.some((x) => x.m === m));
   const askClear = () => {
-    drop((p) => p.kind === "clear");
+    untell(about(CLEAR));
     setAsking(new Set(doable.map((x) => x.key)));
   };
 
@@ -241,7 +211,7 @@ export function useNotes({ d, host, selected, open, onPlace, acts, onDropped, re
     }
     setClearing(false);
     setAsking(null);
-    if (failed.length) report("clear", `Deleted ${done} of ${doable.length}. ${failed.join(" ")}`);
+    if (failed.length) tell(undefined, other(CLEAR, `Deleted ${done} of ${doable.length}. ${failed.join(" ")}`));
     else say(done === 1 ? "1 notification deleted." : `${done} notifications deleted.`);
     refresh();
     return acts.current === start;
@@ -249,8 +219,7 @@ export function useNotes({ d, host, selected, open, onPlace, acts, onDropped, re
 
   return {
     all, hosts, covered, shown, filter, setFilter, clearFilter,
-    markRead, markAll, marking, remove, deleting, problems, readErrors,
-    dismiss: (id: number) => drop((p) => p.id === id),
+    markRead, markAll, marking, remove, deleting,
     asking: asking !== null, askClear, closeClear: () => setAsking(null), clearRead, clearing,
     clear: { count: doable.length, names, skipped, hidden: doable.some((x) => !shown.some((y) => y.key === x.key)) },
   };
@@ -359,23 +328,16 @@ export function NotesTop({ box, host, onHost }: { box: Notes; host: HostFilter; 
 
 const focusFilter = () => document.querySelector<HTMLElement>(".note-filter")?.focus();
 
-/** The newest failure not dismissed, under the list and outside its scroll, so no row moves. The open note's own stays with its details. */
-export function NotesStrip({ box, open }: { box: Notes; open: string | null }) {
-  const shown = box.problems.filter((x) => !x.key || x.key !== open);
-  const p = shown[0];
-  const dismiss = () => {
-    // Pressed by key, the last one returns to the row it was about.
-    if (shown.length === 1 && p.key && document.activeElement?.closest(".footer")) document.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(`note/${p.key}`)}"]`)?.focus();
-    box.dismiss(p.id);
-  };
-  return p ? <ErrorLine id={p.id} text={p.text} quiet={p.inDetails || p.seen} onDismiss={dismiss} /> : null;
+/** Why the last read of the machine list failed, in the words Needs You uses, or null. */
+export function hubReadText(d: HubData): string | null {
+  if (d.error) return `Could not read the background hub: ${d.error}${d.view ? `${/[.!?]$/.test(d.error) ? "" : "."} Showing what was read before.` : ""}`;
+  return d.view?.hostsError ? `Could not read the saved machines: ${d.view.hostsError}` : null;
 }
 
-/** A failed read of the machine list, in the words Needs You uses. */
+/** With rows on screen the footer says it instead, so no row moves. */
 export function HubReadError({ d, onRetry }: { d: HubData; onRetry: () => void }) {
-  if (!d.error) return null;
-  const kept = d.view ? `${/[.!?]$/.test(d.error) ? "" : "."} Showing what was read before.` : "";
-  return <Failed retry={onRetry}>Could not read the background hub: {d.error}{kept}</Failed>;
+  const text = hubReadText(d);
+  return text ? <Failed retry={onRetry}>{text}</Failed> : null;
 }
 
 export function levelOf({ n, failed }: Note) {
@@ -432,7 +394,7 @@ interface ListProps {
   onDelete: (x: Note, repeat: boolean) => void;
   onHost: (h: HostFilter) => void;
   onRetry: () => void;
-  onOpenMachines: () => void;
+  onOpenMachines: (host?: string | null) => void;
 }
 
 /**
@@ -545,14 +507,14 @@ export function NotesList({ box, d, host, selected, onSelect, onShow, onDelete, 
     const e = d.noteErrors[hostKey(m.name)];
     return e ? [`Could not read notifications${d.view!.machines.length > 1 ? ` on ${hostLabel(m.name)}` : ""}: ${e}`] : [];
   });
-  const loading = box.covered.length === 0 && (d.view ? live.some((m) => !d.notes[hostKey(m.name)] && !d.noteErrors[hostKey(m.name)]) : !d.error);
+  const loading = box.covered.length === 0 && (d.view ? box.hosts.some((m) => m.state === "checking") || live.some((m) => !d.notes[hostKey(m.name)] && !d.noteErrors[hostKey(m.name)]) : !d.error);
   const { seg, text, source } = box.filter;
   const find = text.trim() || source;
   let day = "";
   return (
     <>
       <HostProblems d={d} filter={host} onOpenMachines={onOpenMachines} />
-      <HubReadError d={d} onRetry={onRetry} />
+      {box.shown.length === 0 && <HubReadError d={d} onRetry={onRetry} />}
       {errors.map((e) => <Failed key={e} retry={onRetry}>{e}</Failed>)}
       <OfflineLines d={d} filter={host} />
       {loading && <Loading label="Loading notifications" rows={6} rowHeight={72} />}

@@ -43,7 +43,7 @@ describe("auto update", () => {
     const newer = fakeUpdate("2.1.0");
     check.mockResolvedValue(newer);
     expect(await checkForUpdate()).toEqual({ version: "2.1.0" });
-    await restartToUpdate();
+    await restartToUpdate(() => false, false);
     expect(first.install).toHaveBeenCalledTimes(1);
     expect(newer.install).not.toHaveBeenCalled();
   });
@@ -79,7 +79,7 @@ describe("auto update", () => {
     check.mockResolvedValue(fakeUpdate("2.0.0"));
     await autoUpdateOnce("windows");
     calls.length = 0;
-    await restartToUpdate();
+    await restartToUpdate(() => false, false);
     expect(calls).toEqual(["install 2.0.0", "relaunch"]);
   });
 
@@ -87,12 +87,12 @@ describe("auto update", () => {
     check.mockResolvedValue(fakeUpdate("2.0.0"));
     await autoUpdateOnce("macos");
     calls.length = 0;
-    await restartToUpdate();
+    await restartToUpdate(() => false, false);
     expect(calls).toEqual(["relaunch"]);
   });
 
   it("restart with nothing downloaded is an error", async () => {
-    await expect(restartToUpdate()).rejects.toThrow("no update");
+    await expect(restartToUpdate(() => false, false)).rejects.toThrow("no update");
   });
 
 

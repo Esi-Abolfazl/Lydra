@@ -101,7 +101,7 @@ interface ListProps {
   onStop: (r: JobRow) => void;
   onHost: (h: HostFilter) => void;
   onRetry: () => void;
-  onOpenMachines: () => void;
+  onOpenMachines: (host?: string | null) => void;
 }
 
 export function Jobs({ d, filter, selected, decs, shown, onSelect, onShow, onStop, onHost, onRetry, onOpenMachines }: ListProps) {
@@ -109,7 +109,7 @@ export function Jobs({ d, filter, selected, decs, shown, onSelect, onShow, onSto
   const rows = jobRows(d, filter);
   const hosts = hostsOf(d, filter);
   const several = (d.view?.machines.length ?? 0) > 1 && filter === undefined;
-  const read = !!d.view && hosts.every((m) => unreachable(m) || !!d.jobs[hostKey(m.name)] || !!d.jobErrors[hostKey(m.name)]);
+  const read = !!d.view && hosts.every((m) => (m.state !== "checking" && unreachable(m)) || !!d.jobs[hostKey(m.name)] || !!d.jobErrors[hostKey(m.name)]);
   const keys = rows.map((r) => `${r.id} ${r.group}${r.j?.change ? " change" : ""}`);
   useRowSlides(roving.ref, keys.join("\n"), read);
   // An unreachable machine already has its own line (HostProblems, OfflineLines).

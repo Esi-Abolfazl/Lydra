@@ -10,7 +10,7 @@ interface Props {
   onAdd: (name: string) => Promise<string | null>;
   onDone: () => void;
   /** An error that ended after the form left the screen. */
-  onStray?: (text: string) => void;
+  onStray?: (name: string, text: string) => void;
 }
 
 const MAX_CHARS = 32;
@@ -41,7 +41,7 @@ export default function AddAccount({ names, onAdd, onDone, onStray }: Props) {
     const err = await onAdd(name.trim());
     // A form that left the screen must not close the one that may be open now.
     if (!mounted.current) {
-      if (err) onStray?.(`${name.trim()}: ${err}`);
+      if (err) onStray?.(name.trim(), `${name.trim()}: ${err}`);
       return;
     }
     setSaving(false);

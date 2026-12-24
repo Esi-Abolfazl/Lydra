@@ -74,7 +74,8 @@ function RowButton({ label, about, off, busy, onPress }: { label: string; about:
 /** Why nothing on this machine can be changed now, or null. */
 export function blockText(m: Machine): string | null {
   const host = hostLabel(m.name);
-  return m.state === "offline" ? `${host} is offline. Reconnect it to change its channels.`
+  return m.state === "checking" ? `Checking ${host}…`
+    : m.state === "offline" ? `${host} is offline. Reconnect it to change its channels.`
     : m.state === "mismatch" ? `${host} runs another API version, so its channels can't be changed here.`
     : m.state !== "online" ? `${host} can't be reached, so its channels are read only.`
     : !m.owner ? `Changing channels on ${host} needs its owner token. Add the machine again with it.` : null;

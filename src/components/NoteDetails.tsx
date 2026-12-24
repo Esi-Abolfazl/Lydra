@@ -69,14 +69,15 @@ function DeliveredTo({ n, m, chans, mine, onChangeWhere }: { n: HubNote; m: Mach
 interface Props {
   x: Note;
   d: HubData;
-  box: Notes;
   onJob: (host: string | null, name: string) => void;
   /** Null when no waiting item matches the approval notice. */
   onReview: (() => void) | null;
   onChangeWhere: (rule: string, host: string | null) => void;
+  /** This note's failed delete and mark as read. `quiet`: read out already. */
+  fails: { text: string; quiet: boolean }[];
 }
 
-export default function NoteDetails({ x, d, box, onJob, onReview, onChangeWhere }: Props) {
+export default function NoteDetails({ x, d, onJob, onReview, onChangeWhere, fails }: Props) {
   const { n, m, key } = x;
   const [finderError, setFinderError] = useState<string | null>(null);
   const k = hostKey(m.name);
@@ -95,14 +96,12 @@ export default function NoteDetails({ x, d, box, onJob, onReview, onChangeWhere 
     : path ? primary("Show in Finder", () => { setFinderError(null); void api.hubOpenPath(path).catch((e) => setFinderError(`Could not show in Finder: ${e}`)); })
     : null;
   const away = awayNote(m);
-  const failed = box.problems.find((p) => p.kind === "delete" && p.key === key);
-  const error = box.readErrors[key] ?? finderError;
   const title = noteTitle(n);
   return (
-    <Pane arm={key} action={action} note={(failed || error) && (
+    <Pane arm={key} action={action} note={(fails.length > 0 || finderError) && (
       <>
-        {failed && <p className="hot-text" role={failed.inDetails ? "alert" : undefined}>{failed.text}</p>}
-        {error && <p className="hot-text" role="alert">{error}</p>}
+        {fails.map((f) => <p key={f.text} className="hot-text" role={f.quiet ? undefined : "alert"}>{f.text}</p>)}
+        {finderError && <p className="hot-text" role="alert">{finderError}</p>}
       </>
     )}>
       <div className="details">

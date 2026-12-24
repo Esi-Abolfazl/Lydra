@@ -7,6 +7,7 @@ import { channelsOf, sourcesOf, type HubData } from "../useHub";
 import { KIND_LABEL, LEVEL_TEXT, REACH_TEXT, errorText } from "./ChannelParts";
 import { FilterChip, hostsOf, type HostFilter } from "./HubViews";
 import { CircleXIcon } from "./icons";
+import { useRowSlides } from "./motion";
 import { useRoving } from "./useRoving";
 import { Callout, Loading } from "./Views";
 
@@ -149,7 +150,7 @@ function MachineGroups({ p, hit, read, errors, what, children }: {
         if (p.q.trim() && !hit.has(k)) return null;
         return (
           <section key={k} className="chan-group" aria-label={host}>
-            {m.name !== null && <h2 className="group-h">{m.name}{offline && kept && ` · offline${seen ? `, last read ${timeText(new Date(seen).toISOString())}` : ""}`}</h2>}
+            {m.name !== null && <h2 className="group-h" data-slide={k}>{m.name}{offline && kept && ` · offline${seen ? `, last read ${timeText(new Date(seen).toISOString())}` : ""}`}</h2>}
             {line}
             {error && <Callout hot acts={<button type="button" className="btn" onClick={() => onRetry(m.name)}>Try again</button>}>Could not load {what}: {error}</Callout>}
             {m.state === "online" && m.owner && !kept && !error && <Loading label={`Loading ${what}`} />}
@@ -173,7 +174,7 @@ function NoMatch({ what, q, onQ }: { what: string; q: string; onQ: (q: string) =
 function Row({ id, p, away, children }: { id: string; p: ListProps; away: boolean; children: ReactNode }) {
   const on = p.selected === id;
   return (
-    <li className="chan-li">
+    <li className="chan-li" data-slide={id}>
       <button type="button" className={`lrow chan${away ? " away" : ""}`} data-row data-row-id={id} tabIndex={-1} aria-current={on || undefined}
         onFocus={() => p.onSelect(id)} onClick={(e) => p.onShow(id, e.detail === 0)}>
         <span className="lrow-main">{children}</span>
@@ -200,7 +201,8 @@ export function ChannelList(p: ListProps & { onAdd: () => void }) {
   const roving = useRoving<HTMLDivElement>();
   const rows = channelRows(p.d, p.filter, p.q, p.selected);
   const groups = groupsOf(p.d, p.filter).filter((g) => g.rows);
-  const read = !!p.d.view && groups.every((g) => p.d.channels[g.k] || g.away);
+  const read = !!p.d.view && groups.every((g) => p.d.channels[g.k] || (g.away && g.m.state !== "checking"));
+  useRowSlides(roving.ref, rows.map((r) => r.id).join("\n"), read);
   const total = groups.reduce((n, g) => n + (p.d.channels[g.k]?.length ?? 0), 0);
   return (
     <div ref={roving.ref} className="chan-list" onFocus={roving.onFocus} onKeyDown={roving.onKeyDown}>
@@ -255,7 +257,10 @@ export function SourceList(p: ListProps) {
   const sel = rows.find((r) => r.id === p.selected);
   if (pinned.current?.id !== p.selected) pinned.current = sel ? { id: sel.id, changed: changedSource(sel.s) } : null;
   const inChanged = (r: (typeof rows)[number]) => (pinned.current?.id === r.id ? pinned.current.changed : changedSource(r.s));
-  const total = groupsOf(p.d, p.filter).filter((g) => g.rows).reduce((n, g) => n + (p.d.sources[g.k]?.length ?? 0), 0);
+  const groups = groupsOf(p.d, p.filter).filter((g) => g.rows);
+  const total = groups.reduce((n, g) => n + (p.d.sources[g.k]?.length ?? 0), 0);
+  // A source that changes parts moves too, so the part is in the key.
+  useRowSlides(roving.ref, rows.map((r) => `${r.id} ${inChanged(r)}`).join("\n"), !!p.d.view && groups.every((g) => p.d.sources[g.k] || (g.away && g.m.state !== "checking")));
   const list = (part: typeof rows) => (
     <ul className="note-list">
       {part.map((r) => <Row key={r.id} id={r.id} p={p} away={r.away}><SourceTexts s={r.s} m={r.m} /></Row>)}
@@ -270,7 +275,7 @@ export function SourceList(p: ListProps) {
           return (
             <>
               {list(mine.filter(inChanged))}
-              {rest.length > 0 && <h3 className="group-h">Following the defaults ({rest.length})</h3>}
+              {rest.length > 0 && <h3 className="group-h" data-slide={`rest ${g.k}`}>Following the defaults ({rest.length})</h3>}
               {list(rest)}
             </>
           );

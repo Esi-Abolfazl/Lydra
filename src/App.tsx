@@ -17,7 +17,7 @@ import { HubCallout, HostProblems, OfflineLines, startHub, type HostFilter } fro
 import { Jobs, JobsTools, jobDecs, jobRows, jobTarget, launchdTarget, rowName, subjectOf, type JobRow } from "./components/Jobs";
 import JobDetails from "./components/JobDetails";
 import LaunchdSheet from "./components/LaunchdSheet";
-import { HubReadError, NotesList, NotesStrip, NotesTools, NotesTop, useNotes, type Note } from "./components/Notifications";
+import { HubReadError, NotesList, NotesTools, NotesTop, deleteFail, failedNote, hubReadText, markFail, useNotes, type Note } from "./components/Notifications";
 import { ARM_MS } from "./components/useSettled";
 import { nudge } from "./components/motion";
 import NoteDetails, { NoteHead } from "./components/NoteDetails";
@@ -27,12 +27,14 @@ import ChannelDetails from "./components/ChannelDetails";
 import { ChanTop, ChannelList, Dotted, NO_OWNER, SourceList, channelRowId, channelRows, parseRow, sourceRowId, sourceRows, usable, type ChanTab } from "./components/Channels";
 import SourceDetails from "./components/SourceDetails";
 import { KIND_LABEL } from "./components/ChannelParts";
-import { AddMachine, CliButtonsAlone, CommandLine, HubMenu, Machines, PAGE_TITLES, type SetupPage } from "./components/HubSetup";
+import AgentsPage, { CliButtonsAlone } from "./components/Agents";
+import AddMachine, { type Again } from "./components/AddMachine";
+import { MachineDetails, MachineList, machineRowId, type ShowPlace } from "./components/Machines";
 import { shownName } from "./format";
 import { badgeText, claimText, exitText, hostKey, hostLabel, nextRunText } from "./hub";
-import { unreadOf, useHub } from "./useHub";
+import { about, other, unreadOf, useHub, type Failure } from "./useHub";
 import { checkForUpdate, downloadUpdate, installBeforeQuit, installUpdate, nextUpdatePhase, restartToUpdate, type UpdatePhase } from "./update";
-import type { SettingsPatch, SettingsView, StatusPayload } from "./types";
+import type { Machine, SettingsPatch, SettingsView, StatusPayload } from "./types";
 
 const REFRESH_MS = 30_000;
 const UPDATE_EVERY_MS = 6 * 3_600_000;
@@ -65,6 +67,10 @@ const saidOf = (d: Entry) => SAID[d.kind] ?? `${claimText(d.name)} ${({ stop: "s
 const AT_ONCE: ReadonlySet<DecisionKind> = new Set<DecisionKind>(["approve", "approveChange", "dismiss", "stop", "enable", "disable", "remove"]);
 const OF_A_JOB: ReadonlySet<string> = new Set(["approval", "change", "job", "channel", "act"]);
 
+/** A page of its own under a place: "Agents and command line". */
+type SetupPage = "cli";
+const PAGE_TITLES: Record<SetupPage, string> = { cli: "Agents and command line" };
+
 /** A page under a place. Its details replace the list, and Back returns to it. */
 type Nav = { place: Place; page: SetupPage | null; row?: string; /** The Sources view of Channels. */ tab?: "sources"; /** A cross link: Back returns to the origin. */ link?: boolean };
 
@@ -81,7 +87,8 @@ function useSelection() {
   return { selected, setSelected, chosen, setChosen, scroll };
 }
 
-const RESTART_FAILED = "Could not restart to update.";
+/** What a "Restart to update" or "Install and restart" could not do. */
+const updateFailed = (what: "download" | "install", v: string | null) => `Could not ${what} v${v}. Try again.`;
 
 const heading = () => document.querySelector<HTMLElement>(".bar h1 button") ?? document.querySelector<HTMLElement>(".bar h1") ?? document.querySelector<HTMLElement>(".back");
 const noFocus = () => !document.activeElement || document.activeElement === document.body;
@@ -123,7 +130,6 @@ export default function App() {
   const [history, setHistory] = useState<{ list: Nav[]; at: number }>({ list: [{ place: "accounts", page: null }], at: 0 });
   /** The way out that waits for the discard confirm. */
   const [ask, setAsk] = useState<(() => void) | null>(null);
-  const [restartFailed, setRestartFailed] = useState(false);
   const [filter, setFilter] = useState<HostFilter>(undefined);
   const [settings, setSettings] = useState<SettingsView | null>(null);
   const [settingsDone, setSettingsDone] = useState(false);
@@ -133,6 +139,8 @@ export default function App() {
   const [adding, setAdding] = useState(false);
   /** The details show the label and color form. */
   const [editing, setEditing] = useState(false);
+  /** The open form's Cancel is off, so Back does nothing either. */
+  const [cancelOff, setCancelOff] = useState(false);
   const [opening, setOpening] = useState<ReadonlySet<string>>(new Set());
   const [openErrors, setOpenErrors] = useState<Record<string, string>>({});
   /** The account shown beside the list. Set once from "use next"; a later poll never moves it. */
@@ -147,6 +155,14 @@ export default function App() {
   /** The channel and the source beside their lists, by row ID. */
   const chanSel = useSelection();
   const srcSel = useSelection();
+  const machSel = useSelection();
+  /** The Add a machine form, which takes the place of the details. */
+  const [addMach, setAddMach] = useState<{ n: number; again?: Again } | null>(null);
+  const addMachNow = useRef(addMach);
+  addMachNow.current = addMach;
+  const addMachN = useRef(0);
+  /** Ctrl Command S hides the sidebar. */
+  const [sideOff, setSideOff] = useState(false);
   const [chanQ, setChanQ] = useState("");
   const [srcQ, setSrcQ] = useState("");
   /** The Add channel form, which takes the place of the details. */
@@ -173,16 +189,17 @@ export default function App() {
     jobs: { sel: jobsSel, rowId: (id) => id, own: true },
     channels: { sel: chanSel, rowId: (id) => id, own: true },
     sources: { sel: srcSel, rowId: (id) => id, own: true },
+    machines: { sel: machSel, rowId: (id) => id, own: true },
   };
   const closeAdds = () => {
     setAdding(false);
     setAddChan(null);
+    setAddMach(null);
   };
   /** The owner's actions on Needs You items, by item ID. The details and the rows read them. */
   const [decs, setDecs] = useState<Record<string, Entry>>({});
   const [restartingAll, setRestartingAll] = useState(false);
   const [askRestart, setAskRestart] = useState(false);
-  const [restartError, setRestartError] = useState<string | null>(null);
   /** Accounts being removed (ID to "folder to the Trash") and moved: they outlive the details that started them. */
   const [removing, setRemoving] = useState<Record<string, boolean>>({});
   const [moving, setMoving] = useState<ReadonlySet<string>>(new Set());
@@ -190,15 +207,6 @@ export default function App() {
   const [moved, showMoved] = useState<{ focus?: string; text?: string; n: number } | null>(null);
   /** `n` renews the live text, so the same words twice are read twice. */
   const setMoved = useCallback((m: { focus?: string; text?: string } | null) => showMoved((o) => m && { ...m, n: (o?.n ?? 0) + 1 }), []);
-  /** Action errors for the list's footer, newest first; each stays until dismissed. */
-  const [notices, setNotices] = useState<{ id: number; text: string }[]>([]);
-  const noticeId = useRef(0);
-  const addNotice = useCallback((text: string) => {
-    // A new ID each time, so a repeated error is announced again.
-    const id = ++noticeId.current;
-    setNotices((n) => [{ id, text }, ...n.filter((x) => x.text !== text)]);
-  }, []);
-  const dropNotice = (text: string | null) => setNotices((n) => n.filter((x) => x.text !== text));
   const [syncError, setSyncError] = useState<string | null>(null);
   const latest = useRef(0);
   const applied = useRef(0);
@@ -285,6 +293,7 @@ export default function App() {
     try {
       await downloadUpdate(setUpdateProgress);
       setPhase("ready");
+      untell(about("update"));
       return true;
     } catch (e) {
       void api.logMessage(`update download failed: ${e}`);
@@ -319,13 +328,15 @@ export default function App() {
 
   const onRestart = async () => {
     setRestarting(true);
-    setRestartFailed(false);
+    untell(about("update"));
+    const failed = (what: "download" | "install") => tell(undefined, other("update", updateFailed(what, versionRef.current)));
     try {
-      if (await download()) await restartToUpdate();
-      else setRestartFailed(true);
+      if (!(await download())) failed("download");
+      // A form that is changed stays: the update is then ready, with "Restart to update".
+      else await restartToUpdate(isDirty, osRef.current === "windows");
     } catch (e) {
       void api.logMessage(`restart to update failed: ${e}`);
-      setRestartFailed(true);
+      failed("install");
       setPhase("ready");
     } finally {
       setRestarting(false);
@@ -370,6 +381,7 @@ export default function App() {
   const onSaveFrame = async (id: string, color: string, label: string): Promise<string | null> => {
     try {
       await api.saveFrame(id, color, label);
+      untell(about(`account ${id}`));
       void refresh();
       return null;
     } catch (e) {
@@ -387,6 +399,7 @@ export default function App() {
     } catch (e) {
       return String(e);
     }
+    untell(about(`add account ${name}`));
     const before = new Set(payload?.accounts.map((a) => a.id));
     const id = (await refresh())?.accounts.find((a) => !before.has(a.id))?.id;
     if (!id) return null;
@@ -428,11 +441,12 @@ export default function App() {
     try {
       try {
         await api.removeAccount(id, trashFolder);
+        untell(about(`account ${id}`));
       } catch (e) {
         // The entry can be gone while the Trash step failed: its details are gone too, so the text goes to the list.
         const p = await refresh();
         if (!p || p.accounts.some((x) => x.id === id)) return String(e);
-        addNotice(`${name}: ${e}`);
+        tell(undefined, other(`account ${id}`, `${name}: ${e}`));
         removed();
         return null;
       }
@@ -451,6 +465,7 @@ export default function App() {
     setMoving((s) => new Set(s).add(id));
     try {
       await api.setAccountGroup(id, group);
+      untell(about(`account ${id}`));
     } catch (e) {
       return String(e);
     } finally {
@@ -467,6 +482,7 @@ export default function App() {
     const start = acts.current;
     try {
       await api.renameGroup(from, to);
+      untell(about(`group ${from}`));
     } catch (e) {
       void refresh();
       return String(e);
@@ -483,6 +499,7 @@ export default function App() {
     show(on);
     try {
       await api.setGroupEnvironments(group, on);
+      untell(about(`group ${group}`));
       return null;
     } catch (e) {
       show(!on);
@@ -497,14 +514,11 @@ export default function App() {
   };
   const restartAll = async () => {
     setRestartingAll(true);
-    dropNotice(restartError);
-    setRestartError(null);
+    untell(about("restart all"));
     try {
       await api.restartAllClaude();
     } catch (e) {
-      const text = `Could not restart Claude windows: ${e}`;
-      setRestartError(text);
-      addNotice(text);
+      tell(undefined, other("restart all", `Could not restart Claude windows: ${e}`));
     } finally {
       setRestartingAll(false);
       void refresh();
@@ -525,18 +539,27 @@ export default function App() {
     el?.scrollIntoView?.({ block: "nearest" });
   }, [moved]);
 
-  const onSettings = async (patch: SettingsPatch) => {
-    const saved = await api.updateSettings(patch);
-    setSettings((v) => (v ? { ...v, settings: saved } : v));
-    return saved;
+  // One save at a time, so two quick choices are written in the order they were made.
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
+  const onSettings = (patch: SettingsPatch) => {
+    const run = saving.current.then(() => api.updateSettings(patch));
+    saving.current = run.catch(() => {});
+    return run.then((saved) => {
+      // Only what was sent: an older answer never puts another setting back.
+      const mine = Object.fromEntries(Object.keys(patch).map((k) => [k, saved[k as keyof typeof saved]]));
+      setSettings((v) => (v ? { ...v, settings: { ...v.settings, ...mine } } : v));
+      return saved;
+    });
   };
 
   // The hub shows on macOS only: lydrad and its login agent exist there (Windows and Linux builds hide it).
   // Until the settings answer, or if they never do, the user agent says which OS this is.
   const hubOn = settings ? settings.os === "macos" : /Mac/.test(navigator.userAgent);
-  const { data: hub, fails, dismiss, refresh: refreshHub, readHost, readAdopted, forget, drop } = useHub(hubOn, history.list[history.at].place === "channels");
+  const { data: hub, fails, tell, untell, dismiss, refresh: refreshHub, readHost, readAdopted, forget, drop } = useHub(hubOn, history.list[history.at].place === "channels");
   const machines = hub.view?.machines ?? [];
   const multi = machines.length > 1;
+  /** Every saved machine has answered once: only then is "there is none" true. */
+  const answered = machines.every((m) => m.state !== "checking");
   const say = useCallback((text: string) => setMoved({ text }), [setMoved]);
   const unread = machines.flatMap((m) => unreadOf(hub, hostKey(m.name)));
   const items = hubOn ? needsYou({ status: payload, view: hub.view, jobs: hub.jobs, channels: hub.channels }) : [];
@@ -550,7 +573,7 @@ export default function App() {
   const here = history.list[history.at];
   const { place, page }: Nav = hubOn || here.place === "settings" ? here : { place: "accounts", page: null };
   const layout = useLayout();
-  const sidebar = hubOn && layout === "wide";
+  const sidebar = hubOn && layout === "wide" && !sideOff;
 
   const onAccounts = place === "accounts";
   const onNeeds = place === "needs" && !page;
@@ -572,21 +595,22 @@ export default function App() {
   const list = (shownList ?? lists.accounts!).sel;
   const row = (id: string) => rowSelector((shownList ?? lists.accounts!).rowId(id));
   const onJobs = place === "jobs" && !page;
+  const onMachines = place === "machines" && !page;
   const allJobs = jobRows(hub, undefined);
   // The empty state takes the whole width: every machine that can be read answered and none has a job.
-  const noJobs = !!hub.view && !!hub.adopted && !hub.adoptedError && allJobs.length === 0 && !editing && Object.keys(hub.jobErrors).length === 0
+  const noJobs = !!hub.view && answered && !!hub.adopted && !hub.adoptedError && allJobs.length === 0 && !editing && Object.keys(hub.jobErrors).length === 0
     && machines.every((m) => (m.state !== "online" && m.state !== "mismatch") || !!hub.jobs[hostKey(m.name)]);
   // A filter that leaves no row, once its machine was read: the list takes the whole width.
-  const noneHere = filter !== undefined && !!hub.view && !editing && jobRows(hub, filter).length === 0 && !hub.jobErrors[hostKey(filter)]
+  const noneHere = filter !== undefined && !!hub.view && answered && !editing && jobRows(hub, filter).length === 0 && !hub.jobErrors[hostKey(filter)]
     && machines.every((m) => m.name !== filter || (m.state !== "online" && m.state !== "mismatch") || !!hub.jobs[hostKey(m.name)]);
   const chans = onChans ? channelRows(hub, filter, chanQ, chanSel.selected) : [];
   const srcs = onChans ? sourceRows(hub, filter, srcQ, srcSel.selected) : [];
   const allRead = !!hub.view && machines.every((m) => !usable(m) || (!!hub.channels[hostKey(m.name)] && !!hub.sources[hostKey(m.name)]) || !!hub.channelErrors[hostKey(m.name)] || !!hub.sourceErrors[hostKey(m.name)]);
   /** Channels are set through an owner token: with none online and nothing kept, one message has the whole width. */
-  const noOwner = !!hub.view && !addChan && !machines.some(usable) && Object.keys(hub.channels).length === 0;
+  const noOwner = !!hub.view && answered && !addChan && !machines.some(usable) && Object.keys(hub.channels).length === 0;
   const noChans = tab === "channels" && !!hub.view && !addChan && machines.length === 1 && hub.channels[hostKey(null)]?.length === 0 && !hub.channelErrors[hostKey(null)];
   const chanPanes = onChans && !noOwner && !noChans;
-  const detailsOpen = narrow && !!shownList && !(onJobs && (noJobs || noneHere)) && !(onChans && !chanPanes) && (shownList.sel.chosen || (onAccounts && adding) || (onChans && !!addChan));
+  const detailsOpen = narrow && !!shownList && !(onJobs && (noJobs || noneHere)) && !(onChans && !chanPanes) && (shownList.sel.chosen || (onAccounts && adding) || (onChans && !!addChan) || (onMachines && !!addMach));
 
   // A removed or filtered-out machine takes its selection; beside its list the first row shows.
   useLayoutEffect(() => {
@@ -608,6 +632,18 @@ export default function App() {
     setAddChan(null);
   }, [onChans]);
   useEffect(() => {
+    if (!onMachines) setAddMach(null);
+  }, [onMachines]);
+  // A machine that was removed elsewhere takes its selection; beside the list this Mac shows.
+  useLayoutEffect(() => {
+    if (!hub.view) return;
+    const id = machSel.selected;
+    if (id && !machines.some((m) => machineRowId(m.name) === id)) {
+      machSel.setSelected(null);
+      machSel.setChosen(false);
+    } else if (!id && onMachines && !narrow && !addMach && machines.length) machSel.setSelected(machineRowId(machines[0].name));
+  });
+  useEffect(() => {
     if (place === "channels") lastTab.current = here.tab;
   }, [place, here.tab]);
   // An error that was left behind is not shown again.
@@ -617,7 +653,7 @@ export default function App() {
 
   /** The note whose details are on screen. */
   const openNote = onNotes && (!narrow || notes.chosen) ? notes.selected : null;
-  const noteBox = useNotes({ d: hub, host: filter, selected: notes.selected, open: openNote, onPlace: onNotes, acts, onDropped: drop, refresh: () => void refreshHub(), say });
+  const noteBox = useNotes({ d: hub, host: filter, selected: notes.selected, onPlace: onNotes, tell, untell, acts, onDropped: drop, refresh: () => void refreshHub(), say });
   const stops = useStops(hub, place === "sessions", () => void refreshHub(), say);
   const note = onNotes ? noteBox.all.find((x) => x.key === notes.selected) : undefined;
   const notesBefore = useRef<string[]>([]);
@@ -836,16 +872,14 @@ export default function App() {
   }, [watched, readHost, readAdopted]);
 
   /** What a finished action finds on screen. */
-  const view = useRef({ selected, adding, onAccounts: false, onNotes: false, note: null as string | null, channel: null as string | null });
-  view.current = { selected, adding, onAccounts: onAccounts && !page, onNotes, note: notes.selected, channel: onChans ? chanSel.selected : null };
+  const view = useRef({ selected, adding, onAccounts: false, onNotes: false, note: null as string | null, channel: null as string | null, machine: null as string | null });
+  view.current = { selected, adding, onAccounts: onAccounts && !page, onNotes, note: notes.selected, channel: onChans ? chanSel.selected : null, machine: onMachines ? machSel.selected : null };
 
   // The tray listener keeps the first render's `go`.
   const historyRef = useRef(history);
   historyRef.current = history;
   // A discarded way out also closes the Add account form, which outlives its page.
   const leave = (then: () => void) => (isDirty() ? setAsk(() => () => { closeAdds(); then(); }) : then());
-  const stillHere = () => historyRef.current.list[historyRef.current.at] === here;
-
   const select = (id: string) => {
     if (id === list.selected) return;
     const dirty = isDirty();
@@ -865,7 +899,9 @@ export default function App() {
   };
   const closeForm = () => {
     // Disabled while a save runs.
-    const cancel = document.querySelector<HTMLElement>('.pane-details [data-cancel="form"]:not(:disabled, [aria-disabled="true"])');
+    const find = (kind: string) => Array.from(document.querySelectorAll<HTMLElement>(`.pane-details [data-cancel="${kind}"]:not(:disabled, [aria-disabled="true"])`)).find((b) => !b.closest("[hidden]"));
+    // In step 2 of Add a machine the way back is to step 1.
+    const cancel = find("form") ?? find("confirm");
     if (cancel) pressCancel(cancel);
   };
   const scroller = () => document.querySelector<HTMLElement>(".list-scroll");
@@ -891,7 +927,7 @@ export default function App() {
       if (narrow && !detailsOpen) nudge(1, ".pane-details");
     };
     // The open one again drops no draft, so it asks nothing.
-    if (id === list.selected && !adding && !addChan) to();
+    if (id === list.selected && !adding && !addChan && !addMach) to();
     else leave(to);
   };
   const startAdd = () => {
@@ -1006,7 +1042,8 @@ export default function App() {
     // A click on empty space drops focus on purpose.
     const drop = (e: Event) => {
       acts.current++;
-      focused.current = null;
+      // A press inside the focused field moves no focus: a fold still knows where it was.
+      if (!focused.current?.el.contains(e.target as Node)) focused.current = null;
       pressed.current = e.target as Element;
       document.documentElement.removeAttribute("data-keys");
     };
@@ -1019,9 +1056,13 @@ export default function App() {
     document.addEventListener("focusin", keep);
     document.addEventListener("pointerdown", drop);
     document.addEventListener("keydown", key, true);
-    // A child can remove the focused control without App rendering.
-    const rows = new MutationObserver(() => restore.current(false));
-    rows.observe(document.body, { childList: true, subtree: true });
+    // A child can remove the focused control, or turn a form's Cancel off, without App rendering.
+    const rows = new MutationObserver((changes) => {
+      if (changes.some((c) => c.type === "childList")) restore.current(false);
+      const cancels = Array.from(document.querySelectorAll('.pane-details [data-cancel]')).filter((b) => !b.closest("[hidden]"));
+      setCancelOff(cancels.length > 0 && cancels.every((b) => b.matches(':disabled, [aria-disabled="true"]')));
+    });
+    rows.observe(document.body, { childList: true, subtree: true, attributeFilter: ["disabled", "aria-disabled", "hidden"] });
     return () => {
       document.removeEventListener("focusin", keep);
       document.removeEventListener("pointerdown", drop);
@@ -1079,9 +1120,16 @@ export default function App() {
     restore.current(navigated);
   });
 
+  /** A link to one machine; no machine named: the place. */
+  const openMachine = (host?: string | null, from?: string) => {
+    if (host === undefined) return goPlace("machines");
+    go({ place: "machines", page: null, link: true }, () => showRow(machSel, machineRowId(host)), from);
+  };
+
   /** A link from an item to the same thing in its place. */
   const openItem = (i: NeedsItem) => {
     const from = `needs/${i.id}`;
+    if (i.place === "machines") return openMachine(i.host, from);
     if (i.place === "channels") return go({ place: "channels", page: null, link: true }, () => showChannel(i.host, i.name), from);
     go({ place: i.place, page: null, link: true }, () => {
       // A link to an item outside the machine filter clears it.
@@ -1089,7 +1137,6 @@ export default function App() {
         setFilter(undefined);
         chooseJob(`job/${hostKey(i.host)}/${i.name}`);
       }
-      if (i.place === "machines") focusWhenThere(rowSelector(`machine/${hostKey(i.host)}`));
       if (i.place !== "accounts") return;
       setChosen(i.type === "signin");
       if (i.type !== "signin") return;
@@ -1220,6 +1267,75 @@ export default function App() {
     if (h === undefined || !open || parseRow(open).k === hostKey(h)) setFilter(h);
     else leave(() => setFilter(h));
   };
+  /** The button that opened the form: Cancel returns to it. */
+  const addFrom = useRef("[data-add-machine]");
+  const startAddMach = (again?: Again, from = "[data-add-machine]") => {
+    if (addMach && !again) return;
+    leave(() => {
+      addFrom.current = from;
+      setAddMach({ n: ++addMachN.current, again });
+      nudge(1, narrow ? ".pane-details" : ".pane-form");
+    });
+  };
+  const addAgain = (m: Machine, from: string) => startAddMach({ name: m.name!, url: m.url ?? "https://", fingerprint: m.fingerprint ?? "", pin: m.state === "pin" }, from);
+  const cancelAddMach = () => {
+    setAddMach(null);
+    nudge(-1, narrow ? ".pane-list" : ".pane-details");
+    setMoved({ focus: addFrom.current });
+  };
+  const addedMach = (n: number, row: { name: string; url: string; fingerprint: string }) => {
+    const { name } = row;
+    const text = `${name} added.`;
+    // Added again, it can be another machine now: what was read from the old one goes. The row is there at once.
+    forget(name, row);
+    untell(about(`machine ${name}`));
+    // The owner who moved on keeps their place.
+    if (addMachNow.current?.n === n) {
+      setAddMach(null);
+      machSel.setSelected(machineRowId(name));
+      machSel.setChosen(true);
+      setMoved({ focus: ".pane-details .pane-scroll", text });
+    } else setMoved({ text });
+    void refreshHub();
+  };
+  const removeMach = async (name: string, here: { readonly current: boolean }): Promise<string | null> => {
+    const id = machineRowId(name);
+    const ids = machines.map((m) => machineRowId(m.name));
+    const at = ids.indexOf(id);
+    const next = ids[at + 1] ?? ids[at - 1];
+    const start = acts.current;
+    try {
+      await api.hubRemoveHost(name);
+    } catch (e) {
+      tell(here, other(`machine ${name}`, `Could not remove ${name}: ${e}`));
+      return String(e);
+    }
+    // Asked before the row goes: only the details that started this may move the focus or the selection.
+    const mine = here.current && !addMachNow.current && view.current.machine === id;
+    onMachineRemoved(name);
+    untell(about(`machine ${name}`));
+    const text = `${name} removed.`;
+    if (!mine) {
+      setMoved({ text });
+      return null;
+    }
+    machSel.setSelected(next ?? null);
+    machSel.setChosen(false);
+    // A focus still inside the details that leave goes too.
+    const still = acts.current === start || noFocus() || !!document.activeElement?.closest(".pane-details");
+    setMoved({ text, focus: still ? (next ? rowSelector(next) : "[data-add-machine]") : undefined });
+    return null;
+  };
+  /** "Show Jobs" and the others of a machine: that place, filtered to it. */
+  const showOf = (p: ShowPlace, host: string | null) =>
+    go({ place: p, page: null, link: true }, () => {
+      setFilter(multi ? host : undefined);
+      if (p === "notifications") {
+        noteBox.setFilter({ seg: "all", text: "", source: null });
+        notes.setSelected(null);
+        notes.setChosen(false);
+      }
+    }, machineRowId(host));
   const showNeed = (id: string) => {
     needs.setSelected(id);
     needs.setChosen(true);
@@ -1339,6 +1455,12 @@ export default function App() {
       e.preventDefault();
     } else if (e.defaultPrevented) return;
     if (ask) return;
+    // Ctrl Command S, as in the other apps of the system.
+    if (hubOn && e.metaKey && e.ctrlKey && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      setSideOff((v) => !v);
+      return;
+    }
     const panel = document.getElementById("panel");
     const open = (root: Element, kind: string) =>
       Array.from(root.querySelectorAll<HTMLElement>(`[data-cancel="${kind}"]`)).find((b) => !b.closest("[inert], [hidden]"));
@@ -1348,10 +1470,11 @@ export default function App() {
       if (document.querySelector("dialog, [role=dialog], [role=menu]")) return;
       const n = hubOn ? PLACES[Number(e.key) - 1] : undefined;
       // The Accounts shortcuts, never while a field has the focus.
-      const k = onAccounts && !document.activeElement?.closest("input, textarea, select") ? e.key.toLowerCase() : "";
+      const typing = !!document.activeElement?.closest("input, textarea, select");
+      const k = onAccounts && !typing ? e.key.toLowerCase() : "";
       const asking = !!panel && !!open(panel, "confirm");
       // The main button of the open form, when it stands in the pinned bar.
-      const main = e.key === "Enter" && panel ? open(panel, "form")?.closest(".pin")?.querySelector<HTMLElement>(".btn.primary") : null;
+      const main = e.key === "Enter" && panel ? (open(panel, "form") ?? open(panel, "confirm"))?.closest(".pin")?.querySelector<HTMLElement>(".btn.primary") : null;
       if (main) main.click();
       else if (n) goPlace(n[0]);
       else if (e.key === "f" && (onNotes || chanPanes)) document.querySelector<HTMLElement>(".note-filter")?.focus();
@@ -1360,9 +1483,10 @@ export default function App() {
       else if (e.key === "Backspace" && e.metaKey && note && document.activeElement?.closest(".pane-details, .bar-details") && !document.activeElement.closest("input, textarea, select")) deleteKey(note, e.repeat);
       else if (e.key === "[") step(-1);
       else if (e.key === "]") step(1);
-      else if (k === "r") refreshAll();
+      else if (e.key.toLowerCase() === "r" && !typing) refreshAll();
       else if (k === "n" && !asking && payload && !payload.error) startAdd();
       else if (e.key.toLowerCase() === "n" && onChans && tab === "channels" && !asking) startAddChan();
+      else if (e.key.toLowerCase() === "n" && onMachines && !asking) startAddMach();
       else if (k === "o" && !asking && !adding && account) void onOpen(account.id);
       else return;
       e.preventDefault();
@@ -1451,7 +1575,16 @@ export default function App() {
   }, [payload?.sync?.atMs, payload?.sync?.ok]);
 
   const restartNow = () => {
-    if (!restarting) leave(() => void onRestart());
+    if (restarting) return;
+    const asks = isDirty();
+    leave(() => {
+      // Discarded drafts go now: the restart stops at any draft it finds.
+      if (asks) {
+        setVisit((v) => v + 1);
+        closeAdds();
+      }
+      void onRestart();
+    });
   };
   const restart = updatePhase === "ready" || restarting ? restartNow : null;
   const restartButton = (className: string) =>
@@ -1482,24 +1615,27 @@ export default function App() {
   // Nothing left and nothing to wait for: the empty state takes the whole width.
   const needsPanes = onNeeds && (items.length > 0 || !!lost);
   // The empty state takes the whole width: every machine answered and none has a notification.
-  const noteStrip = <NotesStrip box={noteBox} open={openNote} />;
-  const noNotes = !!hub.view && noteBox.all.length === 0 && Object.keys(hub.noteErrors).length === 0
+  const noNotes = !!hub.view && answered && noteBox.all.length === 0 && Object.keys(hub.noteErrors).length === 0
     && machines.every((m) => (m.state !== "online" && m.state !== "mismatch") || !!hub.notes[hostKey(m.name)]);
   const notesPanes = onNotes && !noNotes;
   const jobsPanes = onJobs && !noJobs && !noneHere;
-  const panes = accountsPanes || needsPanes || notesPanes || jobsPanes || chanPanes;
+  const panes = accountsPanes || needsPanes || notesPanes || jobsPanes || chanPanes || onMachines;
   const backName = detailsOpen && editing && onJobs ? jobName : detailsOpen && editing && account ? shownName(account) : backTo ? (backTo.tab ? "Sources" : titleOf(backTo)) : onChans && tab === "sources" ? "Sources" : placeLabel(shownList ? place : "accounts");
   const openChan = chanSel.selected ? parseRow(chanSel.selected) : null;
   const openSrc = srcSel.selected ? parseRow(srcSel.selected) : null;
   const openChanKind = openChan && hub.channels[openChan.k]?.find((c) => c.name === openChan.name)?.kind;
   const syncFailed = syncError ?? (payload?.syncActive && payload.sync && !payload.sync.ok ? payload.syncLine : null);
   // In one column the toolbar's Back does this.
-  const formBack = (adding || editing || addChan) && !narrow && (
-    <button type="button" className="icon-btn form-back" aria-label="Back" title="Back" onClick={closeForm}>
+  const formBack = (adding || editing || addChan || addMach) && !narrow && (
+    <button type="button" className="icon-btn form-back" aria-label="Back" title="Back" aria-disabled={cancelOff || undefined} onClick={closeForm}>
       <BackIcon />
     </button>
   );
-  const head = onChans && tab === "sources" ? openSrc && <h2 id="pane-title" className="need-head mono"><Dotted id={openSrc.name} /></h2>
+  const openMach = machines.find((m) => machineRowId(m.name) === machSel.selected);
+  const head = onMachines
+    ? (addMach ? <>{formBack}<h2 id="pane-title" className="need-head">{addMach.again ? `Add ${addMach.again.name} again` : "Add a machine"}</h2></>
+      : openMach && <h2 id="pane-title" className="need-head">{hostLabel(openMach.name)}</h2>)
+    : onChans && tab === "sources" ? openSrc && <h2 id="pane-title" className="need-head mono"><Dotted id={openSrc.name} /></h2>
     : onChans ? (addChan ? <>{formBack}<h2 id="pane-title">Add a channel</h2></> : openChan && (
       <>
         <h2 id="pane-title" className="need-head">{claimText(openChan.name)}</h2>
@@ -1516,13 +1652,7 @@ export default function App() {
       </>
     )
     : adding ? <>{formBack}<h2 id="pane-title">Add account</h2></> : account && <>{formBack}<AccountHead a={account} /></>;
-  const warnings = (
-    <>
-      {/* Beside the details it goes to the footer, where it moves no row. The restart button stays for a retry. */}
-      {restartFailed && !accountsPanes && <Failed retry={restartNow}>{RESTART_FAILED}</Failed>}
-      {warning && <p className="error">{warning}</p>}
-    </>
-  );
+  const warnings = warning && <p className="error">{warning}</p>;
   const accountNotes = (
     <>
       {settingsError && <p className="error">{settingsError}</p>}
@@ -1534,14 +1664,47 @@ export default function App() {
       {!hubOn && syncFailed && <Callout hot>{syncFailed}</Callout>}
     </>
   );
-  const dismissNotice = () => {
-    if (!notices[0]) return setRestartFailed(false);
-    dropNotice(notices[0].text);
-    if (notices[0].text === restartError) setRestartError(null);
+  // What stands with its own thing on screen is not said twice.
+  const inUpdates = place === "settings" && !page;
+  const lines = fails.filter((f) => !(inUpdates && about("update")(f)) && !(openNote && failedNote(f) === openNote));
+  const top = lines[0];
+  /** A failure is read out once, where it first shows: each number keeps that visit of a page. */
+  const visitKey = `${place}/${page}/${detailsOpen}`;
+  const visits = useRef({ key: visitKey, n: 0 });
+  if (visits.current.key !== visitKey) visits.current = { key: visitKey, n: visits.current.n + 1 };
+  const shownIn = useRef(new Map<number, number>());
+  const quietOf = (f: Failure) => {
+    if (!shownIn.current.has(f.n!)) shownIn.current.set(f.n!, visits.current.n);
+    return shownIn.current.get(f.n!) !== visits.current.n;
   };
-  const stray = notices[0] ?? (accountsPanes && restartFailed ? { id: 0, text: RESTART_FAILED } : undefined);
+  const failedOf = (channel: string) => {
+    const f = fails.find(about(channel));
+    return f && { text: f.text, quiet: quietOf(f) };
+  };
+  const dismissLine = () => {
+    // Pressed by key, the last one returns to the row it was about.
+    const key = lines.length === 1 && failedNote(top);
+    if (key && document.activeElement?.closest(".footer")) document.querySelector<HTMLElement>(rowSelector(`note/${key}`))?.focus();
+    // One that was covered was read out before.
+    for (const n of shownIn.current.keys()) shownIn.current.set(n, -1);
+    dismiss(top.n!);
+  };
+  const stray = top && { id: top.n!, text: lines.length > 1 ? `${top.text} (and ${lines.length - 1} more)` : top.text, quiet: quietOf(top) };
+  /** The window's footer for what failed where nothing shows it any more. */
+  const failLine = stray && <ErrorLine {...stray} onDismiss={dismissLine} />;
+  /** A later failed read of the machines: in the footer, so the rows stay where they are. */
+  const rowsShown = jobsPanes ? shownJobs.length > 0 : notesPanes ? noteBox.shown.length > 0 : chanPanes && (tab === "channels" ? chans : srcs).length > 0;
+  const machFail = hub.view && (hub.error ?? hub.view.hostsError);
+  const readText = onMachines ? machFail && `Could not read the machines: ${machFail}` : rowsShown ? hubReadText(hub) : null;
+  const readLine = readText && (
+    <div className="footer">
+      <span className="line bad full" role="alert">{readText}</span>
+      <button type="button" className="quiet nowrap" onClick={() => void refreshHub()}>Try again</button>
+    </div>
+  );
+  const footLine = failLine || readLine;
   const syncLine = onAccounts && (payload || stray) && (
-    <SyncLine p={payload} stray={stray} onDismiss={dismissNotice} error={syncError} readError={payload ? error : null} reasonAbove={!hubOn} onSync={() => void onSyncNow()} onRetry={() => void refresh()} />
+    <SyncLine p={payload} stray={stray} onDismiss={dismissLine} error={syncError} readError={payload ? error : null} reasonAbove={!hubOn} onSync={() => void onSyncNow()} onRetry={() => void refresh()} />
   );
 
   const accountPanes = () => {
@@ -1556,7 +1719,7 @@ export default function App() {
             {accountNotes}
             {payload ? (
               <AccountList p={payload} selected={adding ? null : selected} opening={opening} removing={removing} openErrors={openErrors} onSelect={select} onShow={show} onOpen={onOpen}
-                onEnvironments={onEnvironments} onRename={onRenameGroup} onStray={addNotice} />
+                onEnvironments={onEnvironments} onRename={onRenameGroup} onStray={(group, text) => tell(undefined, other(`group ${group}`, text))} />
             ) : (
               <>
                 {/* The group header's height, so the first row lands where its skeleton was. */}
@@ -1571,10 +1734,10 @@ export default function App() {
         details={
           <>
             {/* In one column the footer is hidden with the list. */}
-            {detailsOpen && stray && <ErrorLine {...stray} onDismiss={dismissNotice} />}
+            {detailsOpen && failLine}
             {layout !== "wide" && head && <div className="pane-head">{head}</div>}
             {adding ? (
-              <AddAccount names={payload?.accounts.map((a) => a.name) ?? []} onAdd={onAddAccount} onDone={closeAdd} onStray={addNotice} />
+              <AddAccount names={payload?.accounts.map((a) => a.name) ?? []} onAdd={onAddAccount} onDone={closeAdd} onStray={(name, text) => tell(undefined, other(`add account ${name}`, text))} />
             ) : (
               payload && account && (
                 <AccountDetails
@@ -1587,7 +1750,7 @@ export default function App() {
                   otherRunning={othersRunning(payload.accounts, account.id)}
                   removing={removing[account.id]}
                   moving={moving.has(account.id)}
-                  onStray={addNotice}
+                  onStray={(text) => tell(undefined, other(`account ${account.id}`, text))}
                   onEngaged={() => setChosen(true)}
                   onEditing={setEditing}
                   sessions={Array.isArray(hub.sessions) ? hub.sessions.filter((s) => s.account === account.id).length : 0}
@@ -1614,6 +1777,7 @@ export default function App() {
     <TwoPane
       open={detailsOpen}
       label={item ? `${item.text} details` : undefined}
+      foot={failLine}
       list={
         <>
           <NeedsList items={items} d={hub} failures={failures} selected={needs.selected} actOf={actOf} onSelect={select} onShow={show} />
@@ -1623,6 +1787,7 @@ export default function App() {
       }
       details={
         <>
+          {detailsOpen && failLine}
           {layout !== "wide" && head && <div className="pane-head">{head}</div>}
           {gone ? (
             !settling && <Pane arm={needs.selected!} note={decs[needs.selected!]?.error && <p className="hot-text" role="alert">{decs[needs.selected!].error}</p>} action={items.length > 0 && (
@@ -1657,21 +1822,22 @@ export default function App() {
       list={
         <>
           {warnings}
-          <HubCallout d={hub} onChanged={() => void refreshHub()} />
+          <HubCallout d={hub} onChanged={() => void refreshHub()} onOpen={() => openMachine(null)} />
           <NotesList box={noteBox} d={hub} host={filter} selected={notes.selected} onSelect={select} onShow={show} onDelete={deleteKey}
-            onHost={setFilter} onRetry={() => void refreshHub()} onOpenMachines={() => goPlace("machines")} />
+            onHost={setFilter} onRetry={() => void refreshHub()} onOpenMachines={openMachine} />
         </>
       }
-      foot={noteStrip}
+      foot={footLine}
       details={
         <>
-          {/* In one column the list's strip is hidden with the list. */}
-          {detailsOpen && noteStrip}
+          {/* In one column the list's footer is hidden with the list. */}
+          {detailsOpen && footLine}
           {layout !== "wide" && head && <div className="pane-head">{head}</div>}
           {note && (!narrow || notes.chosen) ? (
-            <NoteDetails key={note.key} x={note} d={hub} box={noteBox} onJob={(host, name) => showJob(host, name, `note/${note.key}`)}
+            <NoteDetails key={note.key} x={note} d={hub} onJob={(host, name) => showJob(host, name, `note/${note.key}`)}
               onReview={waitingFor(note) ? () => review(note, waitingFor(note)!.id) : null}
-              onChangeWhere={(source, host) => toSource(host, source, `note/${note.key}`)} />
+              onChangeWhere={(source, host) => toSource(host, source, `note/${note.key}`)}
+              fails={[deleteFail(note.key), markFail(note.key)].flatMap((c) => failedOf(c) ?? [])} />
           ) : (
             <div className="empty-state"><p className="dim">Select a notification</p></div>
           )}
@@ -1682,10 +1848,10 @@ export default function App() {
 
   const jobsList = () => (
     <>
-      <HubCallout d={hub} onChanged={() => void refreshHub()} />
-      <HubReadError d={hub} onRetry={() => void refreshHub()} />
+      <HubCallout d={hub} onChanged={() => void refreshHub()} onOpen={() => openMachine(null)} />
+      {shownJobs.length === 0 && <HubReadError d={hub} onRetry={() => void refreshHub()} />}
       <Jobs d={hub} filter={filter} selected={openJob} decs={decs} shown={!narrow || jobsSel.chosen ? openJob : null} onSelect={select} onShow={show}
-        onStop={stopJob} onHost={(h) => { setJobHost(h); document.querySelector<HTMLElement>("[data-jobs-menu]")?.focus(); }} onRetry={() => void refreshHub()} onOpenMachines={() => goPlace("machines")} />
+        onStop={stopJob} onHost={(h) => { setJobHost(h); document.querySelector<HTMLElement>("[data-jobs-menu]")?.focus(); }} onRetry={() => void refreshHub()} onOpenMachines={openMachine} />
     </>
   );
 
@@ -1699,12 +1865,12 @@ export default function App() {
           {jobsList()}
         </>
       }
-      foot={failLine || <div className="footer">{removedJob && <span className="line">{removedJob}</span>}</div>}
+      foot={footLine || <div className="footer">{removedJob && <span className="line">{removedJob}</span>}</div>}
       details={
         // In one column the details mount when opened, so what is reviewed is what was opened.
         openJob && (!narrow || jobsSel.chosen) && (
           <>
-            {detailsOpen && failLine}
+            {detailsOpen && footLine}
             {layout !== "wide" && head && <div className="pane-head">{head}</div>}
             <JobDetails key={`${openJob}/${visit}`} id={openJob} d={hub} fmt={settings?.settings.logTimeFormat ?? "day"} multi={multi} decs={decs}
               said={jobSaid?.id === openJob && jobSaid.at === saidAt(jobRow) ? `${jobSaid.text}${jobSaid.first ? ` First run ${nextRunText(jobSaid.first)}.` : ""}` : undefined} onDecide={(t, kind, run) => void decide(t, kind, run)}
@@ -1717,7 +1883,7 @@ export default function App() {
                 return readHost(jobRow?.m?.name ?? null);
               }}
               onChoose={() => setSheet(true)}
-              onOpenMachines={() => goPlace("machines")} onNotifications={(host, name) => showNotes(host, `job.${name}`, openJob)}
+              onOpenMachines={() => openMachine(openJob.startsWith("job/") ? (openJob.split("/")[1] === "." ? null : openJob.split("/")[1]) : null, openJob)} onNotifications={(host, name) => showNotes(host, `job.${name}`, openJob)}
               onAddChannel={(host) => addChannelFor(host, openJob)} />
           </>
         )
@@ -1725,17 +1891,40 @@ export default function App() {
     />
   );
 
-  const openMachine = (host: string | null) =>
-    go({ place: "machines", page: null, link: true }, () => focusWhenThere(rowSelector(`machine/${hostKey(host)}`)), `open/${hostKey(host)}`);
   const chanTop = () => <ChanTop d={hub} filter={filter} tab={tab} onTab={setTab} q={tab === "channels" ? chanQ : srcQ} onQ={tab === "channels" ? setChanQ : setSrcQ} onHost={setChanHost} />;
 
-  /** The newest failure of a write that nothing else shows any more. */
-  const failLine = fails[0] && <ErrorLine id={fails[0].n!} text={fails.length > 1 ? `${fails[0].text} (and ${fails.length - 1} more)` : fails[0].text} onDismiss={dismiss} />;
-  const chanFoot = failLine || <div className="footer">{plain && <span className="line">{plain}</span>}</div>;
+  const chanFoot = footLine || <div className="footer">{plain && <span className="line">{plain}</span>}</div>;
+
+  const machinesView = () => (
+    <TwoPane
+      open={detailsOpen}
+      label={addMach || !openMach ? undefined : `${hostLabel(openMach.name)} details`}
+      list={
+        <>
+          {warnings}
+          <MachineList d={hub} selected={addMach ? null : machSel.selected} onSelect={select} onShow={show} onRetry={() => void refreshHub()} />
+        </>
+      }
+      foot={footLine || <div className="footer" />}
+      details={
+        <>
+          {detailsOpen && footLine}
+          {layout !== "wide" && head && <div className="pane-head">{head}</div>}
+          {addMach ? (
+            <AddMachine key={addMach.n} names={machines.flatMap((m) => (m.name ? [m.name] : []))} again={addMach.again} tell={tell}
+              onCancel={() => passDirty(cancelAddMach)} onDone={(row) => addedMach(addMach.n, row)} />
+          ) : openMach && (!narrow || machSel.chosen) && (
+            <MachineDetails key={`${machSel.selected}/${visit}`} d={hub} host={openMach.name} onRemove={removeMach} onAgain={addAgain}
+              onShow={(p) => showOf(p, openMach.name)} onRefresh={() => void refreshHub()} />
+          )}
+        </>
+      }
+    />
+  );
 
   const channelsView = () => {
     const list = {
-      d: hub, filter, onSelect: select, onShow: show, onRetry: (host: string | null) => void hub.io.readSources(host), onOpenMachine: openMachine,
+      d: hub, filter, onSelect: select, onShow: show, onRetry: (host: string | null) => void hub.io.readSources(host), onOpenMachine: (host: string | null) => openMachine(host, `open/${hostKey(host)}`),
     };
     const open = tab === "channels" ? openChan : openSrc;
     const shown = !narrow || shownList?.sel.chosen;
@@ -1748,8 +1937,8 @@ export default function App() {
         list={
           <>
             {warnings}
-            <HubCallout d={hub} onChanged={() => void refreshHub()} />
-            <HubReadError d={hub} onRetry={() => void refreshHub()} />
+            <HubCallout d={hub} onChanged={() => void refreshHub()} onOpen={() => openMachine(null)} />
+            {(tab === "channels" ? chans : srcs).length === 0 && <HubReadError d={hub} onRetry={() => void refreshHub()} />}
             {tab === "channels"
               ? <ChannelList {...list} q={chanQ} onQ={setChanQ} selected={addChan ? null : chanSel.selected} onAdd={startAddChan} />
               : <SourceList {...list} q={srcQ} onQ={setSrcQ} selected={srcSel.selected} />}
@@ -1758,10 +1947,10 @@ export default function App() {
         details={
           <>
             {/* In one column the list's line is hidden with the list. */}
-            {detailsOpen && (fails.length > 0 || plain) && chanFoot}
+            {detailsOpen && (footLine || plain) && chanFoot}
             {layout !== "wide" && head && <div className="pane-head">{head}</div>}
             {addChan ? (
-              <AddChannel key={addChan.n} d={hub} start={addChan.host} onOpenMachines={() => goPlace("machines")} onCancel={() => passDirty(cancelAddChan)} onDone={(host, name, lost) => addedChan(addChan.n, host, name, lost)} />
+              <AddChannel key={addChan.n} d={hub} start={addChan.host} onOpenMachines={() => go({ place: "machines", page: null, link: true })} onCancel={() => passDirty(cancelAddChan)} onDone={(host, name, lost) => addedChan(addChan.n, host, name, lost)} />
             ) : open && shown && (tab === "channels" ? (
               <ChannelDetails key={`${chanSel.selected}/${visit}`} d={hub} host={open.host} name={open.name} added={newChan?.id === chanSel.selected ? (newChan!.lost ? "lost" : "added") : null} leave={leave} say={say}
                 onEngaged={() => { setPlain(null); chanSel.setChosen(true); }} onRemove={(host, name, here) => void removeChan(host, name, here)}
@@ -1783,21 +1972,24 @@ export default function App() {
   };
 
   const content = () => {
-    // A save or a remove can end after the user has gone elsewhere: it moves only a page still shown.
-    if (page === "add-machine") return <AddMachine names={machines.flatMap((m) => (m.name ? [m.name] : []))} onDone={() => { if (stillHere()) back(); void refreshHub(); }} />;
-    if (page === "cli") return <CommandLine />;
+    if (page === "cli") return (
+      <>
+        <HubCallout d={hub} onChanged={() => void refreshHub()} onOpen={() => openMachine(null)} />
+        <AgentsPage key={visit} leave={leave} tell={tell} untell={untell} />
+      </>
+    );
     switch (place) {
       case "needs":
         return needsStates();
       case "notifications":
         return (
           <>
-            <HubCallout d={hub} onChanged={() => void refreshHub()} />
+            <HubCallout d={hub} onChanged={() => void refreshHub()} onOpen={() => openMachine(null)} />
             <HubReadError d={hub} onRetry={() => void refreshHub()} />
-            <HostProblems d={hub} filter={undefined} onOpenMachines={() => goPlace("machines")} />
+            <HostProblems d={hub} filter={undefined} onOpenMachines={openMachine} />
             <Empty title="Nothing yet">
               <p className="dim">Scripts and agents send notifications here.</p>
-              <CliButtonsAlone />
+              <CliButtonsAlone tell={tell} untell={untell} />
             </Empty>
             <OfflineLines d={hub} filter={undefined} />
           </>
@@ -1806,12 +1998,12 @@ export default function App() {
         if (noneHere && !noJobs) return jobsList();
         return (
           <>
-            <HubCallout d={hub} onChanged={() => void refreshHub()} />
+            <HubCallout d={hub} onChanged={() => void refreshHub()} onOpen={() => openMachine(null)} />
             <HubReadError d={hub} onRetry={() => void refreshHub()} />
-            <HostProblems d={hub} filter={undefined} onOpenMachines={() => goPlace("machines")} />
+            <HostProblems d={hub} filter={undefined} onOpenMachines={openMachine} />
             <Empty title="No jobs yet">
               <p className="dim">Agents add jobs. You approve them here.</p>
-              <CliButtonsAlone setupOnly />
+              <CliButtonsAlone setupOnly tell={tell} untell={untell} />
             </Empty>
             <OfflineLines d={hub} filter={undefined} />
           </>
@@ -1821,7 +2013,7 @@ export default function App() {
       case "channels":
         return (
           <>
-            <HubCallout d={hub} onChanged={() => void refreshHub()} />
+            <HubCallout d={hub} onChanged={() => void refreshHub()} onOpen={() => openMachine(null)} />
             {noOwner ? (
               <Callout acts={<button type="button" className="btn" onClick={() => goPlace("machines")}>Open machines</button>}>
                 {NO_OWNER}
@@ -1837,13 +2029,6 @@ export default function App() {
             )}
           </>
         );
-      case "machines":
-        return (
-          <>
-            <HubCallout d={hub} onChanged={() => void refreshHub()} />
-            <Machines d={hub} onAdd={() => goPage("machines", "add-machine")} onRemoved={onMachineRemoved} />
-          </>
-        );
       case "settings":
         return (
           <>
@@ -1851,7 +2036,6 @@ export default function App() {
             {!settings && !settingsError && <Loading label="Loading settings" />}
             {settings && (
               <>
-                {hubOn && <HubMenu onOpen={(p) => goPage("settings", p)} />}
                 <Settings
                   settings={settings.settings}
                   os={settings.os}
@@ -1859,10 +2043,11 @@ export default function App() {
                   syncEnabled={payload?.syncEnabled ?? true}
                   syncActive={payload?.syncActive ?? false}
                   onChange={onSettings}
-                  onRestartAll={onAskRestart}
-                  restarting={restartingAll}
-                  restartError={restartError}
-                  updater={{ phase: updatePhase, version: updateVersion, progress: updateProgress, check: runUpdateCheck, installNow: () => void onRestart() }}
+                  onAccounts={() => go({ place: "accounts", page: null, link: true })}
+                  onAgents={hubOn ? () => goPage("settings", "cli") : undefined}
+                  tell={tell}
+                  untell={untell}
+                  updater={{ phase: updatePhase, version: updateVersion, progress: updateProgress, restarting, check: runUpdateCheck, installNow: restartNow, failed: failedOf("update") }}
                 />
               </>
             )}
@@ -1898,7 +2083,7 @@ export default function App() {
       <div className="main">
         <PaneBar details={panes && layout === "wide" ? head ?? null : undefined}>
           {(backTo || detailsOpen) && (
-            <button type="button" className="quiet back" aria-label={`Back to ${backName}`} onClick={detailsOpen && (editing || addChan) ? closeForm : backTo ? back : toList}>
+            <button type="button" className="quiet back" aria-label={`Back to ${backName}`} aria-disabled={(detailsOpen && (editing || addChan || addMach) && cancelOff) || undefined} onClick={detailsOpen && (editing || addChan || addMach) ? closeForm : backTo ? back : toList}>
               <BackIcon />
               <span className="ellipsis">{backName}</span>
             </button>
@@ -1911,7 +2096,7 @@ export default function App() {
           <span className="sp-grow" />
           {hubOn && !sidebar && place !== "needs" && (
             <button type="button" className="btn needs-btn" onClick={() => goPlace("needs")}>
-              Needs You
+              <span className="ellipsis">Needs You</span>
               {marks.needs > 0 && <><span className="sr-only">, </span><span className="count">{badgeText(marks.needs)}</span></>}
             </button>
           )}
@@ -1928,6 +2113,11 @@ export default function App() {
               <PlusIcon />
             </button>
           )}
+          {onMachines && !detailsOpen && (
+            <button type="button" className="icon-btn" data-add-machine aria-label="Add machine" title="Add machine (⌘N)" onClick={() => startAddMach()}>
+              <PlusIcon />
+            </button>
+          )}
           {chanPanes && !detailsOpen && machines.length > 1 && <JobsTools machines={machines} host={filter} onHost={setChanHost} />}
           {onAccounts && !detailsOpen && <AccountsMenu onRefresh={refreshAll} onRestartAll={hubOn ? onAskRestart : undefined} restarting={restartingAll} />}
           {!hubOn && onAccounts && !detailsOpen && (
@@ -1938,7 +2128,7 @@ export default function App() {
         </PaneBar>
         <main className={`content${panes ? " flush" : ""}`} id="panel" key={shownAt}>
           {panes ? (
-            chanPanes ? channelsView() : jobsPanes ? jobsView() : notesPanes ? notesView() : needsPanes ? needsView() : accountPanes()
+            onMachines ? machinesView() : chanPanes ? channelsView() : jobsPanes ? jobsView() : notesPanes ? notesView() : needsPanes ? needsView() : accountPanes()
           ) : (
             <div className="column">
               {page && layout === "narrow" && <p className="page-title" aria-hidden="true">{titleOf({ place, page })}</p>}
@@ -1947,7 +2137,8 @@ export default function App() {
             </div>
           )}
         </main>
-        {!panes && syncLine}
+        {/* The window's footer, under what scrolls. Accounts says its failures in the sync line. */}
+        {!panes && (syncLine || failLine)}
       </div>
       {ask && (
         <DiscardDialog

@@ -54,10 +54,11 @@ export default function AddChannel({ d, start, onCancel, onDone, onOpenMachines 
   useEffect(() => {
     if (!channels && !offline) void d.io.readSources(host);
   }, [host, offline]);
-  // A failed check: the first bad field takes the focus.
+  // A failed check: the first bad field takes the focus. Typing, which clears a field's error, moves nothing.
+  const [checks, setChecks] = useState(0);
   useLayoutEffect(() => {
     root.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
-  }, [fails]);
+  }, [checks]);
   // The first field, once the form has one.
   const ready = !!channels && !!kinds;
   useEffect(() => {
@@ -96,7 +97,7 @@ export default function AddChannel({ d, start, onCancel, onDone, onOpenMachines 
     if (wrong) found.push({ id: "field", text: wrong });
     if (info.secret?.required && !secret) found.push({ id: "secret", text: `Enter the ${info.secret.label.toLowerCase()}.` });
     setFails(found);
-    if (found.length) return;
+    if (found.length) return setChecks((c) => c + 1);
     submitting.current = true;
     setBusy(true);
     // The name is the one that was sent: it must not move on when the channel shows up in the list.

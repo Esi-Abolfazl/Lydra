@@ -117,6 +117,7 @@ interface StatesProps {
 /** Live machines whose first jobs or channels read has not come back. */
 export const pendingReads = (d: HubData) => (d.view?.machines ?? []).filter((m) => {
   const k = hostKey(m.name);
+  if (m.state === "checking") return true;
   if (m.state !== "online" && m.state !== "mismatch") return false;
   return (!d.jobs[k] && !d.jobErrors[k]) || (m.state === "online" && !!m.owner && !d.channels[k] && !d.channelErrors[k]);
 });
@@ -142,6 +143,7 @@ export function NeedsStates({ items, d, status, statusError, failures, onRetry }
   const errors = [
     ...(statusError ? [statusError] : []),
     ...(d.error ? [`Could not read the background hub: ${d.error}`] : []),
+    ...(d.view?.hostsError ? [`Could not read the saved machines: ${d.view.hostsError}`] : []),
     ...machines
       .filter((m) => m.state === "online" || m.state === "mismatch")
       .flatMap((m) => {

@@ -1,18 +1,26 @@
 import { getVersion } from "@tauri-apps/api/app";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { UpdatePhase } from "../update";
 import type { LogTimeFormat, Settings as S, SettingsPatch } from "../types";
+import { ChevronRightIcon } from "./icons";
 import TrayIconPicker from "./TrayIconPicker";
+import { about, other, type Failure } from "../useHub";
+import { useStill } from "./useSettled";
+import { useShown } from "./Views";
 
 /** The update state App owns; Settings only renders it. */
 export interface Updater {
   phase: UpdatePhase | null;
   version: string | null;
   progress: number;
+  /** The install runs. */
+  restarting?: boolean;
   /** Resolves true when a release is known. Rejects when the check failed. */
   check: () => Promise<boolean>;
   /** Download if needed, then install and restart. */
   installNow: () => void;
+  /** Why the last install did not happen. `quiet`: read out already. */
+  failed?: { text: string; quiet: boolean };
 }
 
 interface Props {
@@ -25,12 +33,13 @@ interface Props {
   /** False in a development build: Open at login cannot work there. */
   loginAvailable: boolean;
   onChange: (patch: SettingsPatch) => Promise<S>;
-  /** Asks first. App owns the run, so both places that start it show one state. */
-  onRestartAll: () => void;
-  restarting?: boolean;
-  /** What the last restart reported. */
-  restartError?: string | null;
   updater: Updater;
+  onAccounts: () => void;
+  /** Opens "Agents and command line". Absent where there is no hub. */
+  onAgents?: () => void;
+  /** A save that fails after this page was left goes to the line of late failures. */
+  tell: (here: { readonly current: boolean }, f: Failure) => void;
+  untell: (gone: (f: Failure) => boolean) => void;
 }
 
 const LOG_TIMES: ReadonlyArray<readonly [LogTimeFormat, string]> = [
@@ -49,9 +58,32 @@ const INTERVALS: ReadonlyArray<readonly [number, string]> = [
   [3600, "1 hour"],
 ];
 
-export default function Settings({ settings, os, syncEnabled, syncActive, loginAvailable, onChange, onRestartAll, restarting = false, restartError, updater }: Props) {
-  const [s, setS] = useState(settings);
-  const [error, setError] = useState<string | null>(null);
+/** The newest save of each setting, also across a page that was left and opened again. */
+const seqs: Partial<Record<keyof SettingsPatch, number>> = {};
+
+const Group = ({ title, children }: { title: string; children: ReactNode }) => (
+  <section className="settings-group" aria-label={title}>
+    <h2 className="group-h">{title}</h2>
+    <div className="box">{children}</div>
+  </section>
+);
+
+/** It can appear where "Check for updates" stood, so a press meant for that one is ignored. */
+function Install({ restarting, onPress }: { restarting?: boolean; onPress: () => void }) {
+  const [ref, settled] = useStill();
+  return (
+    <button ref={ref} type="button" className="btn primary" aria-disabled={restarting || undefined} onClick={(e) => { if (!restarting && settled(e)) onPress(); }}>
+      {restarting ? "Restarting…" : "Install and restart"}
+    </button>
+  );
+}
+
+export default function Settings({ settings, os, syncEnabled, syncActive, loginAvailable, onChange, updater, onAccounts, onAgents, tell, untell }: Props) {
+  /** Values being saved show at once; the saved one comes back through `settings`. */
+  const [pending, setPending] = useState<SettingsPatch>({});
+  const [errors, setErrors] = useState<Partial<Record<keyof SettingsPatch, string>>>({});
+  const onScreen = useShown();
+  const s = { ...settings, ...pending };
 
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [checkResult, setCheckResult] = useState<"idle" | "checking" | "up-to-date" | "error">("idle");
@@ -60,6 +92,7 @@ export default function Settings({ settings, os, syncEnabled, syncActive, loginA
   }, []);
 
   const checkUpdate = async () => {
+    if (checkResult === "checking") return;
     setCheckResult("checking");
     try {
       setCheckResult((await updater.check()) ? "idle" : "up-to-date");
@@ -68,18 +101,30 @@ export default function Settings({ settings, os, syncEnabled, syncActive, loginA
     }
   };
 
-  // The switch moves at once; a failed save puts it back.
-  const save = async (patch: SettingsPatch) => {
-    const before = s;
-    setS({ ...s, ...patch });
-    try {
-      setS(await onChange(patch));
-      setError(null);
-    } catch (e) {
-      setS(before);
-      setError(`Could not save: ${e}`);
-    }
+  const names: Record<keyof SettingsPatch, string> = {
+    showInDock: "Show in Dock", openAtLogin: "Open at login", trayIcon: os === "macos" ? "Menu bar icon" : "Tray icon",
+    syncIntervalSecs: "Sync every", autoUpdate: "Install updates automatically", logTimeFormat: "Log times",
   };
+  const save = (key: keyof SettingsPatch, patch: SettingsPatch) => {
+    const n = (seqs[key] = (seqs[key] ?? 0) + 1);
+    const id = `setting ${key}`;
+    setPending((p) => ({ ...p, ...patch }));
+    setErrors((e) => ({ ...e, [key]: undefined }));
+    // A newer choice of the same setting keeps showing until its own save ends, and its result is the one told.
+    const done = (then: () => void) => {
+      if (seqs[key] !== n) return;
+      setPending(({ [key]: _gone, ...rest }) => rest);
+      then();
+    };
+    onChange(patch).then(
+      () => done(() => untell(about(id))),
+      (e) => done(() => {
+        setErrors((x) => ({ ...x, [key]: String(e) }));
+        tell(onScreen, other(id, `Could not save ${names[key]}: ${e}`));
+      }),
+    );
+  };
+  const failed = (key: keyof SettingsPatch) => errors[key] && <p className="result bad" role="alert">Could not save: {errors[key]}</p>;
 
   const toggle = (id: string, title: string, hint: string, key: "showInDock" | "openAtLogin" | "autoUpdate", disabled = false) => (
     <div className="row">
@@ -87,88 +132,105 @@ export default function Settings({ settings, os, syncEnabled, syncActive, loginA
         <label htmlFor={id}>{title}</label>
         <span className="hint">{hint}</span>
       </div>
-      <input id={id} type="checkbox" role="switch" checked={s[key]} disabled={disabled} onChange={(e) => save({ [key]: e.target.checked })} />
+      <input id={id} type="checkbox" role="switch" checked={s[key]} disabled={disabled} onChange={(e) => save(key, { [key]: e.target.checked })} />
+      {failed(key)}
     </div>
   );
 
   const known = INTERVALS.some(([n]) => n === s.syncIntervalSecs);
   const options = known ? INTERVALS : [...INTERVALS, [s.syncIntervalSecs, `${s.syncIntervalSecs} seconds`] as const];
+  const found = updater.phase !== null && updater.version;
 
   return (
     <div className="settings">
-      {os === "macos" && toggle("dock", "Show in Dock", "Off keeps Lydra in the menu bar only.", "showInDock")}
-      <TrayIconPicker label={os === "macos" ? "Menu bar icon" : "Tray icon"} value={s.trayIcon} onPick={(v) => void save({ trayIcon: v })} />
-      {toggle(
-        "login",
-        "Open at login",
-        loginAvailable ? "Lydra starts hidden in the tray." : "Works in the installed app, not in a development build.",
-        "openAtLogin",
-        !loginAvailable,
-      )}
-      {toggle("updates", "Install updates automatically", "Updates download in the background.", "autoUpdate")}
-      <div className="row">
-        <div className="text">
-          <label htmlFor="interval">Sync every</label>
-          {!syncEnabled ? (
-            <span className="hint">Sync is off on this system.</span>
-          ) : (
-            !syncActive && <span className="hint">Put 2 accounts in a group on the Accounts tab to sync.</span>
-          )}
+      <Group title="General">
+        {os === "macos" && toggle("dock", "Show in Dock", "Off keeps Lydra in the menu bar only.", "showInDock")}
+        {toggle(
+          "login",
+          "Open at login",
+          loginAvailable ? "Lydra starts hidden in the tray." : "Works in the installed app, not in a development build.",
+          "openAtLogin",
+          !loginAvailable,
+        )}
+      </Group>
+      <Group title={os === "macos" ? "Menu bar" : "Tray"}>
+        <TrayIconPicker label={os === "macos" ? "Menu bar icon" : "Tray icon"} value={s.trayIcon} onPick={(v) => save("trayIcon", { trayIcon: v })} />
+        {failed("trayIcon")}
+      </Group>
+      <Group title="Sync">
+        <div className="row">
+          <div className="text">
+            <label htmlFor="interval">Sync every</label>
+            {!syncEnabled ? (
+              <span className="hint">Sync is off on this system.</span>
+            ) : (
+              !syncActive && <span className="hint">Put 2 accounts in a group to sync.</span>
+            )}
+          </div>
+          <span className="acts">
+            {syncEnabled && !syncActive && <button type="button" className="btn" onClick={onAccounts}>Open Accounts</button>}
+            <select
+              id="interval"
+              disabled={!syncEnabled || !syncActive}
+              value={String(s.syncIntervalSecs)}
+              onChange={(e) => save("syncIntervalSecs", { syncIntervalSecs: Number(e.target.value) })}
+            >
+              {options.map(([n, label]) => (
+                <option key={n} value={String(n)}>{label}</option>
+              ))}
+            </select>
+          </span>
+          {failed("syncIntervalSecs")}
         </div>
-        <select
-          id="interval"
-          disabled={!syncEnabled || !syncActive}
-          value={String(s.syncIntervalSecs)}
-          onChange={(e) => save({ syncIntervalSecs: Number(e.target.value) })}
-        >
-          {options.map(([n, label]) => (
-            <option key={n} value={String(n)}>{label}</option>
-          ))}
-        </select>
-      </div>
-      <div className="row">
-        <div className="text">
-          <label htmlFor="log-times">Log times</label>
-          <span className="hint">In this Mac's time zone.</span>
+      </Group>
+      <Group title="Updates">
+        <div className="row">
+          <span>Lydra{appVersion && ` v${appVersion}`}</span>
+          <span className="update-actions">
+            {updater.phase === null && checkResult === "up-to-date" && <span className="hint" role="status">Up to date</span>}
+            {updater.phase === null && checkResult === "error" && <span className="error" role="alert">Check failed</span>}
+            {updater.phase === "downloading" ? (
+              <span className="hint">Downloading… {updater.progress}%</span>
+            ) : found ? (
+              <>
+                <span className="hint">v{updater.version} {updater.phase === "ready" ? "ready" : "available"}</span>
+                <Install key="install" restarting={updater.restarting} onPress={updater.installNow} />
+              </>
+            ) : (
+              <button key="check" type="button" className="btn" aria-disabled={checkResult === "checking" || undefined} onClick={() => void checkUpdate()}>
+                {checkResult === "checking" ? "Checking…" : checkResult === "error" ? "Try again" : "Check for updates"}
+              </button>
+            )}
+          </span>
+          {updater.failed && <p className="result bad" role={updater.failed.quiet ? undefined : "alert"}>{updater.failed.text}</p>}
         </div>
-        <select id="log-times" value={s.logTimeFormat} onChange={(e) => save({ logTimeFormat: e.target.value as LogTimeFormat })}>
-          {LOG_TIMES.map(([v, label]) => (
-            <option key={v} value={v}>{label}</option>
-          ))}
-        </select>
-      </div>
-      {os === "macos" && (
-      <div className="row">
-        <div className="text">
-          <span>Claude windows</span>
-          <span className="hint">Use after a Claude update.</span>
+        {toggle("updates", "Install updates automatically", "Updates download in the background.", "autoUpdate")}
+      </Group>
+      <Group title="Logs">
+        <div className="row">
+          <div className="text">
+            <label htmlFor="log-times">Log times</label>
+            <span className="hint">In this computer's time zone.</span>
+          </div>
+          <select id="log-times" value={s.logTimeFormat} onChange={(e) => save("logTimeFormat", { logTimeFormat: e.target.value as LogTimeFormat })}>
+            {LOG_TIMES.map(([v, label]) => (
+              <option key={v} value={v}>{label}</option>
+            ))}
+          </select>
+          {failed("logTimeFormat")}
         </div>
-        <button type="button" className="btn" aria-disabled={restarting || undefined} onClick={() => { if (!restarting) onRestartAll(); }}>
-          {restarting ? "Restarting…" : "Restart all Claude windows"}
-        </button>
-      </div>
-      )}
-      <div className="row">
-        <span>Lydra{appVersion && ` v${appVersion}`}</span>
-        <span className="update-actions">
-          {updater.phase === null && checkResult === "up-to-date" && <span className="hint">Up to date</span>}
-          {updater.phase === null && checkResult === "error" && <span className="error">Check failed</span>}
-          {updater.phase === "downloading" ? (
-            <span className="hint">Downloading… {updater.progress}%</span>
-          ) : updater.phase !== null && updater.version ? (
-            <>
-              <span className="hint">v{updater.version} {updater.phase === "ready" ? "ready" : "available"}</span>
-              <button type="button" className="btn" onClick={updater.installNow}>Install &amp; restart</button>
-            </>
-          ) : (
-            <button type="button" className="btn" disabled={checkResult === "checking"} onClick={() => void checkUpdate()}>
-              {checkResult === "checking" ? "Checking…" : "Check for updates"}
+      </Group>
+      {onAgents && (
+        <section className="settings-group" aria-label="Agents and command line">
+          <h2 className="group-h">Agents</h2>
+          <div className="box">
+            <button type="button" className="row nav" data-row-id="cli" onClick={onAgents}>
+              <span className="text"><span>Agents and command line</span><span className="hint">Install the lydra command and connect agent apps.</span></span>
+              <ChevronRightIcon />
             </button>
-          )}
-        </span>
-      </div>
-      {restartError && <p className="error">{restartError}</p>}
-      {error && <p className="error">{error}</p>}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

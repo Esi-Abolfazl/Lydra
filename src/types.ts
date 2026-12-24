@@ -124,7 +124,8 @@ export interface SettingsView {
 
 // ---- Background hub (hub_view.rs). `host` null is this Mac. ----
 
-export type MachineState = "online" | "down" | "offline" | "pin" | "refused" | "mismatch" | "error";
+/** "checking": saved, and its first status has not answered yet. */
+export type MachineState = "checking" | "online" | "down" | "offline" | "pin" | "refused" | "mismatch" | "error";
 
 export interface Machine {
   /** null is this Mac. */
@@ -149,6 +150,8 @@ export interface MachinesView {
   /** Settings key to IDs after its watermark that the owner marked read one by one. */
   readIds: Record<string, string[]>;
   daemon: DaemonState;
+  /** Why the saved machines could not be read: `machines` then holds this Mac and what the window knew. */
+  hostsError?: string | null;
 }
 
 export type NoteLevel = "error" | "success" | "warning" | "info";

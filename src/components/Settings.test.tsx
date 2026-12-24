@@ -10,7 +10,7 @@ const IDLE: Updater = { phase: null, version: null, progress: 0, check: vi.fn(as
 const SAVED: S = { schemaVersion: 1, showInDock: true, openAtLogin: true, autoUpdate: true, syncIntervalSecs: 120, logTimeFormat: "day", trayIcon: "dragons" };
 
 function setup(
-  over: Partial<{ os: string; syncEnabled: boolean; loginAvailable: boolean; onChange: (p: object) => Promise<S>; onRestartAll: () => void; updater: Updater }> = {},
+  over: Partial<{ os: string; syncEnabled: boolean; loginAvailable: boolean; onChange: (p: object) => Promise<S>; updater: Updater }> = {},
 ) {
   const onChange = (over.onChange ?? vi.fn(async (p: object) => ({ ...SAVED, ...p }))) as ReturnType<typeof vi.fn>;
   render(
@@ -21,7 +21,9 @@ function setup(
       syncActive
       loginAvailable={over.loginAvailable ?? true}
       onChange={onChange as never}
-      onRestartAll={over.onRestartAll ?? (async () => {})}
+      onAccounts={() => {}}
+      tell={() => {}}
+      untell={() => {}}
       updater={over.updater ?? IDLE}
     />,
   );
@@ -72,7 +74,7 @@ describe("Settings", () => {
   });
 
   it("offers an interval the file holds even when it is not in the list", () => {
-    render(<Settings settings={{ ...SAVED, syncIntervalSecs: 45 }} os="macos" syncEnabled syncActive loginAvailable onChange={vi.fn()} onRestartAll={vi.fn()} updater={IDLE} />);
+    render(<Settings settings={{ ...SAVED, syncIntervalSecs: 45 }} os="macos" syncEnabled syncActive loginAvailable onChange={vi.fn()} onAccounts={vi.fn()} tell={vi.fn()} untell={vi.fn()} updater={IDLE} />);
     expect(screen.getByRole("combobox", { name: "Sync every" })).toHaveValue("45");
   });
 
@@ -94,19 +96,6 @@ describe("Settings", () => {
     await waitFor(() => expect(screen.queryByText(/Could not save/)).toBeNull());
   });
 
-  it("restarts all Claude windows from a button with its hint", async () => {
-    const onRestartAll = vi.fn(async () => {});
-    setup({ onRestartAll });
-    expect(screen.getByText("Use after a Claude update.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Restart all Claude windows" }));
-    await waitFor(() => expect(onRestartAll).toHaveBeenCalledTimes(1));
-  });
-
-  it("hides the restart button off macOS", () => {
-    setup({ os: "windows" });
-    expect(screen.queryByRole("button", { name: "Restart all Claude windows" })).toBeNull();
-  });
-
   describe("update section", () => {
     it("shows the app version", async () => {
       setup();
@@ -118,10 +107,10 @@ describe("Settings", () => {
       const check = vi.fn(() => new Promise<boolean>((r) => (done = r)));
       setup({ updater: { ...IDLE, check } });
       fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
-      expect(await screen.findByRole("button", { name: "Checking…" })).toBeDisabled();
+      expect(await screen.findByRole("button", { name: "Checking…" })).toHaveAttribute("aria-disabled", "true");
       done(false);
       expect(await screen.findByText("Up to date")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Check for updates" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Check for updates" })).not.toHaveAttribute("aria-disabled");
     });
 
     it("a failed check shows Check failed", async () => {
@@ -136,11 +125,13 @@ describe("Settings", () => {
       expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
     });
 
-    it.each([["available"], ["ready"]] as const)("%s shows the version and Install & restart", (phase) => {
+    it.each([["available"], ["ready"]] as const)("%s shows the version and Install and restart", async (phase) => {
       const installNow = vi.fn();
       setup({ updater: { ...IDLE, phase, version: "2.0.0", installNow } });
       expect(screen.getByText(`v2.0.0 ${phase}`)).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Install & restart" }));
+      // It can appear under the pointer, so it ignores presses at first (useStill).
+      await new Promise((r) => setTimeout(r, 750));
+      fireEvent.click(screen.getByRole("button", { name: "Install and restart" }));
       expect(installNow).toHaveBeenCalledTimes(1);
     });
   });

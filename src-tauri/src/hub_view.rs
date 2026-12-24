@@ -18,8 +18,10 @@ pub const LOCAL: &str = ".";
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Op {
-    /// Every host with its status.
+    /// The saved hosts, this Mac first, with no call to any of them.
     Machines,
+    /// One host's status, so a sleeping host holds up no other.
+    MachineStatus { host: Option<String> },
     /// Notifications after `after` (all when unset), newest last.
     History { host: Option<String>, after: Option<String> },
     Jobs { host: Option<String> },
@@ -48,7 +50,8 @@ pub enum Op {
     SetSource { host: Option<String>, source: String, channel: String, state: String },
     /// Reads a new host's certificate fingerprint. Sends no token.
     ProbeHost { url: String },
-    AddHost { name: String, url: String, token: String, fingerprint: String },
+    /// `replace` swaps the saved entry of that name, only after the machine took the new token.
+    AddHost { name: String, url: String, token: String, fingerprint: String, #[serde(default)] replace: bool },
     RemoveHost { name: String },
     /// Marks every notification up to `id` read on `host`.
     MarkRead { host: Option<String>, id: String },
@@ -215,19 +218,26 @@ mod imp {
         };
         match op {
             Op::Machines => {
-                let saved = hosts::load().unwrap_or_default();
-                let mut all = vec![tokio::spawn(machine(None, None, None))];
-                all.extend(saved.into_iter().map(|h| tokio::spawn(machine(Some(h.name), Some(h.url), Some(h.fingerprint)))));
-                let mut out = vec![];
-                for t in all {
-                    out.push(t.await.map_err(|_| "status check failed")?);
-                }
+                let mut out = vec![json!({ "name": null, "url": null, "fingerprint": null })];
+                // A list that cannot be read is said beside This Mac, which never depends on it.
+                let hosts_error = match hosts::load() {
+                    Ok(list) => {
+                        out.extend(list.into_iter().map(|h| json!({ "name": h.name, "url": h.url, "fingerprint": h.fingerprint })));
+                        None
+                    }
+                    Err(e) => Some(e.to_string()),
+                };
                 let state = app.state::<AppState>();
                 let (last_read, read_ids) = {
                     let s = state.settings.lock().unwrap();
                     (s.last_read.clone(), s.read_ids.clone())
                 };
-                Ok(json!({ "machines": out, "lastRead": last_read, "readIds": read_ids, "daemon": crate::daemon::status() }))
+                Ok(json!({ "machines": out, "lastRead": last_read, "readIds": read_ids, "daemon": crate::daemon::status(), "hostsError": hosts_error }))
+            }
+            Op::MachineStatus { host: None } => Ok(machine(None, None, None).await),
+            Op::MachineStatus { host: Some(name) } => {
+                let h = hosts::load()?.into_iter().find(|h| h.name == name).ok_or_else(|| format!("No machine named {name}."))?;
+                Ok(machine(Some(h.name), Some(h.url), Some(h.fingerprint)).await)
             }
             Op::History { host, after } => client(&host)?.history_after(after.as_deref()).await.map_err(e),
             Op::Jobs { host } => client(&host)?.job_list().await.map_err(e),
@@ -331,10 +341,10 @@ mod imp {
                 })?;
                 Ok(json!({ "fingerprint": fp, "host": name }))
             }
-            Op::AddHost { name, url, token, fingerprint } => {
+            Op::AddHost { name, url, token, fingerprint, replace } => {
                 let h = hosts::Host { name: name.clone(), url, fingerprint, token: token.trim().to_string() };
                 hosts::validate(&h)?;
-                if hosts::load()?.iter().any(|x| x.name == name) {
+                if !replace && hosts::load()?.iter().any(|x| x.name == name) {
                     return Err(format!("A machine named {name} already exists."));
                 }
                 // The token goes out only through the client pinned to the fingerprint the user confirmed.

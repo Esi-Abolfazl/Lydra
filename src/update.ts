@@ -82,11 +82,15 @@ export async function installUpdate(): Promise<void> {
   installed = pending;
 }
 
-/** Installs the downloaded update (unless already installed) and relaunches. */
-export async function restartToUpdate(): Promise<void> {
+/**
+ * Installs the downloaded update (unless already installed) and relaunches. `draft`: a form is changed now, so the
+ * app stays. `installCloses`: Windows' installer closes the app itself, so it is asked before the install too.
+ */
+export async function restartToUpdate(draft: () => boolean, installCloses: boolean): Promise<void> {
   if (!committed || !pending) throw new Error("no update downloaded");
+  if (installCloses && draft()) return;
   await installUpdate();
-  await relaunch();
+  if (!draft()) await relaunch();
 }
 
 /** Quit: install a downloaded update first (Windows), then quit whatever the install did. */

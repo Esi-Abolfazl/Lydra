@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AgentApp,
-  AdoptedJob, ChannelBody, ChannelResult, ChannelsView, DaemonState, HubChannel, HubConfig, HubSource, HubJob, HubNote, LiveSession, MachinesView, Settings, SettingsPatch, SettingsView, StatusPayload, TrayPictures, JobSpec } from "./types";
+  AdoptedJob, ChannelBody, ChannelResult, ChannelsView, DaemonState, HubChannel, HubConfig, HubSource, HubJob, HubNote, LiveSession, Machine, MachinesView, Settings, SettingsPatch, SettingsView, StatusPayload, TrayPictures, JobSpec } from "./types";
 
 export const getStatus = () => invoke<StatusPayload>("get_status");
 export const getSettings = () => invoke<SettingsView>("get_settings");
@@ -51,7 +51,9 @@ export const onRequestQuit = (cb: () => void): Promise<UnlistenFn> =>
 // ---- Background hub: one `hub` command with a named operation (hub_view.rs). `host` null is this Mac. ----
 type Host = string | null;
 const hub = <T>(op: Record<string, unknown>) => invoke<T>("hub", { op });
+/** The saved machines with no status; `hubMachineStatus` reads each one by itself. */
 export const hubMachines = () => hub<MachinesView>({ op: "machines" });
+export const hubMachineStatus = (host: Host) => hub<Machine>({ op: "machineStatus", host });
 export const hubHistory = (host: Host, after: string | null) => hub<HubNote[]>({ op: "history", host, after });
 export const hubJobs = (host: Host) => hub<HubJob[]>({ op: "jobs", host });
 export type JobAct = "approve" | "enable" | "disable" | "run" | "stop" | "remove";
@@ -82,8 +84,8 @@ export const hubSetSource = (host: Host, source: string, channel: string, state:
   hub<unknown>({ op: "setSource", host, source, channel, state });
 /** Reads the certificate fingerprint of a new machine. Sends no token. */
 export const hubProbeHost = (url: string) => hub<{ fingerprint: string; host: string | null }>({ op: "probeHost", url });
-export const hubAddHost = (name: string, url: string, token: string, fingerprint: string) =>
-  hub<unknown>({ op: "addHost", name, url, token, fingerprint });
+export const hubAddHost = (name: string, url: string, token: string, fingerprint: string, replace: boolean) =>
+  hub<unknown>({ op: "addHost", name, url, token, fingerprint, replace });
 export const hubRemoveHost = (name: string) => hub<unknown>({ op: "removeHost", name });
 export const hubMarkRead = (host: Host, id: string) => hub<unknown>({ op: "markRead", host, id });
 export const hubMarkNoteRead = (host: Host, id: string) => hub<unknown>({ op: "markNoteRead", host, id });

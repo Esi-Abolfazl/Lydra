@@ -25,6 +25,11 @@ vi.mock("./api", () => ({
   quitApp: vi.fn().mockResolvedValue(undefined),
   hubEditJob: vi.fn(async () => null),
   hubMachines: vi.fn().mockRejectedValue("No hub in this test."),
+  // Each machine's status, as the list mock describes it.
+  hubMachineStatus: vi.fn(async (host: string | null) => {
+    const { hubMachines } = await import("./api");
+    return (await hubMachines()).machines.find((m) => m.name === host);
+  }),
   hubHistory: vi.fn(async () => []),
   hubJobs: vi.fn(async () => []),
   hubDeleteNotes: vi.fn(async () => ({ removed: 1 })),
@@ -179,13 +184,15 @@ describe("App", () => {
     mocked(api.getStatus).mockResolvedValue(payload([{ ...WORK, running: true }, HOME]));
     render(<App />);
     await account("Work");
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const button = await screen.findByRole("button", { name: "Restart all Claude windows" });
-    fireEvent.click(button);
+    const restartItem = () => {
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      return screen.getByRole("menuitem", { name: /Restart all Claude windows/ });
+    };
+    fireEvent.click(restartItem());
     expect(api.restartAllClaude).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("Restart all", { selector: "button" }));
     expect(await screen.findByText("Could not restart Claude windows: Work did not quit. Quit it yourself.")).toBeInTheDocument();
-    expect(button).not.toHaveAttribute("aria-disabled");
+    expect(restartItem()).not.toHaveAttribute("aria-disabled", "true");
   });
 
   it("Remove from Lydra goes through the api after the confirm, then refreshes", async () => {
@@ -336,6 +343,9 @@ describe("App", () => {
     expect(screen.queryByRole("row", { name: "WORK" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Back to Accounts" }));
     expect(await account("Work")).toBeInTheDocument();
+    // Restart all exists on macOS only.
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.queryByRole("menuitem", { name: /Restart all/ })).toBeNull();
   });
 
   it("the tray's Settings item navigates to the page", async () => {
@@ -389,14 +399,16 @@ describe("App", () => {
     expect(update.installUpdate).not.toHaveBeenCalled();
   });
 
-  it("Settings offers Install & restart when a release waits, and it downloads then restarts", async () => {
+  it("Settings offers Install and restart when a release waits, and it downloads then restarts", async () => {
     mocked(api.getSettings).mockResolvedValue({ ...SETTINGS, settings: { ...SETTINGS.settings, autoUpdate: false } });
     mocked(update.checkForUpdate).mockResolvedValue({ version: "2.0.0" });
     render(<App />);
     await account("Work");
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(await screen.findByText("v2.0.0 available")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Install & restart" }));
+    // It ignores presses for a moment after it appears (useStill).
+    await new Promise((r) => setTimeout(r, 750));
+    fireEvent.click(screen.getByRole("button", { name: "Install and restart" }));
     await waitFor(() => expect(update.restartToUpdate).toHaveBeenCalled());
     expect(update.downloadUpdate).toHaveBeenCalledTimes(1);
   });

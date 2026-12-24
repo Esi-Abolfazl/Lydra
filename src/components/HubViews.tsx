@@ -26,49 +26,54 @@ export async function startHub(): Promise<string | null> {
   }
 }
 
-/** This Mac's lydrad cannot be reached: say why and offer the one fix that applies. */
-export function HubCallout({ d, onChanged }: { d: HubData; onChanged: () => void }) {
+/** Why this Mac's lydrad cannot be reached and the one fix that applies, or null while it answers. */
+export function useHubFix(d: HubData, onChanged: () => void) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const local = d.view?.machines.find((m) => m.name === null);
+  // A start that failed says nothing about the state the hub is in now.
+  useEffect(() => setFailed(null), [d.view?.daemon]);
   if (!d.view || !local || local.state !== "down") return null;
   const install = async () => {
+    if (busy) return;
     setBusy(true);
     setFailed(null);
     setFailed(await startHub());
     setBusy(false);
     onChanged();
   };
+  const fix = (text: string, label?: string, run?: () => void, more?: { hot?: boolean; primary?: boolean }) => ({ text, label, run, busy, starting: false, ...more });
   // Lydra registers the hub itself at each start, and again after an update.
-  if (d.view.daemon === "starting")
-    return <p className="dim hint" role="status">Starting the background hub… After an update this can take a minute.</p>;
-  if (failed)
-    return (
-      <Callout hot acts={<button type="button" className="btn" onClick={() => void install()}>Try again</button>}>
-        Could not start the background hub: {failed}.
-      </Callout>
-    );
+  if (d.view.daemon === "starting") return { ...fix("Starting the background hub… After an update this can take a minute."), starting: true };
+  if (failed) return fix(`Could not start the background hub: ${failed}.`, "Try again", () => void install(), { hot: true });
   switch (d.view.daemon) {
     case "notRegistered":
     case "notFound":
-      return (
-        <Callout acts={<button type="button" className="btn primary" disabled={busy} onClick={() => void install()}>{busy ? "Starting…" : "Start background hub"}</button>}>
-          The background hub is not running. Scripts and agents send notifications and jobs through it.
-        </Callout>
-      );
+      return fix("The background hub is not running. Scripts and agents send notifications and jobs through it.", busy ? "Starting…" : "Start background hub", () => void install(), { primary: true });
     case "turnedOff":
-      return (
-        <Callout acts={<button type="button" className="btn" onClick={() => void api.openLoginItems()}>Open Login Items</button>}>
-          lydrad is turned off in Login Items. Turn it on there to get notifications and run jobs.
-        </Callout>
-      );
+      return fix("lydrad is turned off in Login Items. Turn it on there to get notifications and run jobs.", "Open Login Items", () => void api.openLoginItems());
     case "translocated":
-      return <Callout>Move Lydra to Applications and open it again. lydrad cannot start from a download folder.</Callout>;
+      return fix("Move Lydra to Applications and open it again. lydrad cannot start from a download folder.");
     case "unsupported":
-      return <Callout>lydrad is not running on this Mac. Development builds do not install it.</Callout>;
+      return fix("lydrad is not running on this Mac. Development builds do not install it.");
     default:
-      return <Callout>lydrad is not running on this Mac. macOS restarts it within a minute.</Callout>;
+      return fix("lydrad is not running on this Mac. macOS restarts it within a minute.");
   }
+}
+
+/** The fix on a view of another place, with the way to This Mac. */
+export function HubCallout({ d, onChanged, onOpen }: { d: HubData; onChanged: () => void; onOpen: () => void }) {
+  const fix = useHubFix(d, onChanged);
+  if (!fix) return null;
+  if (fix.starting) return <p className="dim hint" role="status">{fix.text}</p>;
+  return (
+    <Callout hot={fix.hot} acts={(
+      <>
+        {fix.run && <button type="button" className={`btn${fix.primary ? " primary" : ""}`} aria-disabled={fix.busy || undefined} onClick={fix.run}>{fix.label}</button>}
+        <button type="button" className="btn" onClick={onOpen}>Open This Mac</button>
+      </>
+    )}>{fix.text}</Callout>
+  );
 }
 
 /** Hosts the filter covers, in machine order. */
@@ -77,10 +82,10 @@ export function hostsOf(d: HubData, filter: HostFilter): Machine[] {
   return filter === undefined ? all : all.filter((m) => m.name === filter);
 }
 
-const troubled = (d: HubData, filter: HostFilter) => hostsOf(d, filter).filter((m) => m.name !== null && m.state !== "online" && m.state !== "mismatch");
+const troubled = (d: HubData, filter: HostFilter) => hostsOf(d, filter).filter((m) => m.name !== null && !["online", "mismatch", "checking"].includes(m.state));
 
 /** One callout per covered host that cannot be read now. Offline hosts go under the list instead. */
-export function HostProblems({ d, filter, onOpenMachines }: { d: HubData; filter: HostFilter; onOpenMachines: () => void }) {
+export function HostProblems({ d, filter, onOpenMachines }: { d: HubData; filter: HostFilter; onOpenMachines: (host: string | null) => void }) {
   return (
     <>
       {troubled(d, filter)
@@ -88,7 +93,7 @@ export function HostProblems({ d, filter, onOpenMachines }: { d: HubData; filter
         .map((m) => {
           const hot = m.state === "pin" || m.state === "refused" || m.state === "error";
           return (
-            <Callout key={hostKey(m.name)} hot={hot} acts={m.state === "pin" || m.state === "refused" ? <button type="button" className="btn" onClick={onOpenMachines}>Open machines</button> : undefined}>
+            <Callout key={hostKey(m.name)} hot={hot} acts={<button type="button" className="btn" data-row-id={`problem/${hostKey(m.name)}`} onClick={() => onOpenMachines(m.name)}>Open machine</button>}>
               {`${hostLabel(m.name)}: ${machineLine(m).text}`}
             </Callout>
           );
@@ -116,6 +121,7 @@ export const unreachable = (m: Machine) => m.state !== "online" && m.state !== "
 
 /** Why owner actions are off on this machine, or null when they work. `seen`: when it was last read. */
 export function ownerBlock(m: Machine, seen?: number): string | null {
+  if (m.state === "checking") return `Checking ${hostLabel(m.name)}…`;
   if (m.state === "offline") return `${hostLabel(m.name)} is offline.${seen ? ` Last read ${timeText(new Date(seen).toISOString())}.` : ""}`;
   if (unreachable(m)) return `${hostLabel(m.name)} can't be reached, so its jobs are read only.`;
   if (m.state === "mismatch") return `${hostLabel(m.name)} runs another API version, so its jobs are read only here.`;

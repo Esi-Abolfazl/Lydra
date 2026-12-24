@@ -115,7 +115,7 @@ function Approval({ item, m, j, dec, arming, onShow, onMachines, onDecide }: Job
   const approve = () => onDecide("approve", () => api.hubJobAct(m.name, spec.name, "approve", r.shown.specHash));
   return (
     <Pane arm={r.shown.specHash ?? ""} version={reviewed(r.shown)} arming={arming} note={noteOf(dec?.error, r)}
-      action={block?.machines ? primary("Open machines", onMachines) : primary(busy ? "Approving…" : "Approve and enable", approve, !!block, busy || r.stale)}>
+      action={block?.machines ? primary("Open machine", onMachines) : primary(busy ? "Approving…" : "Approve and enable", approve, !!block, busy || r.stale)}>
       <div className="details">
         {block && <p className="warn-text">{block.text}</p>}
         {r.since.length > 0 && <Since key={reviewed(r.shown)} lines={r.since} />}
@@ -141,7 +141,7 @@ function Change({ item, m, j, dec, arming, onShow, onMachines, onDecide }: JobPr
   );
   return (
     <Pane arm={`${r.shown.specHash}/${c.hash}`} version={reviewed(r.shown)} arming={arming} note={noteOf(dec?.error, r)}
-      action={block?.machines ? primary("Open machines", onMachines) : (
+      action={block?.machines ? primary("Open machine", onMachines) : (
         <>
           {dismiss}
           {lines.length > 0 && primary(busy === "approveChange" ? "Approving…" : "Approve change", () => act("approve"), !!block, !!busy || r.stale)}
@@ -204,7 +204,7 @@ export default function NeedsDetails(p: DetailProps) {
   }
   if (item.type === "machine") {
     return (
-      <Body arming={p.arming} action={primary("Open machines", p.onMachines)}>
+      <Body arming={p.arming} action={primary("Open machine", p.onMachines)}>
         <p>{m && machineLine(m).text}</p>
         {m?.url && <div className="box facts"><Fact name="Address" mono>{m.url}</Fact></div>}
       </Body>
