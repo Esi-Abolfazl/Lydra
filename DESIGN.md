@@ -131,10 +131,14 @@ The parts live in `src/App.css` and `src/components/`. Use them before you write
   destructive button has red text and a red edge, never a red fill.
 - **Navigation** (`Frame.tsx`): the sidebar and the menu of places.
 - **List** (`.lrow`, `useRoving.ts`): one Tab stop. Up, Down, Home and End move. The selected row has
-  `aria-current="true"`. A list whose rows hold buttons is a grid (`Accounts.tsx`): Right reaches the button.
+  `aria-current="true"`. A list whose rows hold buttons is a grid (`Accounts.tsx`, `NeedsYou.tsx`): Right reaches the button (`onGridKeyDown`).
 - **Two panes** (`TwoPane.tsx`): list (with an optional foot), details and the pinned bar (`Pane`). `PaneBar`
   runs the toolbar line over both: the list's part, then the open item's head.
 - **Fact rows** (`.box.facts`, `.fact`): a name on the left, its value and action on the right.
+- **Text that decides** (`cmdText` and `CmdText`): every command, folder, variable name and value shown for a decision goes through both. Argument borders and hidden characters show, right-to-left words keep their order, and a word breaks only when wider than the box.
+- **Decisions** (`JobDecision.tsx`): the reviewed version stays on screen and is what gets sent. A newer one turns Approve and Dismiss off.
+- **Pinned buttons** (`useSettled.ts`): in Needs You they ignore presses for 700 ms after what they decide appeared, and ignore the second click of a double click. Nothing changes on screen.
+- **Late messages** (`Pane`'s `note`): an error or a changed request sits between the scroll area and the pinned bar, so no button moves.
 - **Menu** (`Menu.tsx`): the only popover. A click outside only closes it. With `dialog` it holds form fields.
 - **Views** (`Views.tsx`): warning, error with a retry, empty and loading.
 - **Questions** (`Discard.tsx`): `ConfirmDialog` is the only question dialog. The safe button has the focus. A
@@ -148,7 +152,7 @@ The parts live in `src/App.css` and `src/components/`. Use them before you write
 ### Do:
 
 - **Do** keep body text at 4.5:1 and control edges and focus rings at 3:1, in both themes.
-- **Do** show focus on every control: a 2px ink ring, 2px outside it, or inside where the box would cut it.
+- **Do** show focus on every control: a 2px ink ring, 2px outside it, or inside where the box would cut it. The details' scroll area shows its ring on their heading.
 - **Do** keep a loading list as high as the list that replaces it.
 - **Do** let long names wrap. Shorten only in the toolbar, with the full name on the page.
 

@@ -184,24 +184,10 @@ export function AccountList({ p, selected, opening, removing = {}, openErrors, o
     // WebKit focuses the row when its Open is pressed: a scroll then would move the button before the release.
     if (row.matches(":focus-visible")) row.scrollIntoView?.({ block: "nearest" });
   };
-  // Right reaches Open and Left comes back; Up and Down from Open move on from its row.
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    const el = e.target as HTMLElement;
-    const row = el.closest<HTMLElement>('[role="row"]');
-    if (!row) return;
-    const open = row.querySelector<HTMLElement>("[data-open-for]");
-    if (e.key === "ArrowRight" && el === row && open) open.focus();
-    else if (e.key === "ArrowLeft" && el === open) row.focus();
-    else {
-      roving.onKeyDown(el === open ? ({ key: e.key, target: row, preventDefault: () => e.preventDefault() } as unknown as React.KeyboardEvent) : e);
-      return;
-    }
-    e.preventDefault();
-  };
   return (
     <>
       {p.accounts.length > 1 && groups.length === 0 && <p className="dim list-note">Accounts don't share sessions. To sync two, select one and choose Move to…</p>}
-      <div role="grid" className="acct-grid" aria-label="Accounts" ref={roving.ref} onFocus={clearHeader} onKeyDown={onKeyDown}>
+      <div role="grid" className="acct-grid" aria-label="Accounts" ref={roving.ref} onFocus={clearHeader} onKeyDown={roving.onGridKeyDown}>
         {sections.map((sec, i) => (
           <div key={sec.group ? `g:${sec.group.name}` : `none-${!!sec.flat}`} role="rowgroup" aria-labelledby={sec.flat ? undefined : `${uid}-${i}`}>
             {sec.group ? (

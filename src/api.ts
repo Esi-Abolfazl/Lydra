@@ -30,7 +30,9 @@ export const setGroupEnvironments = (group: string, on: boolean) =>
   invoke<void>("set_group_environments", { group, on });
 export const renameGroup = (from: string, to: string) => invoke<void>("rename_group", { from, to });
 
-/** The tray's Settings item asks the window to show a page. */
+/** The menu bar counts and lists these (macOS). */
+export const setNeedsYou = (items: { id: string; text: string }[]) => invoke<void>("set_needs_you", { items });
+/** A tray item asks the window to show a page: `settings`, `needs`, `needs/<item id>` or `restart-all`. */
 export const onNavigate = (cb: (page: string) => void): Promise<UnlistenFn> =>
   listen<string>("navigate", (e) => cb(e.payload));
 

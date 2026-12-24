@@ -18,6 +18,59 @@ export function timeText(iso: string | null, now = new Date()): string {
   return sameDay(d, now) ? hm : `${d.getDate()} ${MONTHS[d.getMonth()]} ${hm}`;
 }
 
+const PLAIN_ARG = /^[A-Za-z0-9_@%+=:,./-]+$/;
+// Characters that would hide or reorder text on screen: controls, bidi and other format marks, line separators, odd spaces,
+// and what draws nothing (default ignorables, the empty Braille cell).
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Zs}/gu;
+
+/** A command as shown for a decision: argument borders stay visible, so `["a b"]` never reads like `["a","b"]`. */
+export function cmdText(cmd: string[], plain = PLAIN_ARG): string {
+  return cmd
+    .map((a) => {
+      if (plain.test(a)) return a;
+      if (a.search(UNSEEN) < 0) return `'${a.replace(/'/g, `'\\''`)}'`;
+      const esc = a.replace(/[\\']/g, "\\$&").replace(UNSEEN, (c) =>
+        c === "\n" ? "\\n" : c === "\t" ? "\\t" : `\\u{${c.codePointAt(0)!.toString(16)}}`);
+      return `$'${esc}'`;
+    })
+    .join(" ");
+}
+
+/** What an agent reported, as it is unless characters would hide or reorder it. */
+export const claimText = (v: string) => (v.search(UNSEEN) < 0 ? v : cmdText([v]));
+
+/** A variable name as shown for a decision: quoted unless it is a plain name, so one never reads like two. */
+export const envName = (k: string) => cmdText([k], /^\w+$/);
+
+/**
+ * Which of `words` are not part of the longest run of words shared with `other`, in order.
+ * shortcut: two long texts that differ all over are marked whole between their equal ends, use a linear-space diff if that misleads.
+ */
+export function changedWords(words: string[], other: string[]): boolean[] {
+  const most = Math.min(words.length, other.length);
+  let head = 0, tail = 0;
+  while (head < most && words[head] === other[head]) head++;
+  while (tail < most - head && words[words.length - 1 - tail] === other[other.length - 1 - tail]) tail++;
+  const same = (k: number) => new Array<boolean>(k).fill(false);
+  const middle = changedMiddle(words.slice(head, words.length - tail), other.slice(head, other.length - tail));
+  return [...same(head), ...middle, ...same(tail)];
+}
+
+function changedMiddle(words: string[], other: string[]): boolean[] {
+  const n = words.length, m = other.length;
+  if (n * m > 250_000) return new Array<boolean>(n).fill(true);
+  const len = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--) len[i][j] = words[i] === other[j] ? len[i + 1][j + 1] + 1 : Math.max(len[i + 1][j], len[i][j + 1]);
+  const out = new Array<boolean>(n).fill(true);
+  for (let i = 0, j = 0; i < n && j < m; ) {
+    if (words[i] === other[j]) { out[i] = false; i++; j++; }
+    else if (len[i + 1][j] >= len[i][j + 1]) i++;
+    else j++;
+  }
+  return out;
+}
+
 /** A line the job printed on stderr: lydrad writes `STDERR_MARK` after the stamp (hub/src/runner.rs). */
 const STDERR_MARKED = /^(\d{8}T\d{6}Z) \[stderr\] /;
 export const isStderrLine = (line: string) => STDERR_MARKED.test(line);

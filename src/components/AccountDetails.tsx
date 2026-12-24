@@ -16,7 +16,7 @@ export function AccountHead({ a }: { a: AccountStatus }) {
   return (
     <>
       <Chip a={a} />
-      <h2 className="ellipsis" title={shownName(a)}>{shownName(a)}</h2>
+      <h2 id="pane-title" className="ellipsis" title={shownName(a)}>{shownName(a)}</h2>
       {a.plan && <span className="dim nowrap">{a.plan}</span>}
     </>
   );

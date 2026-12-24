@@ -1,11 +1,26 @@
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
+import { useSettled } from "./useSettled";
 
 /** The details side: what scrolls, and the main action pinned under it. A form renders this itself. */
-export function Pane({ children, action }: { children: ReactNode; action?: ReactNode }) {
+export function Pane({ children, action, note, arm }: {
+  children: ReactNode;
+  action?: ReactNode;
+  /** A late message, above the pinned bar so no button moves. */
+  note?: ReactNode;
+  /** The version of what is shown: with it, the pinned buttons ignore presses meant for what stood there before. */
+  arm?: string;
+}) {
+  const settled = useSettled(arm ?? "");
+  const guard = (e: MouseEvent) => {
+    if (arm === undefined || settled(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
   return (
     <>
-      <div className="pane-scroll" tabIndex={-1}>{children}</div>
-      {action && <div className="pin">{action}</div>}
+      <div className="pane-scroll" tabIndex={-1} role="region" aria-labelledby="pane-title" aria-label="Details">{children}</div>
+      {note && <div className="pane-note">{note}</div>}
+      {action && <div className="pin" onClickCapture={guard}>{action}</div>}
     </>
   );
 }

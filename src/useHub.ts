@@ -57,20 +57,31 @@ const without = <T,>(o: Record<string, T>, key: string): Record<string, T> => {
 export function useHub(enabled: boolean) {
   const [d, setD] = useState<HubData>(EMPTY);
   const notesRef = useRef<Record<string, HubNote[]>>({});
-  // One per source, so a sleeping machine holds back only its own reads. The value is the read asked for meanwhile.
-  const busy = useRef(new Map<string, (() => Promise<void>) | null>());
+  // One per source, so a sleeping machine holds back only its own reads. The value is the one read asked for meanwhile.
+  const busy = useRef(new Map<string, { f: () => Promise<void>; done: Promise<void>; end: () => void } | null>());
   // Raised by `forget`: a read that started before it must not put the machine's rows back.
   const gen = useRef<Record<string, number>>({});
   const removals = useRef(0);
 
-  const once = useCallback(async (key: string, f: () => Promise<void>) => {
-    if (busy.current.has(key)) return void busy.current.set(key, f);
-    // Runs again only when asked during the last run, however often: asks come from outside, so this ends.
-    for (let next: (() => Promise<void>) | null | undefined = f; next; next = busy.current.get(key)) {
-      busy.current.set(key, null);
-      await next().catch(() => {});
+  /** Resolves with the first read that started after the ask, however often others ask later. */
+  const once = useCallback(function run(key: string, f: () => Promise<void>): Promise<void> {
+    if (busy.current.has(key)) {
+      let next = busy.current.get(key);
+      if (next) next.f = f;
+      else {
+        let end = () => {};
+        const done = new Promise<void>((r) => (end = r));
+        next = { f, done, end };
+        busy.current.set(key, next);
+      }
+      return next.done;
     }
-    busy.current.delete(key);
+    busy.current.set(key, null);
+    return f().catch(() => {}).then(() => {
+      const next = busy.current.get(key);
+      busy.current.delete(key);
+      if (next) void run(key, next.f).then(next.end);
+    });
   }, []);
 
   /** A host's notifications and jobs, merged as soon as they answer. */
@@ -174,7 +185,12 @@ export function useHub(enabled: boolean) {
     notesRef.current = without(notesRef.current, key);
     gen.current[key] = (gen.current[key] ?? 0) + 1;
     removals.current++;
-    for (const k of [`host:${key}`, `channels:${key}`]) if (busy.current.has(k)) busy.current.set(k, null);
+    for (const k of [`host:${key}`, `channels:${key}`]) {
+      const next = busy.current.get(k);
+      if (!next) continue;
+      next.end();
+      busy.current.set(k, null);
+    }
     setD((o) => ({ ...o, view: o.view && { ...o.view, machines: o.view.machines.filter((m) => hostKey(m.name) !== key) }, ...split(notesRef.current), jobs: without(o.jobs, key), jobErrors: without(o.jobErrors, key), channels: without(o.channels, key), channelErrors: without(o.channelErrors, key) }));
   }, []);
 
@@ -186,7 +202,7 @@ export function useHub(enabled: boolean) {
     setD((o) => ({ ...o, ...split(notesRef.current) }));
   }, []);
 
-  return { data: d, refresh, forget, drop };
+  return { data: d, refresh, readHost, forget, drop };
 }
 
 /** Unread notifications of one host: IDs after its watermark (IDs sort by time) and not marked read one by one. */

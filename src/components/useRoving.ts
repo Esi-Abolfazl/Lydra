@@ -22,5 +22,16 @@ export function useRoving<T extends HTMLElement>() {
     stop(list[to]);
     list[to].focus();
   };
-  return { ref, onKeyDown, onFocus: (e: React.FocusEvent) => { if (rows().includes(e.target as HTMLElement)) stop(e.target as HTMLElement); } };
+  /** For a grid whose rows hold a button: Right reaches it and Left comes back; Up and Down from it move on from its row. */
+  const onGridKeyDown = (e: React.KeyboardEvent) => {
+    const el = e.target as HTMLElement;
+    const row = el.closest<HTMLElement>('[role="row"]');
+    if (!row) return;
+    const btn = row.querySelector<HTMLElement>('[role="gridcell"] button');
+    if (e.key === "ArrowRight" && el === row && btn) btn.focus();
+    else if (e.key === "ArrowLeft" && el === btn) row.focus();
+    else return onKeyDown(el === btn ? ({ key: e.key, target: row, preventDefault: () => e.preventDefault() } as unknown as React.KeyboardEvent) : e);
+    e.preventDefault();
+  };
+  return { ref, onKeyDown, onGridKeyDown, onFocus:(e: React.FocusEvent) => { if (rows().includes(e.target as HTMLElement)) stop(e.target as HTMLElement); } };
 }

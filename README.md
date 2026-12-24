@@ -13,7 +13,7 @@ Lydra is a tray app for macOS, Windows and Linux. It runs several Claude desktop
 - Lists each account's scheduled tasks (read only) and warns when one would run twice or never.
 - Collects notifications from your scripts and agents, and runs background jobs, on this Mac and on your other machines (macOS, see "Background hub").
 - Lives in the tray. The icon fills up with the highest usage of your accounts. It turns orange as a warning and red when a limit is nearly full. A red dot means that the last sync failed.
-- The menu bar shows the number of unread notifications next to the icon (macOS). The menu lists your accounts with their usage, "Sync Now" (when a sync group has 2 or more accounts), "Restart All Claude Windows" (macOS), "Settings…" and "Quit Lydra".
+- The menu bar shows the Needs You count next to the icon (macOS). The menu starts with up to 5 Needs You items and "Show N More…". Then it lists your accounts with their usage, "Sync Now" (when a sync group has 2 or more accounts), "Restart All Claude Windows…" (macOS), "Settings…" and "Quit Lydra".
 
 Sync is macOS only for now. Windows and Linux builds run with sync off until Claude's folders and launch behavior are confirmed there.
 
@@ -50,7 +50,7 @@ sudo apt install ./Lydra_*_Linux_x64.deb
 - **Add account**: click the + button and give it a name. Then click Open and sign in to Claude there. Lydra asks for no sign-in of its own.
 - **Open**: click Open on an account's row, or under its details, to open its Claude window.
 - **Keyboard** (Ctrl replaces ⌘ on Windows and Linux): Up and Down move through the accounts, Right reaches Open, Return moves to the details and Escape goes back. ⌘N adds an account, ⌘O opens the selected one and ⌘R refreshes.
-- **Restart all Claude windows**: tray menu item, the ··· menu in Accounts, or the button in Settings. Use it after a Claude update. In the window, Lydra asks you first. It then asks each window to quit, syncs once and reopens the ones that were open. A window that does not quit stays open and you quit it yourself.
+- **Restart all Claude windows**: tray menu item, the ··· menu in Accounts, or the button in Settings. Use it after a Claude update. Lydra asks you first, in the window; the tray item opens the window to ask. It then asks each window to quit, syncs once and reopens the ones that were open. A window that does not quit stays open and you quit it yourself.
 - **Scheduled tasks**: an account with tasks shows a "Scheduled tasks" line in its details. Lydra never changes or copies a task.
 - **Sign in**: quit your other Claude windows first. The sign-in can open in another account.
 - **Settings**: on macOS choose Settings in the sidebar or the title menu; on Windows and Linux click the gear button.
@@ -65,9 +65,9 @@ sudo apt install ./Lydra_*_Linux_x64.deb
 
 The window has a sidebar with Accounts, Needs You, Notifications, Jobs, Sessions, Channels, Machines and Settings. Below 900px the sidebar becomes a menu in the title. `lydrad`, a background service, does the work, so notifications and jobs keep going when the window is closed.
 
-- **Needs You**: what waits for you now, such as an approval, a failed job or a sign-in.
+- **Needs You**: what waits for you now, such as an approval, a failed job or a sign-in. Open an item to see its details and act there. An approval shows the command first, and environment values stay hidden until you click "Show values". A change shows Was and Now for what differs. If a request changes while it is open, approving and dismissing are off until you look at the new version. An action that failed stays with its item until the item changes or leaves.
 
-- **Notifications**: what your scripts and agents sent, newest first. Click "Show in Finder" on a notification that names a file to reveal it. "Mark all read" clears the count in the menu bar. With more than one machine, a menu at the top picks one machine or all.
+- **Notifications**: what your scripts and agents sent, newest first. Click "Show in Finder" on a notification that names a file to reveal it. "Mark all read" clears the unread count. With more than one machine, a menu at the top picks one machine or all.
 - **Jobs**: commands that run on a schedule. A job an agent adds waits under "Needs approval" until you click "Approve and enable". Each job keeps its runs from the last 24 hours (`run.recent` in the jobs API: start time, exit and whether you ran it by hand). Open a job to see its command, schedule, who added it and the last 20 lines of its log. "Edit" changes a job at once.
   - When an agent changes a job you already approved, the job shows "Change waiting" with what would change. The approved version keeps running until you click "Approve change" or "Dismiss".
   - "Added by" names the agent app from its token. The model, folder and session next to it are what the agent reported; Lydra cannot check them.

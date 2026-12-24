@@ -1,10 +1,12 @@
 // The hub tabs: Notifications, Jobs and Sessions (option A of .claude/samples/hub/structure.md).
 import { useEffect, useState, type ReactNode } from "react";
+import { CmdText } from "./CmdText";
 import { CLAIMS_NOTE, ChangeBlock, EditForm, OriginRows, Sub, actError, addedParts, hasClaims, timeoutText } from "./JobChange";
 import * as api from "../api";
-import { badgeText, dayStrip, dayText, exitText, failedChannels, hostKey, hostLabel, isStderrLine, jobGroup, lastResultShort, lastRunText, logLineText, machineLine, nextRunText, scheduleShort, scheduleText, timeText, type JobGroup } from "../hub";
+import { badgeText, cmdText, envName, dayStrip,dayText, exitText, failedChannels, hostKey, hostLabel, isStderrLine, jobGroup, lastResultShort, lastRunText, logLineText, machineLine, nextRunText, scheduleShort, scheduleText, timeText, type JobGroup } from "../hub";
 import { unreadOf, type HubData } from "../useHub";
 import { Callout, Empty, Loading } from "./Views";
+import { Stale, useReviewed } from "./JobDecision";
 import { JobNotifications, REACH_TEXT, lcFirst, outcomeText, skipReason } from "./ChannelParts";
 import type { AdoptedJob, ChannelSummary, HubJob, HubNote, LiveSession, LogTimeFormat, Machine, NoteLevel } from "../types";
 import { BellIcon, CheckIcon, CircleCheckIcon, CircleXIcon, TrashIcon, TriangleAlertIcon, ChevronRightIcon } from "./icons";
@@ -13,6 +15,22 @@ import { BellIcon, CheckIcon, CircleCheckIcon, CircleXIcon, TrashIcon, TriangleA
 export type HostFilter = string | null | undefined;
 
 const Code = ({ children }: { children: ReactNode }) => <span className="code">{children}</span>;
+
+/** Registers this Mac's lydrad. Resolves to why it did not start, or null. */
+export async function startHub(): Promise<string | null> {
+  try {
+    const st = await api.hubInstallDaemon();
+    const why: Partial<Record<typeof st, string>> = {
+      turnedOff: "it is turned off in Login Items",
+      translocated: "move Lydra to Applications first",
+      notFound: "macOS did not find it in the app. Try again, or reinstall Lydra if it fails again",
+      notRegistered: "macOS did not register it",
+    };
+    return st === "enabled" || st === "starting" ? null : why[st] ?? "macOS did not start it";
+  } catch (e) {
+    return String(e);
+  }
+}
 
 /** This Mac's lydrad cannot be reached: say why and offer the one fix that applies. */
 export function HubCallout({ d, onChanged }: { d: HubData; onChanged: () => void }) {
@@ -23,21 +41,9 @@ export function HubCallout({ d, onChanged }: { d: HubData; onChanged: () => void
   const install = async () => {
     setBusy(true);
     setFailed(null);
-    try {
-      const st = await api.hubInstallDaemon();
-      const why: Partial<Record<typeof st, string>> = {
-        turnedOff: "it is turned off in Login Items",
-        translocated: "move Lydra to Applications first",
-        notFound: "macOS did not find it in the app. Try again, or reinstall Lydra if it fails again",
-        notRegistered: "macOS did not register it",
-      };
-      if (st !== "enabled" && st !== "starting") setFailed(why[st] ?? "macOS did not start it");
-    } catch (e) {
-      setFailed(String(e));
-    } finally {
-      setBusy(false);
-      onChanged();
-    }
+    setFailed(await startHub());
+    setBusy(false);
+    onChanged();
   };
   // Lydra registers the hub itself at each start, and again after an update.
   if (d.view.daemon === "starting")
@@ -455,14 +461,14 @@ export function Jobs({ d, filter, multi, fmt, onRefresh, onOpenMachines, onAddCh
 const unreachable = (m: Machine) => m.state !== "online" && m.state !== "mismatch";
 
 /** Why owner actions are off on this machine, or null when they work. */
-function ownerBlock(m: Machine): string | null {
+export function ownerBlock(m: Machine): string | null {
   if (unreachable(m)) return `${hostLabel(m.name)} can't be reached, so its jobs are read only.`;
   if (m.state === "mismatch") return `${hostLabel(m.name)} runs another API version, so its jobs are read only here.`;
   if (!m.owner) return `Approving and editing jobs on ${hostLabel(m.name)} needs its owner token. Add the machine again with it.`;
   return null;
 }
 
-function useLog(open: boolean, load: () => Promise<{ lines: string[] }>, key: string) {
+export function useLog(open: boolean,load: () => Promise<{ lines: string[] }>, key: string) {
   const [log, setLog] = useState<string[] | string | null>(null);
   useEffect(() => {
     if (!open) return;
@@ -475,7 +481,7 @@ function useLog(open: boolean, load: () => Promise<{ lines: string[] }>, key: st
   return log;
 }
 
-function LogBlock({ log, fmt }: { log: string[] | string | null; fmt: LogTimeFormat }) {
+export function LogBlock({ log, fmt }: { log: string[] | string | null; fmt: LogTimeFormat }) {
   if (log === null) return <p className="empty">Loading the log…</p>;
   if (typeof log === "string") return <p className="error">{log}</p>;
   if (log.length === 0) return <p className="empty">No output yet.</p>;
@@ -510,12 +516,14 @@ function JobRow({ m, j, multi, fmt, onRefresh, onAddChannel }: { m: Machine; j: 
   const name = j.job.name;
   const log = useLog(open && g !== "pending", () => api.hubJobLog(m.name, name), `${hostKey(m.name)}/${name}/${j.run.lastRunAt}`);
   const block = ownerBlock(m);
+  const reviewed = useReviewed(j, open && !editing);
+  const shown = reviewed.shown.job;
   const act = async (a: api.JobAct) => {
     setBusy(a);
     setErr(null);
     setDone(null);
     try {
-      await api.hubJobAct(m.name, name, a, a === "approve" ? j.specHash : null);
+      await api.hubJobAct(m.name, name, a, a === "approve" ? reviewed.shown.specHash : null);
       setConfirm(false);
     } catch (e) {
       const verb = { approve: "approve", enable: "enable", disable: "disable", run: "run", stop: "stop", remove: "remove" }[a];
@@ -568,23 +576,24 @@ function JobRow({ m, j, multi, fmt, onRefresh, onAddChannel }: { m: Machine; j: 
       {done && !err && <p className="result ok row-err" role="status">{done}</p>}
       {editing && (
         <div className="detail" hidden={!open}>
-          <EditForm m={m} j={j} onCancel={() => setEditing(false)} onDone={(n) => { setEditing(false); setDone(n); onRefresh(); }} />
+          <EditForm m={m} j={j} onCancel={() => setEditing(false)} onDone={(n) => { reviewed.saved(); setEditing(false); setDone(n); onRefresh(); }} />
         </div>
       )}
       {open && !editing && (
         <div className="detail">
-          {ch && <ChangeBlock m={m} j={j} block={block} onDone={(n, e) => { setDone(n); setErr(e); onRefresh(); }} />}
+          {reviewed.stale && g === "pending" && <Stale onShow={reviewed.renew} />}
+          {ch && <ChangeBlock m={m} j={reviewed.shown.change ? reviewed.shown : j} block={block} stale={reviewed.stale} onShowNew={reviewed.renew} onDone={(n, e) => { setDone(n); setErr(e); onRefresh(); }} />}
           <dl className="kv">
             <dt>Command</dt>
-            <dd className="mono">{j.job.cmd.join(" ")}</dd>
+            <dd className="mono cmd"><CmdText text={cmdText(shown.cmd)} /></dd>
             <dt>Working folder</dt>
-            <dd className={j.job.cwd ? "mono" : ""}>{j.job.cwd ?? "Its own folder in the hub store"}</dd>
+            <dd className={shown.cwd ? "mono cmd" : ""}>{shown.cwd ? <CmdText text={cmdText([shown.cwd])} /> : "Its own folder in the hub store"}</dd>
             <dt>Schedule</dt>
-            <dd>{scheduleText(j.job.schedule)}{g === "pending" && j.job.schedule.every ? ", first run one period after approval" : ""}</dd>
-            {Object.keys(j.job.env).length > 0 && <><dt>Environment</dt><dd className="mono">{Object.keys(j.job.env).join(", ")}</dd></>}
+            <dd>{scheduleText(shown.schedule)}{g === "pending" && shown.schedule.every ? ", first run one period after approval" : ""}</dd>
+            {Object.keys(shown.env).length > 0 && <><dt>Environment</dt><dd className="mono cmd"><CmdText text={Object.keys(shown.env).map(envName).join(", ")} /></dd></>}
             <dt>Timeout</dt>
-            <dd>{timeoutText(j.job.timeoutSecs)}</dd>
-            <OriginRows o={j.job.addedBy} createdBy={j.job.createdBy} changedBy={j.job.changedBy} />
+            <dd>{timeoutText(shown.timeoutSecs)}</dd>
+            <OriginRows o={shown.addedBy} createdBy={shown.createdBy} changedBy={shown.changedBy} />
             {multi && <><dt>Machine</dt><dd>{hostLabel(m.name)}</dd></>}
             {g !== "pending" && (last || j.run.nextRunAt) && (
               <>
@@ -600,12 +609,12 @@ function JobRow({ m, j, multi, fmt, onRefresh, onAddChannel }: { m: Machine; j: 
           {m.owner && <JobNotifications host={m.name} name={name} title={m.name ? `Also from ${m.name}` : undefined} optional={!!m.name} online={m.state === "online"} onAdd={() => onAddChannel(m.name)} />}
           {g !== "pending" && <DayStrip j={j} />}
           {hasClaims(j.job.addedBy) && <p className="dim note">{CLAIMS_NOTE}</p>}
-          {g === "pending" && <p className="dim note">{m.name ? `It runs on ${hostLabel(m.name)}, with the files lydrad can reach there.` : "It runs as you, with your files."} Approve only a command you recognise.</p>}
+          {g === "pending" && <p className="dim note">{m.name ? `It runs on ${hostLabel(m.name)}, with the files lydrad can reach there.` : "It runs as you, with your files."} Approve only a command you recognize.</p>}
           {g !== "pending" && <LogBlock log={log} fmt={fmt} />}
           {block && <p className="dim note">{block}</p>}
           <div className="detail-actions">
             {confirm ? <span /> : g === "pending" ? (
-              <button type="button" className="btn primary" disabled={!!busy || !!block} onClick={() => void act("approve")}>{busy === "approve" ? "Approving…" : "Approve and enable"}</button>
+              <button type="button" className="btn primary" disabled={!!busy || !!block || reviewed.stale || reviewed.saving} onClick={() => void act("approve")}>{busy === "approve" ? "Approving…" : "Approve and enable"}</button>
             ) : g === "off" ? <span /> : (
               <button type="button" className="btn" disabled={!!busy || !!block} onClick={() => void act("disable")}>{busy === "disable" ? "Turning off…" : "Turn off"}</button>
             )}

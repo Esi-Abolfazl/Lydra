@@ -22,7 +22,7 @@ export interface NeedsItem {
 const FIXABLE = /^(no-secret|no-chat|no-url|status:(400|401|403|404))$/;
 
 /** The newer of the last test and the last delivery. */
-const latest = (c: ChannelSummary): ChannelResult | null =>
+export const latest = (c: ChannelSummary): ChannelResult | null =>
   [c.lastTest, c.lastDelivery].reduce<ChannelResult | null>((a, b) => (b && (!a || b.at > a.at) ? b : a), null);
 
 const readable = (state: string) => state === "online" || state === "mismatch";
@@ -53,7 +53,7 @@ export function needsYou(s: {
     if (j.job.state === "pending") add("approval", "jobs", host, j.job.name, `${j.job.name} wants to run${on(host)}`);
 
   for (const { host, j } of newestFirst(allJobs.filter((x) => x.j.change), (x) => x.j.change!.created))
-    add("change", "jobs", host, j.job.name, `${j.change!.addedBy?.appName ?? "An agent"} asks to change ${j.job.name}${on(host)}`);
+    add("change", "jobs", host, j.job.name, `${j.job.name}: ${j.change!.addedBy?.appName ?? "An agent"} asks to change it${on(host)}`);
 
   const failed = allJobs.filter((x) => x.j.job.state === "enabled" && lastRunText(x.j, now)?.failed);
   for (const { host, j } of newestFirst(failed, (x) => x.j.run.lastRunAt ?? "")) {

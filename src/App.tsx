@@ -3,16 +3,17 @@ import { ConfirmDialog, DiscardDialog, isDirty, passDirty } from "./components/D
 import * as api from "./api";
 import { AccountList, AccountsMenu, ErrorLine, SyncLine, othersRunning, sectionsOf } from "./components/Accounts";
 import AccountDetails, { AccountHead } from "./components/AccountDetails";
-import TwoPane, { PaneBar } from "./components/TwoPane";
+import TwoPane, { Pane, PaneBar } from "./components/TwoPane";
+import NeedsDetails, { headOf, type Decision, type DecisionKind } from "./components/NeedsDetails";
 import AddAccount from "./components/AddAccount";
 import AttentionBlock from "./components/AttentionBlock";
 import { BackIcon, GearIcon, PlusIcon } from "./components/icons";
 import { PlaceMenu, placeLabel, PLACES, Sidebar, useLayout, type Marks, type Place } from "./components/Frame";
-import NeedsYou from "./components/NeedsYou";
+import { NeedsList, NeedsStates, pendingReads, type RowAct } from "./components/NeedsYou";
 import { Callout, Empty, Failed, Loading } from "./components/Views";
 import { needsYou, type NeedsItem } from "./needsYou";
 import Settings from "./components/Settings";
-import { Jobs, HubCallout, Notifications, Sessions, type HostFilter } from "./components/HubViews";
+import { Jobs, HubCallout, startHub,Notifications, Sessions, type HostFilter } from "./components/HubViews";
 import { AddChannel, ChannelDetail, Channels, NO_SEL, ownerHosts, SourcesPage, type ChanSel } from "./components/Channels";
 import { AddMachine, CliButtonsAlone, CommandLine, HubMenu, Launchd, Machines, PAGE_TITLES, type SetupPage } from "./components/HubSetup";
 import { shownName } from "./format";
@@ -25,8 +26,39 @@ const REFRESH_MS = 30_000;
 const UPDATE_EVERY_MS = 6 * 3_600_000;
 const UPDATE_RETRY_MS = 5 * 60_000;
 
+/** An owner's action on a Needs You item, from the press until its item left or changed. */
+interface Entry extends Decision {
+  host: string | null;
+  name: string;
+  /** `acts` at the press: a move of the focus only follows if there was none since. */
+  start: number;
+  /** A run's or a sync's last one before the press: its own end is another. */
+  from?: string | null;
+  /** When a run stops being polled, whatever the hub says. */
+  until?: number;
+  /** The version it was sent for. */
+  v: string;
+  /** A success was announced while the machine could not be read, so its item is not known to have left. */
+  told?: boolean;
+}
+
+/** What failed, as "{job}: could not approve. {reason}". */
+const VERB: Record<DecisionKind, string> = { approve: "approve", approveChange: "approve the change", dismiss: "dismiss the change", run: "run", start: "start", sync: "sync" };
+const SUBJECT: Partial<Record<DecisionKind, string>> = { start: "Background hub", sync: "Sync" };
+const SAID: Partial<Record<DecisionKind, string>> = { approve: "Job approved.", approveChange: "Change approved.", dismiss: "Change dismissed.", start: "Starting the background hub.", sync: "Sync finished." };
+/** Decided the moment the request succeeds. The others are over only when their item left. */
+const AT_ONCE: ReadonlySet<DecisionKind> = new Set<DecisionKind>(["approve", "approveChange", "dismiss"]);
+const OF_A_JOB: ReadonlySet<string> = new Set(["approval", "change", "job", "channel"]);
+
 /** A page under a place. Its details replace the list, and Back returns to it. */
-type Nav = { place: Place; page: SetupPage | null; row?: string; chan?: ChanSel };
+type Nav = { place: Place; page: SetupPage | null; row?: string; chan?: ChanSel; /** A cross link: Back returns to the origin. */ link?: boolean };
+
+/** What a list beside details keeps. `chosen`: the user picked it, so one column shows its details. */
+function useSelection() {
+  const [selected, setSelected] = useState<string | null>(null);
+  const [chosen, setChosen] = useState(false);
+  return { selected, setSelected, chosen, setChosen };
+}
 
 const RESTART_FAILED = "Could not restart to update.";
 
@@ -83,9 +115,12 @@ export default function App() {
   const [opening, setOpening] = useState<ReadonlySet<string>>(new Set());
   const [openErrors, setOpenErrors] = useState<Record<string, string>>({});
   /** The account shown beside the list. Set once from "use next"; a later poll never moves it. */
-  const [selected, setSelected] = useState<string | null>(null);
-  /** The user picked it, so one column shows its details. */
-  const [chosen, setChosen] = useState(false);
+  const accounts = useSelection();
+  const { selected, setSelected, chosen, setChosen } = accounts;
+  /** The Needs You item beside its list, by item ID. */
+  const needs = useSelection();
+  /** The owner's actions on Needs You items, by item ID. The details and the rows read them. */
+  const [decs, setDecs] = useState<Record<string, Entry>>({});
   const [restartingAll, setRestartingAll] = useState(false);
   const [askRestart, setAskRestart] = useState(false);
   const [restartError, setRestartError] = useState<string | null>(null);
@@ -93,7 +128,9 @@ export default function App() {
   const [removing, setRemoving] = useState<Record<string, boolean>>({});
   const [moving, setMoving] = useState<ReadonlySet<string>>(new Set());
   /** What to focus after the next render, and what to announce. */
-  const [moved, setMoved] = useState<{ focus?: string; text?: string } | null>(null);
+  const [moved, showMoved] = useState<{ focus?: string; text?: string; n: number } | null>(null);
+  /** `n` renews the live text, so the same words twice are read twice. */
+  const setMoved = useCallback((m: { focus?: string; text?: string } | null) => showMoved((o) => m && { ...m, n: (o?.n ?? 0) + 1 }), []);
   /** Action errors for the list's footer, newest first; each stays until dismissed. */
   const [notices, setNotices] = useState<{ id: number; text: string }[]>([]);
   const noticeId = useRef(0);
@@ -148,9 +185,7 @@ export default function App() {
       setSettings(v);
       if (v.warning) setWarning(v.warning);
     }, (e) => setSettingsError(`Could not read settings: ${e}`)).finally(() => setSettingsDone(true));
-    const un = api.onNavigate((p) => {
-      if (p === "settings") go({ place: "settings", page: null });
-    });
+    const un = api.onNavigate((p) => navigate.current(p));
     return () => void un.then((f) => f());
   }, []);
 
@@ -441,7 +476,7 @@ export default function App() {
   // The hub shows on macOS only: lydrad and its login agent exist there (Windows and Linux builds hide it).
   // Until the settings answer, or if they never do, the user agent says which OS this is.
   const hubOn = settings ? settings.os === "macos" : /Mac/.test(navigator.userAgent);
-  const { data: hub, refresh: refreshHub, forget, drop } = useHub(hubOn);
+  const { data: hub, refresh: refreshHub, readHost, forget, drop } = useHub(hubOn);
   const machines = hub.view?.machines ?? [];
   const multi = machines.length > 1;
   const unread = machines.flatMap((m) => unreadOf(hub, hostKey(m.name)));
@@ -459,6 +494,7 @@ export default function App() {
   const sidebar = hubOn && layout === "wide";
 
   const onAccounts = place === "accounts";
+  const onNeeds = place === "needs" && !page;
   const account = payload?.accounts.find((a) => a.id === selected);
   const startId = payload?.accounts.find((a) => a.useNext)?.id ?? (payload ? sectionsOf(payload).order[0] : undefined);
   // A layout effect: a click right after the first paint must not be overwritten.
@@ -469,7 +505,134 @@ export default function App() {
     setChosen(false);
   }, [account, startId]);
   const narrow = layout === "narrow";
-  const detailsOpen = onAccounts && narrow && (chosen || adding);
+  /** The list beside details on screen, and its row selectors. */
+  const list = onNeeds ? needs : accounts;
+  const row = (id: string) => rowSelector(onNeeds ? `needs/${id}` : id);
+  const detailsOpen = narrow && (onNeeds ? needs.chosen : onAccounts && (chosen || adding));
+
+  const item = items.find((i) => i.id === needs.selected);
+  const detailsShown = onNeeds && (!narrow || needs.chosen);
+  /** The open item was solved elsewhere. */
+  const gone = detailsShown && !!needs.selected && !item;
+  const itemAt = useRef(0);
+  const jobOf = (i: NeedsItem | undefined) => (i?.type === "job" ? hub.jobs[hostKey(i.host)]?.find((j) => j.job.name === i.name) : undefined);
+  /** A machine whose jobs can be read now: an item that left one that cannot is not solved. */
+  const readableHost = (host: string | null) => machines.some((m) => m.name === host && (m.state === "online" || m.state === "mismatch"));
+  const awayText = (m: (typeof machines)[number]) => (m.state === "offline" ? `${hostLabel(m.name)} is offline now.` : `Lydra can't read ${m.name ?? "this Mac"} now.`);
+  /** What a failure belongs to: another version or another failed run is not it. */
+  const versionOf = (i: NeedsItem) => {
+    const j = hub.jobs[hostKey(i.host)]?.find((x) => x.job.name === i.name);
+    return i.type === "approval" ? j?.specHash ?? "" : i.type === "change" ? j?.change?.hash ?? "" : i.type === "job" ? j?.run.lastRunAt ?? "" : "";
+  };
+  const leftText = (n: number) => (n === 0 ? "Nothing needs you." : n === 1 ? "1 item needs you." : `${n} items need you.`);
+  /** The item IDs of now and of machines that can't be read, and whether the first full read is over: a later new ID is announced. */
+  const seenIds = useRef(new Set<string>());
+  const readOnce = useRef(false);
+  // A layout effect, so the "no longer needs you" line never shows for the owner's own decision.
+  useLayoutEffect(() => {
+    const said: string[] = [];
+    let focus: string | undefined;
+    let left = false;
+    const next: Record<string, Entry> = { ...decs };
+    let changed = false;
+    const drop = (id: string) => {
+      delete next[id];
+      changed = true;
+    };
+    for (const [id, d] of Object.entries(decs)) {
+      if (d.state === "busy") continue;
+      const it = items.find((i) => i.id === id);
+      const readable = !OF_A_JOB.has(id.split("/")[0]) || readableHost(d.host);
+      // A failure stays for a machine that comes back.
+      if (!readable) {
+        if (d.state !== "done" || d.told) continue;
+        const m = AT_ONCE.has(d.kind) && machines.find((x) => x.name === d.host);
+        if (!m) {
+          drop(id);
+          continue;
+        }
+        next[id] = { ...d, told: true };
+        changed = true;
+        said.push(`${SAID[d.kind]} ${awayText(m)}`);
+        continue;
+      }
+      if (d.state === "failed") {
+        if (!it) drop(id);
+        else if (d.v !== versionOf(it)) drop(id);
+        continue;
+      }
+      if (it && !AT_ONCE.has(d.kind)) {
+        const run = d.kind === "run" ? jobOf(it) : undefined;
+        if (run && !run.running && run.run.lastRunAt !== d.from) {
+          drop(id);
+          said.push(`${d.name} failed again.`);
+        } else if (d.kind === "sync" && payload?.sync && !payload.sync.ok && String(payload.sync.atMs) !== d.from) drop(id);
+        continue;
+      }
+      drop(id);
+      said.push(d.kind === "run" ? `${d.name} finished.` : SAID[d.kind]!);
+      if (it) continue;
+      left = true;
+      if (onNeeds && needs.selected === id) {
+        const to = items[Math.min(itemAt.current, items.length - 1)];
+        needs.setSelected(to?.id ?? null);
+        needs.setChosen(false);
+        if (acts.current === d.start) focus = to ? rowSelector(`needs/${to.id}`) : ".empty-state .title";
+      }
+    }
+    if (changed) setDecs(next);
+    if (left) said.push(leftText(items.length));
+    const fresh = items.filter((i) => !seenIds.current.has(i.id));
+    fresh.forEach((i) => seenIds.current.add(i.id));
+    // An item that was solved is new when it comes back; one that left with its machine is not.
+    for (const id of seenIds.current) {
+      const host = id.split("/")[1];
+      if (!items.some((i) => i.id === id) && readableHost(host === "." ? null : host)) seenIds.current.delete(id);
+    }
+    if (readOnce.current && fresh.length) said.push(fresh.length === 1 ? "1 new item needs you." : `${fresh.length} new items need you.`);
+    readOnce.current ||= !!payload && !!hub.view && pendingReads(hub).length === 0;
+    if (said.length) setMoved({ text: said.join(" "), focus });
+
+    const at = items.findIndex((i) => i.id === needs.selected);
+    if (at >= 0) itemAt.current = at;
+    else if (needs.selected) {
+      // Its own action still runs or is about to be announced.
+      if (detailsShown || decs[needs.selected]) return;
+      needs.setSelected(null);
+      needs.setChosen(false);
+    } else if (onNeeds && !narrow && items.length) needs.setSelected(items[0].id);
+  });
+
+  // The menu bar counts and lists them. Not before the first status read, which would show a count of 0.
+  const menu = JSON.stringify(items.map(({ id, text }) => ({ id, text })));
+  const statusRead = payload !== null || error !== null;
+  useEffect(() => {
+    if (settings?.os !== "macos" || !statusRead) return;
+    void Promise.resolve(api.setNeedsYou(JSON.parse(menu))).catch(() => {});
+  }, [menu, statusRead, settings?.os]);
+
+  // A run started here: its machine is read every 3 s while the window shows, until the run ends.
+  const rerunning = [...new Set(Object.values(decs).filter((d) => {
+    if (d.kind !== "run" || d.state === "failed" || Date.now() > d.until!) return false;
+    const j = items.some((i) => i.type === "job" && i.host === d.host && i.name === d.name)
+      ? hub.jobs[hostKey(d.host)]?.find((x) => x.job.name === d.name) : undefined;
+    return !!j && (j.running || j.run.lastRunAt === d.from);
+  }).map((d) => hostKey(d.host)))].join("\n");
+  const until = Math.max(0, ...Object.values(decs).map((d) => d.until ?? 0));
+  useEffect(() => {
+    if (!rerunning) return;
+    const read = () => rerunning.split("\n").forEach((k) => void readHost(k === "." ? null : k));
+    const t = setInterval(() => {
+      if (Date.now() > until) clearInterval(t);
+      else if (document.visibilityState === "visible") read();
+    }, 3000);
+    return () => {
+      clearInterval(t);
+      // Once more: the run's notification holds its output.
+      read();
+    };
+  }, [rerunning, until, readHost]);
+
   /** What a finished action finds on screen. */
   const view = useRef({ selected, adding, onAccounts: false });
   view.current = { selected, adding, onAccounts: onAccounts && !page };
@@ -483,14 +646,14 @@ export default function App() {
   const stillHere = () => historyRef.current.list[historyRef.current.at] === here;
 
   const select = (id: string) => {
-    if (id === selected) return;
+    if (id === list.selected) return;
     const dirty = isDirty();
     // While the question is up the focus stays on the row whose details show, so "Keep editing" returns there.
-    if (dirty && selected) document.querySelector<HTMLElement>(rowSelector(selected))?.focus();
+    if (dirty && list.selected) document.querySelector<HTMLElement>(row(list.selected))?.focus();
     leave(() => {
       setAdding(false);
-      setSelected(id);
-      if (dirty) setMoved({ focus: rowSelector(id) });
+      list.setSelected(id);
+      if (dirty) setMoved({ focus: row(id) });
     });
   };
   /** Leaves a form or a question. A changed form asks first. */
@@ -512,13 +675,13 @@ export default function App() {
     const to = () => {
       saveScroll();
       setAdding(false);
-      setSelected(id);
-      setChosen(true);
+      list.setSelected(id);
+      list.setChosen(true);
       // In one column the list hides, so focus always follows.
       if (focus || narrow) setMoved({ focus: ".pane-details .pane-scroll" });
     };
-    // The open account again drops no draft, so it asks nothing.
-    if (id === selected && !adding) to();
+    // The open one again drops no draft, so it asks nothing.
+    if (id === list.selected && !adding) to();
     else leave(to);
   };
   const startAdd = () => {
@@ -536,8 +699,8 @@ export default function App() {
     leave(() => {
       setVisit((v) => v + 1);
       setAdding(false);
-      setChosen(false);
-      if (selected) setMoved({ focus: rowSelector(selected) });
+      list.setChosen(false);
+      if (list.selected) setMoved({ focus: row(list.selected) });
     });
   useLayoutEffect(() => {
     const el = scroller();
@@ -547,28 +710,44 @@ export default function App() {
   // The last focused element, not the active one: the fold has already hidden it and dropped its focus.
   useLayoutEffect(() => {
     const el = focused.current?.el;
-    const row = () => selected && document.querySelector<HTMLElement>(rowSelector(selected))?.focus();
+    const toRow = () => list.selected && document.querySelector<HTMLElement>(row(list.selected))?.focus();
     if (detailsOpen && el?.closest(".pane-list")) document.querySelector<HTMLElement>(".back")?.focus();
-    else if (narrow && !detailsOpen && el?.closest(".pane-details")) row();
-    else if (!narrow && el?.matches(".back") && !el.isConnected) row();
+    else if (narrow && !detailsOpen && el?.closest(".pane-details")) toRow();
+    else if (!narrow && el?.matches(".back") && !el.isConnected) toRow();
     // The fold hid the details for a moment, until their open state was set.
     else if (detailsOpen && noFocus() && el?.isConnected && el.closest(".pane-details")) (el as HTMLElement).focus();
   }, [layout]);
 
   // The pressed or focused row is kept, so Back can return to it. A click does not focus a button in WebKit.
   const pressed = useRef<Element | null>(null);
-  const go = (next: Nav) => {
+  /** `then` runs once the way is clear, also when the page already shows. `from` is the row Back returns to. */
+  const go = (next: Nav, then?: () => void, from?: string) => {
     const same = (cur: Nav) => cur.place === next.place && cur.page === next.page && (!next.chan || next.chan === cur.chan);
-    if (same(historyRef.current.list[historyRef.current.at])) return;
-    const row = (pressed.current ?? document.activeElement)?.closest<HTMLElement>("[data-row-id]")?.dataset.rowId;
-    leave(() =>
+    if (same(historyRef.current.list[historyRef.current.at])) return then?.();
+    const row = from ?? (pressed.current ?? document.activeElement)?.closest<HTMLElement>("[data-row-id]")?.dataset.rowId;
+    leave(() => {
       setHistory((h) => {
         const cur = h.list[h.at];
         if (same(cur)) return h;
         const list = [...h.list.slice(0, h.at), { ...cur, row }, { ...next, chan: next.chan ?? cur.chan }];
         return { list, at: list.length - 1 };
-      }),
-    );
+      });
+      then?.();
+    });
+  };
+  // The tray listener keeps the first render, so it calls through a ref.
+  const navigate = useRef((_to: string) => {});
+  navigate.current = (to: string) => {
+    if (to === "settings") return go({ place: "settings", page: null });
+    if (to === "restart-all") return go({ place: "accounts", page: null }, onAskRestart);
+    if (to !== "needs" && !to.startsWith("needs/")) return;
+    const id = to.slice("needs/".length);
+    go({ place: "needs", page: null }, () => {
+      if (!items.some((i) => i.id === id)) return;
+      needs.setSelected(id);
+      needs.setChosen(true);
+      setMoved({ focus: narrow ? ".pane-details .pane-scroll" : rowSelector(`needs/${id}`) });
+    });
   };
   const replace = (next: Nav) => setHistory((h) => ({ list: h.list.map((n, i) => (i === h.at ? next : n)), at: h.at }));
   const step = (by: number) => {
@@ -577,7 +756,8 @@ export default function App() {
     leave(() => {
       // Clamped here: several steps can land before one render.
       setHistory((h) => ({ ...h, at: Math.max(0, Math.min(h.list.length - 1, h.at + by)) }));
-      if (to.row) focusWhenThere(rowSelector(to.row));
+      // In one column an open item's row is hidden behind its details.
+      if (to.row) focusWhenThere(to.place === "needs" && narrow && needs.chosen ? ".pane-details .pane-scroll" : rowSelector(to.row));
     });
   };
   const goPlace = (p: Place) => go({ place: p, page: null });
@@ -587,6 +767,7 @@ export default function App() {
   const previous = history.list[history.at - 1];
   const backTo: Nav | null = page
     ? previous && (previous.place !== place || previous.page === null) ? previous : { place, page: null }
+    : here.link && previous ? previous
     : !hubOn && place === "settings" ? { place: "accounts", page: null } : null;
   const back = () => {
     if (!backTo) return;
@@ -635,11 +816,15 @@ export default function App() {
       return;
     }
     const was = focused.current;
-    const gone = !!was && !was.el.isConnected;
-    if (waiting || !noFocus() || !(navigated || gone)) return;
+    const lost = !!was && !was.el.isConnected;
+    if (waiting || !noFocus() || !(navigated || lost)) return;
     focused.current = null;
     let next: HTMLElement | null | undefined;
-    if (!navigated && was && was.at >= 0) {
+    // The open item's row left: focus stays with its details, a neighbor row would take the selection.
+    if (!navigated && detailsShown && was?.el.getAttribute("data-row-id") === `needs/${needs.selected}`) {
+      next = document.querySelector<HTMLElement>(".pane-details .pane-scroll");
+    }
+    if (!next && !navigated && was && was.at >= 0) {
       const rows = was.list?.isConnected ? was.list.querySelectorAll<HTMLElement>("[data-row]:not(:disabled)") : undefined;
       // A row that only moved keeps the focus: the one now at its old place would become the selection.
       const id = was.el.getAttribute("data-row-id");
@@ -654,20 +839,79 @@ export default function App() {
     restore.current(navigated);
   });
 
+  /** A link from an item to the same thing in its place. */
   const openItem = (i: NeedsItem) => {
-    if (i.place === "channels") return goPage("channels", "channel", { ...NO_SEL, host: i.host, name: i.name });
-    goPlace(i.place);
-    // A link to an item outside the machine filter clears it.
-    if (i.place === "jobs") setFilter(undefined);
-    if (i.place === "jobs") focusWhenThere(rowSelector(`job/${hostKey(i.host)}/${i.name}`));
-    if (i.place === "machines") focusWhenThere(rowSelector(`machine/${hostKey(i.host)}`));
-    if (i.type === "signin") {
-      setAdding(false);
+    const from = `needs/${i.id}`;
+    if (i.place === "channels") return go({ place: "channels", page: "channel", chan: { ...NO_SEL, host: i.host, name: i.name } }, undefined, from);
+    go({ place: i.place, page: null, link: true }, () => {
+      // A link to an item outside the machine filter clears it.
+      if (i.place === "jobs") {
+        setFilter(undefined);
+        focusWhenThere(rowSelector(`job/${hostKey(i.host)}/${i.name}`));
+      }
+      if (i.place === "machines") focusWhenThere(rowSelector(`machine/${hostKey(i.host)}`));
+      if (i.place !== "accounts") return;
+      setChosen(i.type === "signin");
+      if (i.type !== "signin") return;
       setSelected(i.name);
-      setChosen(true);
       // In one column the row is hidden behind the details.
       focusWhenThere(narrow ? ".pane-details .pane-scroll" : rowSelector(i.name));
+    }, from);
+  };
+
+  /** An owner's action on an item. Its entry keeps what runs and why it failed, whatever is selected meanwhile. */
+  const decide = async (i: NeedsItem, kind: DecisionKind, run: () => Promise<unknown>) => {
+    const j = jobOf(i);
+    const entry: Entry = {
+      kind, state: "busy", host: i.host, name: i.name, start: acts.current, v: versionOf(i),
+      from: kind === "sync" ? String(payload?.sync?.atMs) : j?.run.lastRunAt,
+      until: kind === "run" ? Date.now() + ((j?.job.timeoutSecs ?? 0) + 60) * 1000 : undefined,
+    };
+    const put = (more: Partial<Entry>) => setDecs((m) => ({ ...m, [i.id]: { ...entry, ...more } }));
+    put({});
+    let failed = false;
+    try {
+      await run();
+    } catch (e) {
+      failed = true;
+      put({ state: "failed", error: `${SUBJECT[kind] ?? i.name}: could not ${VERB[kind]}. ${e}` });
     }
+    if (kind === "sync") await refresh();
+    else if (kind === "start") await refreshHub();
+    else await readHost(i.host);
+    // A failure was shown at once, and the owner may have pressed again since.
+    if (!failed) put({ state: "done" });
+  };
+  const actOf = (i: NeedsItem): RowAct | null => {
+    const d = decs[i.id];
+    const busy = d?.state === "busy";
+    if (i.type === "hub") {
+      const daemon = hub.view?.daemon;
+      if (daemon === "turnedOff") return { label: "Open Login Items", pin: "Open Login Items", run: () => void api.openLoginItems() };
+      if (daemon !== "notRegistered" && daemon !== "notFound") return null;
+      const start = () => void decide(i, "start", () => startHub().then((e) => { if (e) throw e; }));
+      return { label: busy ? "Starting…" : "Start", pin: busy ? "Starting…" : "Start background hub", busy, run: start };
+    }
+    if (i.type === "job") {
+      const j = jobOf(i);
+      if (!j || hub.view?.machines.find((m) => m.name === i.host)?.state === "mismatch") return null;
+      const starting = !j.running && !!d && d.state !== "failed" && j.run.lastRunAt === d.from;
+      const label = j.running ? "Running" : starting ? "Starting…" : "Run again";
+      const run = () => void decide(i, "run", () => api.hubJobAct(i.host, i.name, "run"));
+      return { label, pin: label, busy: j.running || starting, run, about: i.name };
+    }
+    if (i.type === "sync") {
+      const syncing = busy || !!payload?.syncing;
+      const label = syncing ? "Syncing…" : "Sync now";
+      const run = () => void decide(i, "sync", async () => {
+        setSyncError(null);
+        await api.syncNow();
+        clearTimeout(later.current);
+        later.current = setTimeout(() => void refresh(), 1500);
+      });
+      return { label, pin: label, busy: syncing, run };
+    }
+    return null;
   };
 
   const onKey = (e: KeyboardEvent) => {
@@ -708,9 +952,9 @@ export default function App() {
     // A save that runs cannot be cancelled.
     if (cancel?.matches(":disabled")) return;
     if (cancel) pressCancel(cancel);
-    else if (detailsOpen) toList();
+    else if (detailsOpen && !backTo) toList();
     else if (backTo) back();
-    else if (onAccounts && selected && document.activeElement?.closest(".pane-details")) document.querySelector<HTMLElement>(rowSelector(selected))?.focus();
+    else if ((onAccounts || onNeeds) && list.selected && document.activeElement?.closest(".pane-details")) document.querySelector<HTMLElement>(row(list.selected))?.focus();
     else return;
     e.preventDefault();
   };
@@ -743,6 +987,11 @@ export default function App() {
   };
 
 
+  // A good sync after a failed "Sync now" ends its message.
+  useEffect(() => {
+    if (payload?.sync?.ok) setSyncError(null);
+  }, [payload?.sync?.atMs, payload?.sync?.ok]);
+
   const machineFilter = multi && (place === "notifications" || place === "jobs") && (
     <select className="host-pick" aria-label="Machine" title={filter === undefined ? undefined : hostLabel(filter)} value={filter === undefined ? "*" : hostKey(filter)}
       onChange={(e) => setFilter(e.target.value === "*" ? undefined : e.target.value === "." ? null : e.target.value)}>
@@ -769,8 +1018,22 @@ export default function App() {
     void refreshHub();
   };
   // Two panes unless one message has the whole width: empty, file error or a failed first read.
-  const panes = onAccounts && !page && (payload ? adding || (!fileError && payload.accounts.length > 0) : !error);
-  const backName = detailsOpen && editing && account ? shownName(account) : backTo ? titleOf(backTo) : "Accounts";
+  const accountsPanes = onAccounts && !page && (payload ? adding || (!fileError && payload.accounts.length > 0) : !error);
+  // The open item left with its machine, which is not solved.
+  const [goneType, goneHost] = gone ? needs.selected!.split("/") : [];
+  const lost = OF_A_JOB.has(goneType ?? "") ? machines.find((m) => hostKey(m.name) === goneHost && !readableHost(m.name)) : undefined;
+  const goneDec = gone ? decs[needs.selected!] : undefined;
+  const goneText = !lost ? "This no longer needs you."
+    : goneDec?.state === "busy" ? `Waiting for the answer. ${awayText(lost)}`
+    : goneDec?.told ? `${SAID[goneDec.kind]} ${awayText(lost)}`
+    : lost.state === "offline" ? `${hostLabel(lost.name)} is offline. This item comes back when Lydra can read it again.`
+    : `${awayText(lost)} This item comes back when it can.`;
+  /** The open item's own action has not been announced yet. */
+  const settling = gone && !lost && !!decs[needs.selected!] && decs[needs.selected!].state !== "failed";
+  // Nothing left and nothing to wait for: the empty state takes the whole width.
+  const needsPanes = onNeeds && (items.length > 0 || !!lost);
+  const panes = accountsPanes || needsPanes;
+  const backName = detailsOpen && editing && account ? shownName(account) : backTo ? titleOf(backTo) : placeLabel(onNeeds ? "needs" : "accounts");
   const syncFailed = syncError ?? (payload?.syncActive && payload.sync && !payload.sync.ok ? payload.syncLine : null);
   // In one column the toolbar's Back does this.
   const formBack = (adding || editing) && !narrow && (
@@ -778,11 +1041,12 @@ export default function App() {
       <BackIcon />
     </button>
   );
-  const head = adding ? <>{formBack}<h2>Add account</h2></> : account && <>{formBack}<AccountHead a={account} /></>;
+  const head = onNeeds ? item && <h2 id="pane-title" className="need-head">{headOf(item)}</h2>
+    : adding ? <>{formBack}<h2 id="pane-title">Add account</h2></> : account && <>{formBack}<AccountHead a={account} /></>;
   const notes = (
     <>
       {/* Beside the details it goes to the footer, where it moves no row. The restart button stays for a retry. */}
-      {restartFailed && !panes && <Failed retry={restartNow}>{RESTART_FAILED}</Failed>}
+      {restartFailed && !accountsPanes && <Failed retry={restartNow}>{RESTART_FAILED}</Failed>}
       {warning && <p className="error">{warning}</p>}
     </>
   );
@@ -802,7 +1066,7 @@ export default function App() {
     dropNotice(notices[0].text);
     if (notices[0].text === restartError) setRestartError(null);
   };
-  const stray = notices[0] ?? (panes && restartFailed ? { id: 0, text: RESTART_FAILED } : undefined);
+  const stray = notices[0] ?? (accountsPanes && restartFailed ? { id: 0, text: RESTART_FAILED } : undefined);
   const syncLine = onAccounts && (payload || stray) && (
     <SyncLine p={payload} stray={stray} onDismiss={dismissNotice} error={syncError} readError={payload ? error : null} reasonAbove={!hubOn} onSync={() => void onSyncNow()} onRetry={() => void refresh()} />
   );
@@ -870,6 +1134,47 @@ export default function App() {
     );
   };
 
+  const failures = Object.entries(decs).flatMap(([id, d]) => (d.error ? [{ id, text: d.error, short: `Could not ${VERB[d.kind]}`, said: detailsShown && needs.selected === id }] : []));
+  const needsStates = () => <NeedsStates items={items} d={hub} status={payload} statusError={error} failures={failures} onRetry={() => void refreshAll()} />;
+  const needsView = () => (
+    <TwoPane
+      open={detailsOpen}
+      label={item ? `${item.text} details` : undefined}
+      list={
+        <>
+          <NeedsList items={items} d={hub} failures={failures} selected={needs.selected} actOf={actOf} onSelect={select} onShow={show} />
+          {needsStates()}
+          {notes}
+        </>
+      }
+      details={
+        <>
+          {layout !== "wide" && head && <div className="pane-head">{head}</div>}
+          {gone ? (
+            !settling && <Pane arm={needs.selected!} note={decs[needs.selected!]?.error && <p className="hot-text" role="alert">{decs[needs.selected!].error}</p>} action={items.length > 0 && (
+              <button type="button" className="btn primary" onClick={() => {
+                const next = items[Math.min(itemAt.current, items.length - 1)];
+                needs.setSelected(next.id);
+                setMoved({ focus: ".pane-details .pane-scroll" });
+              }}>Show next</button>
+            )}>
+              <div className="details"><p role="status">{goneText}</p></div>
+            </Pane>
+          ) : (
+            // In one column the details mount when opened, so what is reviewed is what was opened.
+            item && detailsShown && (
+              <NeedsDetails key={`${item.id}/${visit}`} item={item} d={hub} status={payload} fmt={settings?.settings.logTimeFormat ?? "day"}
+                act={actOf(item)} dec={decs[item.id]} opening={opening} openErrors={openErrors}
+                otherRunning={(id) => !!payload && othersRunning(payload.accounts, id)} onOpen={onOpen}
+                onShow={() => openItem(item)} onMachines={() => openItem({ ...item, place: "machines", type: "machine" })}
+                onDecide={(kind, run) => void decide(item, kind, run)} />
+            )
+          )}
+        </>
+      }
+    />
+  );
+
   const content = () => {
     // A save or a remove can end after the user has gone elsewhere: it moves only a page still shown.
     if (page === "add-machine") return <AddMachine names={machines.flatMap((m) => (m.name ? [m.name] : []))} onDone={() => { if (stillHere()) back(); void refreshHub(); }} />;
@@ -880,12 +1185,7 @@ export default function App() {
     if (page === "launchd") return <Launchd d={hub} onChanged={() => void refreshHub()} />;
     switch (place) {
       case "needs":
-        return (
-          <>
-            <HubCallout d={hub} onChanged={() => void refreshHub()} />
-            <NeedsYou items={items} d={hub} status={payload} statusError={error} onOpen={openItem} onRetry={() => { void refresh(); void refreshHub(); }} />
-          </>
-        );
+        return needsStates();
       case "notifications":
         return (
           <>
@@ -970,12 +1270,12 @@ export default function App() {
 
   return (
     <div className={`frame${hubOn ? " mac" : ""}${sidebar ? " with-side" : ""}`}>
-      <div className="sr-only" role="status" aria-live="polite">{moved?.text}</div>
+      <div className="sr-only" role="status" aria-live="polite">{moved?.text && <p key={moved.n}>{moved.text}</p>}</div>
       {sidebar && <Sidebar place={place} marks={marks} onPlace={goPlace} foot={restartButton("btn side-restart")} />}
       <div className="main">
         <PaneBar details={panes && layout === "wide" ? head ?? null : undefined}>
           {(backTo || detailsOpen) && (
-            <button type="button" className="quiet back" aria-label={`Back to ${backName}`} onClick={detailsOpen ? (editing ? closeForm : toList) : back}>
+            <button type="button" className="quiet back" aria-label={`Back to ${backName}`} onClick={detailsOpen && editing ? closeForm : backTo ? back : toList}>
               <BackIcon />
               <span className="ellipsis">{backName}</span>
             </button>
@@ -1008,7 +1308,7 @@ export default function App() {
         </PaneBar>
         <main className={`content${panes ? " flush" : ""}`} id="panel" key={page === "channel" ? `${shownAt}/${chan.name}` : shownAt}>
           {panes ? (
-            accountPanes()
+            needsPanes ? needsView() : accountPanes()
           ) : (
             <div className="column">
               {page && layout === "narrow" && <p className="page-title" aria-hidden="true">{titleOf({ place, page, chan })}</p>}

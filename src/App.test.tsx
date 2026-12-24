@@ -14,6 +14,11 @@ vi.mock("./api", () => ({
   restartAllClaude: vi.fn(),
   onNavigate: vi.fn().mockResolvedValue(() => {}),
   onRequestQuit: vi.fn().mockResolvedValue(() => {}),
+  setNeedsYou: vi.fn(async () => undefined),
+  hubJobAct: vi.fn(async () => null),
+  hubChangeAct: vi.fn(async () => null),
+  hubJobLog: vi.fn(async () => ({ lines: [] })),
+  hubSources: vi.fn(async () => ({ sources: [], rules: {} })),
   logMessage: vi.fn().mockResolvedValue(undefined),
   quitApp: vi.fn().mockResolvedValue(undefined),
   CHANNELS_CHANGED: "lydra:channels-changed",
@@ -30,6 +35,9 @@ vi.mock("./update", async () => ({
 
 import App from "./App";
 import { EditForm } from "./components/JobChange";
+import NeedsDetails from "./components/NeedsDetails";
+import { Jobs } from "./components/HubViews";
+import type { HubData } from "./useHub";
 import * as api from "./api";
 import * as update from "./update";
 import { HOME, NOW, payload, WORK } from "./test/fixtures";
@@ -428,6 +436,58 @@ describe("App", () => {
     fireEvent.click(save);
     await flush();
     expect(api.hubEditJob).toHaveBeenCalledWith(null, "j", { schedule: { at: ["10:00"], weekdays: [] } });
+  });
+
+  it("Approve sends the hash that was on screen, not the newest polled one", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance"] });
+    // Pinned buttons ignore presses for a moment after what they decide appeared.
+    const settle = () => vi.advanceTimersByTime(700);
+    const m = { name: null, url: null, fingerprint: null, state: "online" as const, owner: true };
+    const job = { name: "j", schedule: { every: "1h" }, cmd: ["old"], cwd: null, env: {}, timeoutSecs: 60, state: "pending" as const, createdBy: "agent" };
+    const run = { lastRunAt: null, lastExit: null, nextRunAt: null, interrupted: false };
+    const data = (j: object) => ({ view: { machines: [m] }, jobs: { ".": [j] }, jobErrors: {}, channels: {}, notes: {}, copies: [], seen: {}, adopted: null }) as unknown as HubData;
+    const pending = (cmd: string, specHash: string) => ({ job: { ...job, cmd: [cmd] }, specHash, change: null, running: false, run });
+    const changing = (cmd: string, hash: string) => ({
+      job: { ...job, cmd: ["base"], state: "enabled" as const }, specHash: "s", running: false, run,
+      change: { job: { ...job, state: "enabled" as const, cmd: [cmd] }, hash, created: "2026-12-24T10:00:00Z", addedBy: null },
+    });
+    const props = (type: "approval" | "change", j: object) => ({
+      item: { id: `${type}/./j`, type, place: "jobs" as const, host: null, name: "j", text: "j wants to run" },
+      d: data(j), status: null, fmt: "day" as const, act: null, opening: new Set<string>(), openErrors: {}, otherRunning: () => false,
+      onOpen: () => {}, onShow: () => {}, onMachines: () => {}, onDecide: (_: string, f: () => Promise<unknown>) => void f(),
+    });
+    /** The newer version turns the button off; "Show new version" turns it on for that version. */
+    const review = async (name: string, newer: () => void) => {
+      settle();
+      newer();
+      const button = screen.getByRole("button", { name });
+      expect(button.matches(":disabled, [aria-disabled=true]")).toBe(true);
+      fireEvent.click(button);
+      expect(document.body.textContent).toContain("old");
+      fireEvent.click(screen.getByRole("button", { name: "Show new version" }));
+      // A poll that changes nothing reviewed keeps the button on.
+      newer();
+      settle();
+      fireEvent.click(screen.getByRole("button", { name }));
+      await flush();
+    };
+
+    const approval = render(<NeedsDetails {...props("approval", pending("old", "a"))} />);
+    await review("Approve and enable", () => approval.rerender(<NeedsDetails {...props("approval", pending("new", "b"))} />));
+    expect(api.hubJobAct).toHaveBeenCalledExactlyOnceWith(null, "j", "approve", "b");
+    approval.unmount();
+
+    const change = render(<NeedsDetails {...props("change", changing("old", "c"))} />);
+    await review("Approve change", () => change.rerender(<NeedsDetails {...props("change", changing("new", "d"))} />));
+    expect(api.hubChangeAct).toHaveBeenCalledExactlyOnceWith(null, "j", "approve", "d");
+    change.unmount();
+
+    mocked(api.hubJobAct).mockClear();
+    const jobs = (j: object) => <Jobs d={data(j)} filter={undefined} multi={false} fmt="day" onRefresh={() => {}} onOpenMachines={() => {}} onAddChannel={() => {}} />;
+    const list = render(jobs(pending("old", "a")));
+    await review("Approve and enable", () => list.rerender(jobs(pending("new", "b"))));
+    expect(api.hubJobAct).toHaveBeenCalledExactlyOnceWith(null, "j", "approve", "b");
+    vi.useRealTimers();
   });
 
   it("shows a settings file warning once", async () => {

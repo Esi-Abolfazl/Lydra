@@ -105,6 +105,7 @@ input[role="switch"]:disabled { cursor: default; }
 .list-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--s2) 6px; }
 .list-scroll > :first-child:not(.acct-grid, .skeleton-head) { margin-top: 6px; }
 .list-scroll > * + * { margin-top: var(--s2); }
+.list-scroll > * + :is(.empty, .error) { margin-top: var(--s2); }
 /* The toolbar line over both panes. */
 .bar.split { padding: 0; gap: 0; }
 .bar-list { display: contents; }
@@ -123,7 +124,12 @@ input[role="switch"]:disabled { cursor: default; }
 .pane-list .a-list .lrow { border-radius: 8px; }
 .pane-details { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .pane-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s3) 20px; }
-.pane-scroll:focus-visible { outline-offset: -2px; }
+/* The details' ring goes around their heading: a ring around the whole area reads as a box. */
+.pane-scroll:focus-visible { outline: none; }
+.main:has(.pane-scroll:focus-visible) #pane-title { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.main:not(:has(#pane-title)) .pane-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.pane-note { display: grid; gap: var(--s2); flex: none; max-height: 40%; overflow-y: auto; padding: var(--s2) 20px; border-top: 1px solid var(--line); }
+.pane-note p { margin: 0; overflow-wrap: anywhere; }
 .pin { height: 56px; flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--s2); padding: 0 20px; border-top: 1px solid var(--line); }
 /* A late error comes in above the bar, so the main button stays where it is. */
 .pane-details > .footer { order: 1; }
@@ -191,6 +197,43 @@ input[role="switch"]:disabled { cursor: default; }
 .discard::backdrop { background: rgba(0, 0, 0, 0.35); }
 .discard h2 { margin: 0; font-size: var(--fs-title); }
 .discard p { margin: var(--s1) 0 var(--s3); }
+
+/* Needs You: a row is a list row that may hold one button. */
+.need { min-height: 56px; }
+.need-cell { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+.need-cell > .lrow-ico { color: var(--att); }
+.need > [role="gridcell"] > .btn { flex: none; }
+.need:focus-visible { outline-offset: -2px; }
+.needs-grid .need + .need { margin-top: 2px; }
+.need-go { display: none; color: var(--dim); }
+@media (max-width: 679px) { .need-go { display: inline-flex; } }
+.need[aria-current="true"] .need-go { color: var(--sel-dim); }
+.bar-details .need-head, .pane-head .need-head { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.details .small { font-size: var(--fs-small); }
+.cmd { white-space: pre-wrap; }
+/* One word of a command (CmdText): a block of its own, so it breaks inside only when wider than the line. */
+.w { display: inline-block; max-width: 100%; vertical-align: top; overflow-wrap: anywhere; line-break: auto; }
+.changed { font-weight: 700; text-decoration: underline; }
+.env-change { display: block; }
+.env-change > span { display: block; }
+.kv.diff dd > .btn { display: flex; width: fit-content; margin: 2px 0 var(--s1); font-family: var(--font); }
+/* A command breaks at its spaces first: a word is split only when it cannot fit a line. */
+.details .box .cmd, .details .env-values, .details .kv.diff :is(.was, .now) { overflow-wrap: anywhere; line-break: auto; }
+.details .box > .cmd { padding: var(--s2) 0; }
+.details .box .kv { padding-block: var(--s2); }
+/* Label above value: a command needs the whole width. */
+.details .kv.diff { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.details .kv.diff dd + dt { margin-top: var(--s2); }
+.fact-name { flex: none; }
+.box.facts .env-values { padding-bottom: var(--s2); }
+.box.facts .fact-value.mono { line-break: anywhere; }
+.box.facts .fact-value.mono, .fact-value > .mono { white-space: pre-wrap; }
+.details .run-box { background: var(--group); border: 1px solid var(--line); }
+.details .run-box > span, .details .log { font-size: 11.5px; }
+.show-in { display: inline-flex; align-items: center; gap: 4px; justify-self: start; padding: 2px 0; border: 0; border-radius: 4px; background: transparent; color: var(--text); text-decoration: underline; cursor: pointer; }
+.stale { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); color: var(--warn-text); }
+.stale p { margin: 0; }
+.pin > .btn.aside { flex: none; min-width: 84px; }
 
 /* Task warnings */
 .attention { display: flex; flex-direction: column; gap: var(--s2); }
