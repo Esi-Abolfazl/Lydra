@@ -134,7 +134,7 @@ jobs:
           args: ${{ matrix.args }}
           # The build jobs run in parallel; each one rewriting latest.json races and drops platforms.
           # They upload signatures only, and the publish job writes latest.json once.
-          uploadUpdaterJson: false
+          includeUpdaterJson: false
 
   publish:
     needs: [create-release, build]
