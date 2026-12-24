@@ -84,7 +84,7 @@ const version = (j: HubJob) => `${j.specHash}/${j.change?.hash ?? ""}`;
 const byRows = (o: Origin | null | undefined, createdBy: string): [string, string][] =>
   [["Added by", cap(whoName(o, createdBy))], ...claimsOf(o).map(([k, v]): [string, string] => [k, v ? claimText(v) : "None"])];
 
-/** What the owner reads before deciding. Turning a job off or on changes none of it. */
+/** What the owner reads before deciding. Disabling or enabling a job changes none of it. */
 export const reviewed = ({ job: { state, cmd, cwd, schedule, env, timeoutSecs, addedBy, createdBy }, change }: HubJob) =>
   JSON.stringify([state === "pending", cmd, cwd, schedule, env, timeoutSecs, state === "pending" && byRows(addedBy, createdBy), change?.hash]);
 
@@ -221,7 +221,7 @@ export function ChangeBody({ m, job, change, command }: { m: Machine; job: JobSp
         <Fact name="Requested">{timeText(change.created)}</Fact>
         <Claims o={change.addedBy} />
       </div>
-      {lines.length > 0 && <p className="dim small">{job.state === "disabled" ? "This job is off. Approving the change keeps it off." : "The approved version keeps running until you approve this change."}</p>}
+      {lines.length > 0 && <p className="dim small">{job.state === "disabled" ? "This job is disabled. Approving the change keeps it disabled." : "The approved version keeps running until you approve this change."}</p>}
       {hasClaims(change.addedBy) && <p className="dim small">{CLAIMS_NOTE}</p>}
     </>
   );

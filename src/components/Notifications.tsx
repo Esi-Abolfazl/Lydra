@@ -6,7 +6,7 @@ import { badgeText, dayText, exitText, failedChannels, hostKey, hostLabel, showO
 import type { HubNote, Machine } from "../types";
 import { about, other, unreadOf, type Failure, type HubData } from "../useHub";
 import { FilterChip, HostProblems, OfflineLines, hostsOf, type HostFilter } from "./HubViews";
-import { BellIcon, CheckAllIcon, ChevronRightIcon, CircleCheckIcon, CircleXIcon, MoreIcon, TriangleAlertIcon } from "./icons";
+import { CheckAllIcon, ChevronRightIcon, CircleCheckIcon, CircleXIcon, MoreIcon, TriangleAlertIcon } from "./icons";
 import Menu, { MenuItem } from "./Menu";
 import { useRoving } from "./useRoving";
 import { useSettled } from "./useSettled";
@@ -357,7 +357,7 @@ export function levelOf({ n, failed }: Note) {
   if (n.level === "warning") return { Icon: TriangleAlertIcon, cls: "warn", label: "Warning" };
   if (n.level === "success") return { Icon: CircleCheckIcon, cls: "ok", label: "Success" };
   // Also a level from a newer hub.
-  return { Icon: BellIcon, cls: "", label: "Message" };
+  return { Icon: null, cls: "", label: undefined };
 }
 
 function Row({ x, on, onShow, onBlur }: { x: Note; on: boolean; onShow: (key: string, focus: boolean) => void; onBlur: () => void }) {
@@ -369,7 +369,7 @@ function Row({ x, on, onShow, onBlur }: { x: Note; on: boolean; onShow: (key: st
       <button type="button" className={`lrow note-row${x.unread ? " unread-row" : ""}`} data-row data-row-id={`note/${x.key}`} aria-current={on || undefined}
         onBlur={onBlur} onClick={(e) => onShow(x.key, e.detail === 0)}>
         <span className="note-dot">{x.unread && <span className="dot unread" role="img" aria-label="Unread" />}</span>
-        <span className={`note-ico ${cls}`} role="img" aria-label={label}><Icon /></span>
+        <span className={`note-ico ${cls}`} role={Icon ? "img" : undefined} aria-label={label}>{Icon && <Icon />}</span>
         <span className="lrow-main">
           <span className="note-top">
             <b className="clamp" dir="auto">{noteTitle(n)}</b>

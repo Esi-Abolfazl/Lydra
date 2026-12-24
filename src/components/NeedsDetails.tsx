@@ -245,6 +245,8 @@ export default function NeedsDetails(p: DetailProps) {
   return (
     <Body arming={p.arming} action={primary("Open Accounts", onShow)}>
       <p>{item.text}</p>
+      {/* Claude loads the signed-in account's tasks only, so a task in an old folder cannot be changed there. */}
+      <p className="dim">The details of each account list its scheduled tasks.{item.head !== "Task never runs" && " Change them in Claude."}</p>
     </Body>
   );
 }

@@ -23,6 +23,9 @@ export interface NeedsItem {
 /** A channel failure the owner must fix. Timeouts and 5xx solve themselves. */
 const FIXABLE = /^(no-secret|no-chat|no-url|status:(400|401|403|404))$/;
 
+/** The failed jobs Needs You folds away: all after the first five on screen. */
+export const foldedJobs = (items: NeedsItem[]) => items.filter((i) => i.type === "job").slice(5);
+
 /** The newer of the last test and the last delivery. */
 export const latest = (c: ChannelSummary): ChannelResult | null =>
   [c.lastTest, c.lastDelivery].reduce<ChannelResult | null>((a, b) => (b && (!a || b.at > a.at) ? b : a), null);

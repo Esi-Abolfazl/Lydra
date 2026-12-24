@@ -22,7 +22,7 @@ export function NoteHead({ x, box, onDelete, as: Title = "h2" }: { x: Note; box:
   const busy = box.deleting.has(x.key);
   return (
     <>
-      <span className={`note-ico ${cls}`} role="img" aria-label={label}><Icon /></span>
+      {Icon && <span className={`note-ico ${cls}`} role="img" aria-label={label}><Icon /></span>}
       <Title id="pane-title" className="need-head" dir="auto">{noteTitle(x.n)}</Title>
       <span className="sp-grow" />
       <button type="button" className="icon-btn" aria-label="Mark as read" title={x.unread ? "Mark as read" : "Read"} aria-disabled={!x.unread || undefined}

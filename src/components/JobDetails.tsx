@@ -83,6 +83,8 @@ function HubDetails({ row, m, j, d, fmt, multi, decs, said, onDecide, onEditing,
   const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [menu, setMenu] = useState(false);
+  /** An approved job's claims stay folded until asked for. */
+  const [claims, setClaims] = useState(false);
   const more = useRef<HTMLButtonElement>(null);
   const r = useReviewed(j);
   const wasEditing = useRef(false);
@@ -130,12 +132,12 @@ function HubDetails({ row, m, j, d, fmt, multi, decs, said, onDecide, onEditing,
 
   const runLabel = j.running ? (busy === "stop" ? "Stopping…" : "Stop") : off ? (busy === "enable" ? "Enabling…" : "Enable") : starting || busy === "run" ? "Starting…" : failed ? "Run again" : "Run now";
   const runPress = () => jobAct(j.running ? "stop" : off ? "enable" : "run");
-  // Turning a job on needs the owner; running and stopping it do not.
+  // Enabling a job needs the owner; running and stopping it do not.
   const runOff = away || (off && !!block);
   const runState = `${j.running}/${starting}/${j.job.state}/${failed}`;
   const owner = !!block;
   const addOwner = block && m.state === "online" && !m.owner;
-  const turnOff = !off && !pending && bar("off", busy === "disable" ? "Turning off…" : "Turn off", () => jobAct("disable"), "aside", owner, !!busy);
+  const disable = !off && !pending && bar("off", busy === "disable" ? "Disabling…" : "Disable", () => jobAct("disable"), "aside", owner, !!busy);
   const editBtn = bar("edit", "Edit", edit, "aside", owner, !!busy || r.saving);
 
   const open = addOwner ? bar("machines", "Open machine", onOpenMachines, "primary") : null;
@@ -161,7 +163,7 @@ function HubDetails({ row, m, j, d, fmt, multi, decs, said, onDecide, onEditing,
             onClick={() => setMenu(!menu)}><MoreIcon /></button>
           {menu && (
             <Menu anchor={more} label="More actions" onClose={(back) => { setMenu(false); if (back) more.current?.focus(); }}>
-              {!off && <MenuItem text="Turn off" disabled={!!busy || r.saving} onPick={() => { setMenu(false); more.current?.focus(); jobAct("disable"); }} />}
+              {!off && <MenuItem text="Disable" disabled={!!busy || r.saving} onPick={() => { setMenu(false); more.current?.focus(); jobAct("disable"); }} />}
               {/* The button takes the focus first: the menu item leaves, and the focus would go to the page. */}
               <MenuItem text="Edit" disabled={r.saving} onPick={() => { setMenu(false); more.current?.focus(); edit(); }} />
             </Menu>
@@ -172,18 +174,18 @@ function HubDetails({ row, m, j, d, fmt, multi, decs, said, onDecide, onEditing,
   ) : (
     <>
       {bar("run", runLabel, runPress, "primary", runOff, !!busy || starting)}
-      {turnOff}
+      {disable}
       {editBtn}
     </>
   );
 
   const result = lastResultShort(j);
   const next = j.job.state === "enabled" && j.run.nextRunAt ? ` · next ${nextRunText(j.run.nextRunAt)}` : "";
-  const status = busy === "disable" ? "Turning off…"
+  const status = busy === "disable" ? "Disabling…"
     : j.running ? `Running since ${timeText(j.run.lastRunAt)}`
     : starting ? "Starting…"
     : failed ? `${lastRunText(j)!.text.replace(/^Last run failed/, "Failed")}${next}`
-    : off ? `Off${result ? ` · last run ${result.text}` : ""}`
+    : off ? `Disabled${result ? ` · last run ${result.text}` : ""}`
     : `${result ? `Last run ${result.text}` : "Not run yet"}${next}`;
   const env = Object.keys(spec.env);
   const folder = spec.cwd ? <CmdText text={cmdText([spec.cwd])} /> : "Its own folder";
@@ -244,9 +246,18 @@ function HubDetails({ row, m, j, d, fmt, multi, decs, said, onDecide, onEditing,
             <div className="box facts">
               <Fact name="Added by">{cap(whoName(spec.addedBy, spec.createdBy))}</Fact>
               {spec.changedBy && <Fact name="Last changed by">{cap(whoName(spec.changedBy, "agent"))}</Fact>}
-              <Claims o={spec.addedBy} />
             </div>
-            {hasClaims(spec.addedBy) && <p className="dim small">{CLAIMS_NOTE}</p>}
+            {hasClaims(spec.addedBy) && (
+              <>
+                <button type="button" className="show-in" aria-expanded={claims} onClick={() => { onEngaged(); setClaims(!claims); }}>{claims ? "Hide" : "Show"} what the agent reported</button>
+                {claims && (
+                  <>
+                    <div className="box facts"><Claims o={spec.addedBy} /></div>
+                    <p className="dim small">{CLAIMS_NOTE}</p>
+                  </>
+                )}
+              </>
+            )}
           </>
         )}
         {!addOwner && (

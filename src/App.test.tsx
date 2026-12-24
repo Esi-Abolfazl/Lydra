@@ -105,7 +105,8 @@ async function pressConfirm() {
 }
 
 describe("App", () => {
-  it("shows task warnings in the attention block", async () => {
+  it("shows task warnings in the attention block where there is no Needs You", async () => {
+    mocked(api.getSettings).mockResolvedValue({ ...SETTINGS, os: "windows" });
     mocked(api.getStatus).mockResolvedValue(payload([WORK], { taskWarnings: ["Task Daily is on in Work and Home. It runs twice."] }));
     render(<App />);
     const region = await screen.findByRole("region", { name: "Needs attention" });
@@ -134,6 +135,7 @@ describe("App", () => {
   });
 
   it("puts each account's problem on its own row, and task warnings in the attention block", async () => {
+    mocked(api.getSettings).mockResolvedValue({ ...SETTINGS, os: "windows" });
     const nearly = { ...WORK, limits: [{ ...WORK.limits[0], pct: 90, alert: "hot" as const }], split: null };
     mocked(api.getStatus).mockResolvedValue(
       payload([nearly, { ...HOME, resolved: false }], { taskWarnings: ["Task A is on in Work and Home. It runs twice."] }),
@@ -517,7 +519,7 @@ describe("App", () => {
     vi.useRealTimers();
   });
 
-  it("Approve follows the text on screen: a new one shows from its top, the owner's own Turn off keeps it", async () => {
+  it("Approve follows the text on screen: a new one shows from its top, the owner's own Disable keeps it", async () => {
     vi.useFakeTimers({ toFake: ["Date", "performance"] });
     const m = { name: null, url: null, fingerprint: null, state: "online" as const, owner: true };
     const job = { name: "j", schedule: { every: "1h" }, cmd: ["base"], cwd: null, env: {}, timeoutSecs: 60, state: "enabled" as const, createdBy: "agent" };
@@ -531,7 +533,7 @@ describe("App", () => {
     const approve = () => screen.getByRole("button", { name: "Approve change" });
     mocked(api.hubChangeAct).mockClear();
     const r = render(view(at("enabled", "a", 90, "c")));
-    // Turned off, nothing the owner reads changed: no notice.
+    // Disabled, nothing the owner reads changed: no notice.
     r.rerender(view(at("disabled", "b", 90, "c")));
     expect(screen.queryByRole("button", { name: "Show new version" })).toBeNull();
     expect(approve()).not.toHaveAttribute("aria-disabled");

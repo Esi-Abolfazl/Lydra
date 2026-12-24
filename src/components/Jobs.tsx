@@ -16,7 +16,7 @@ export type Group = JobGroup | "launchd";
 /** `id` is the row ID: `job/<hostKey>/<name>` or `launchd/<label>`. */
 export type JobRow = { id: string; group: Group } & ({ m: Machine; j: HubJob; a?: undefined } | { a: AdoptedJob; m?: undefined; j?: undefined });
 
-const GROUPS: [Group, string][] = [["pending", "Needs approval"], ["running", "Running"], ["scheduled", "Scheduled"], ["off", "Off"], ["launchd", "launchd"]];
+const GROUPS: [Group, string][] = [["pending", "Needs approval"], ["running", "Running"], ["scheduled", "Scheduled"], ["off", "Disabled"], ["launchd", "launchd"]];
 
 /** The rows a filter shows, in the order of the list. */
 export function jobRows(d: HubData, filter: HostFilter): JobRow[] {
@@ -76,7 +76,7 @@ function StopButton({ busy, name, onPress }: { busy: boolean; name: string; onPr
 }
 
 /** What failed, as "{job}: could not approve. {reason}". */
-export const VERB: Record<DecisionKind, string> = { approve: "approve", approveChange: "approve the change", dismiss: "dismiss the change", run: "run", stop: "stop", enable: "enable", disable: "turn off", remove: "remove", start: "start", sync: "sync" };
+export const VERB: Record<DecisionKind, string> = { approve: "approve", approveChange: "approve the change", dismiss: "dismiss the change", run: "run", stop: "stop", enable: "enable", disable: "disable", remove: "remove", start: "start", sync: "sync" };
 
 /** Name, dot, the second line and the next run of a row. */
 function texts(r: JobRow, machine: string | null) {
@@ -91,11 +91,11 @@ function texts(r: JobRow, machine: string | null) {
   const change = j.change && <span className="tag warn">Change waiting</span>;
   const last = result ? <span className={result.state === "failed" ? "hot-text" : ""}>{result.text}</span> : "not run yet";
   const who = j.job.addedBy?.appName;
-  const [dot, label] = r.group === "pending" ? ["warn", "Needs approval"] : r.group === "running" ? ["run", "Running"] : r.group === "off" ? ["off", "Off"]
+  const [dot, label] = r.group === "pending" ? ["warn", "Needs approval"] : r.group === "running" ? ["run", "Running"] : r.group === "off" ? ["off", "Disabled"]
     : failed ? ["hot", "Last run failed"] : result?.state === "ok" ? ["done", "Last run ok"] : ["none", result ? "Last run stopped" : "Not run yet"];
   const sub = r.group === "pending" ? [who ? `Added by ${claimText(who)}` : "Added by an agent", "runs only after approval"]
     : r.group === "running" ? [j.run.lastRunAt && `Started ${timeText(j.run.lastRunAt)}`, change]
-    : r.group === "off" ? ["Off", change, j.change ? "stays off after approval" : last]
+    : r.group === "off" ? ["Disabled", change, j.change ? "stays disabled after approval" : last]
     : [scheduleShort(j.job.schedule), last, change];
   return { name: j.job.name, dot, label, sub: [...sub, machine], next: r.group === "scheduled" && j.run.nextRunAt ? nextRunText(j.run.nextRunAt) : "" };
 }

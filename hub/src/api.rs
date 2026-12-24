@@ -537,7 +537,7 @@ struct ChangeReq {
 }
 
 /// Copies the reviewed change into `job.json`, keeping the job's state. Both the change and
-/// the spec it was made from must still be the ones the owner saw; only Turn off or Enable may
+/// the spec it was made from must still be the ones the owner saw; only Disable or Enable may
 /// have touched the spec since.
 async fn approve_change(State(hub): State<Arc<Hub>>, Path(n): Path<String>, body: Bytes) -> Res {
     let r: ChangeReq = parse(&body)?;

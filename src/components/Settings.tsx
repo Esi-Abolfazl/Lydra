@@ -165,12 +165,22 @@ export default function Settings({ settings, os, syncEnabled, syncActive, loginA
           "openAtLogin",
           !loginAvailable,
         )}
+        <div className="row">
+          <div className="text">
+            <label htmlFor="log-times">Log times</label>
+            <span className="hint">In this computer's time zone.</span>
+          </div>
+          <select id="log-times" value={s.logTimeFormat} onChange={(e) => save("logTimeFormat", { logTimeFormat: e.target.value as LogTimeFormat })}>
+            {LOG_TIMES.map(([v, label]) => (
+              <option key={v} value={v}>{label}</option>
+            ))}
+          </select>
+          {failed("logTimeFormat")}
+        </div>
       </Group>
-      <Group title={os === "macos" ? "Menu bar" : "Tray"}>
+      <Group title={os === "macos" ? "Menu bar and sync" : "Tray and sync"}>
         <TrayIconPicker label={os === "macos" ? "Menu bar icon" : "Tray icon"} value={s.trayIcon} onPick={(v) => save("trayIcon", { trayIcon: v })} />
         {failed("trayIcon")}
-      </Group>
-      <Group title="Sync">
         <div className="row">
           <div className="text">
             <label htmlFor="interval">Sync every</label>
@@ -213,23 +223,8 @@ export default function Settings({ settings, os, syncEnabled, syncActive, loginA
         </div>
         {toggle("updates", "Install updates automatically", "Updates download in the background.", "autoUpdate")}
       </Group>
-      <Group title="Logs">
-        <div className="row">
-          <div className="text">
-            <label htmlFor="log-times">Log times</label>
-            <span className="hint">In this computer's time zone.</span>
-          </div>
-          <select id="log-times" value={s.logTimeFormat} onChange={(e) => save("logTimeFormat", { logTimeFormat: e.target.value as LogTimeFormat })}>
-            {LOG_TIMES.map(([v, label]) => (
-              <option key={v} value={v}>{label}</option>
-            ))}
-          </select>
-          {failed("logTimeFormat")}
-        </div>
-      </Group>
       {onAgents && (
         <section className="settings-group" aria-label="Agents and command line">
-          <h2 className="group-h">Agents</h2>
           <div className="box">
             <button type="button" className="row nav" data-row-id="cli" onClick={onAgents}>
               <span className="text"><span>Agents and command line</span><span className="hint">Install the lydra command and connect agent apps.</span></span>

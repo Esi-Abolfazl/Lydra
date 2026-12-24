@@ -63,7 +63,7 @@ pub struct Change {
     /// The full new spec. Its `state` is ignored: approving keeps the job's state.
     pub job: Job,
     pub added_by: Option<Origin>,
-    /// SHA-256 of the `job.json` it was made from. A later Turn off or Enable keeps it valid.
+    /// SHA-256 of the `job.json` it was made from. A later Disable or Enable keeps it valid.
     pub base_hash: String,
     pub created: String,
 }

@@ -232,6 +232,8 @@ input[role="switch"]:disabled { cursor: default; }
 
 /* Needs You: a row is a list row that may hold one button. */
 .need { min-height: 56px; }
+.need.need-more { min-height: 36px; text-decoration: underline; }
+.need-more .lrow-ico { visibility: hidden; }
 .need-cell { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
 .need-cell > .lrow-ico { color: var(--att); }
 .need > [role="gridcell"] > .btn { flex: none; }
@@ -633,6 +635,11 @@ div.run-log { font-family: var(--font); white-space: normal; }
 @media (max-width: 679px) {
   .bar { gap: 4px; padding-right: 8px; }
   .bar:has([data-notes-menu]) .needs-btn { min-width: calc(2.2em + 24px); padding: 0 8px; }
+  /* Accounts reached by a link: Needs You is its icon and count, so the title stays readable. */
+  .bar:has(.back):has([aria-label="Add account"]) .needs-btn { min-width: 0; padding: 0 8px; }
+  .bar:has(.back):has([aria-label="Add account"]) .needs-btn > svg { display: inline; }
+  .bar:has(.back):has([aria-label="Add account"]) .needs-btn > .ellipsis { display: none; }
+  .bar:has(.back):has([aria-label="Add account"]) h1 { flex: none; }
 }
 
 /* An item that cannot act looks off. */
@@ -715,6 +722,7 @@ input[role="switch"][aria-disabled="true"] { opacity: 0.5; cursor: default; }
 .note-row[aria-current="true"] .note-time { color: var(--sel-dim); }
 .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .note-ico { display: inline-flex; flex: none; color: var(--dim); }
+.note-row .note-ico:empty { width: 16px; }
 .note-row .note-ico { margin-top: 1px; }
 .note-ico.hot { color: var(--hot-text); }
 .note-ico.ok { color: var(--ok); }

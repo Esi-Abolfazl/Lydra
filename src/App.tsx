@@ -11,7 +11,7 @@ import { BackIcon, GearIcon, NeedsYouIcon, PlusIcon } from "./components/icons";
 import { PlaceMenu, placeLabel, PLACES, Sidebar, useLayout, type Marks, type Place } from "./components/Frame";
 import { NeedsList, NeedsStates, pendingReads, type RowAct } from "./components/NeedsYou";
 import { Callout, Empty, Failed, Loading } from "./components/Views";
-import { needsYou, type NeedsItem } from "./needsYou";
+import { foldedJobs, needsYou, type NeedsItem } from "./needsYou";
 import Settings from "./components/Settings";
 import { HubCallout, HostProblems, NoticeFoot, OfflineLines, machineNotices, startHub, type HostFilter } from "./components/HubViews";
 import { Jobs, JobsTools, jobDecs, jobReadErrors, jobRows, jobTarget, launchdTarget, rowName, subjectOf, VERB, type JobRow } from "./components/Jobs";
@@ -60,7 +60,7 @@ interface Entry extends Owned {
 const CHANGE_GONE = "This change is gone.";
 const SUBJECT: Partial<Record<DecisionKind, string>> = { start: "Background hub", sync: "Sync" };
 const SAID: Partial<Record<DecisionKind, string>> = { approve: "Job approved.", approveChange: "Change approved.", dismiss: "Change dismissed.", start: "Starting the background hub.", sync: "Sync finished." };
-const saidOf = (d: Entry) => SAID[d.kind] ?? `${claimText(d.name)} ${({ stop: "stopped", enable: "enabled", disable: "turned off", remove: "removed", run: "started" } as Partial<Record<DecisionKind, string>>)[d.kind]}.`;
+const saidOf = (d: Entry) => SAID[d.kind] ?? `${claimText(d.name)} ${({ stop: "stopped", enable: "enabled", disable: "disabled", remove: "removed", run: "started" } as Partial<Record<DecisionKind, string>>)[d.kind]}.`;
 /** Decided the moment the request succeeds. The others are over only when their item left. */
 const AT_ONCE: ReadonlySet<DecisionKind> = new Set<DecisionKind>(["approve", "approveChange", "dismiss", "stop", "enable", "disable", "remove"]);
 const OF_A_JOB: ReadonlySet<string> = new Set(["approval", "change", "job", "channel", "act"]);
@@ -588,6 +588,7 @@ export default function App() {
     const show = () => {
       if (document.visibilityState !== "visible") return;
       visitOrder.current = [];
+      unfolded.current = false;
       newVisit();
     };
     document.addEventListener("visibilitychange", show);
@@ -598,6 +599,16 @@ export default function App() {
     ...found.filter((i) => !visitOrder.current.includes(i.id)),
   ];
   visitOrder.current = onNeeds ? items.map((i) => i.id) : [];
+  /** The fold of failed jobs: open until the visit ends. A selected item is never behind it. */
+  const unfolded = useRef(false);
+  /** The row Lydra selected and the owner has not taken over. */
+  const autoPick = useRef<string | null>(null);
+  const folded = foldedJobs(items);
+  // Lydra's own pick behind the closed fold gives way (the effect below picks again). The owner's opens it.
+  const behind = folded.some((i) => i.id === needs.selected);
+  const sunk = onNeeds && behind && !unfolded.current && autoPick.current === needs.selected;
+  if (!onNeeds) unfolded.current = false;
+  else if (behind && !sunk) unfolded.current = true;
   const account = payload?.accounts.find((a) => a.id === selected);
   const startId = payload?.accounts.find((a) => a.useNext)?.id ?? (payload ? sectionsOf(payload).order[0] : undefined);
   // A layout effect: a click right after the first paint must not be overwritten.
@@ -847,13 +858,15 @@ export default function App() {
     if (said.length) setMoved({ text: said.join(" "), focus });
 
     const at = items.findIndex((i) => i.id === needs.selected);
-    if (at >= 0) itemAt.current = at;
+    if (sunk) needs.setSelected((autoPick.current = items[0].id));
+    else if (at >= 0) itemAt.current = at;
     else if (needs.selected) {
       // Its own action still runs or is about to be announced.
       if (detailsShown || decs[needs.selected]) return;
       needs.setSelected(null);
+      autoPick.current = null;
       needs.setChosen(false);
-    } else if (onNeeds && !narrow && items.length) needs.setSelected(items[0].id);
+    } else if (onNeeds && !narrow && items.length) needs.setSelected((autoPick.current = items[0].id));
   });
 
   // The menu bar counts and lists them. Not before the first status read, which would show a count of 0.
@@ -905,7 +918,8 @@ export default function App() {
   // A discarded way out also closes the Add account form, which outlives its page.
   const leave = (then: () => void) => (isDirty() ? setAsk(() => () => { closeAdds(); then(); }) : then());
   const select = (id: string) => {
-    if (id === list.selected) return;
+    // Also not Lydra's new pick, focused before this render knows it.
+    if (id === list.selected || (onNeeds && id === autoPick.current)) return;
     const dirty = isDirty();
     // While the question is up the focus stays on the row whose details show, so "Keep editing" returns there.
     if (dirty && list.selected) document.querySelector<HTMLElement>(row(list.selected))?.focus();
@@ -915,6 +929,7 @@ export default function App() {
       list.setSelected(id);
       if (dirty) setMoved({ focus: row(id) });
     });
+    if (onNeeds) autoPick.current = null;
   };
   /** Leaves a form or a question. A changed form asks first. */
   const pressCancel = (cancel: HTMLElement) => {
@@ -941,6 +956,7 @@ export default function App() {
     return () => document.removeEventListener("scroll", keep, true);
   }, []);
   const show = (id: string, focus: boolean) => {
+    if (onNeeds) autoPick.current = null;
     const to = () => {
       closeAdds();
       setPlain(null);
@@ -1045,6 +1061,12 @@ export default function App() {
       const own = lists[listKey(to)];
       // Looked for after the render: the page that leaves has a details pane too.
       if (to.row) returnTo.current = own && !to.page && narrow && own.sel.chosen ? ".pane-details .pane-scroll" : rowSelector(to.row);
+      // The item Back or Forward returns to is the owner's pick, so the fold opens for it.
+      const id = to.place === "needs" && !to.page ? to.row?.slice("needs/".length) : undefined;
+      if (id && found.some((i) => i.id === id)) {
+        autoPick.current = null;
+        needs.setSelected(id);
+      }
     });
   };
   const goPlace = (p: Place) => go({ place: p, page: null, tab: p === "channels" ? lastTab.current : undefined });
@@ -1072,6 +1094,9 @@ export default function App() {
     const keep = (e: Event) => {
       const el = e.target as Element;
       const list = el.closest("ul, [role=grid]");
+      // A control inside a row ("Run again") takes the pick over too, the row itself does not.
+      const inNeeds = historyRef.current.list[historyRef.current.at].place === "needs" && el.closest(".pane-details");
+      if (inNeeds || el.closest('[data-row-id^="needs/"] *')) autoPick.current = null;
       focused.current = { el, list, at: list ? Array.from(list.querySelectorAll("[data-row]")).indexOf(el) : -1, inDetails: !!el.closest(".pane-details, .bar-details") };
     };
     // A click on empty space drops focus on purpose.
@@ -1125,15 +1150,22 @@ export default function App() {
     let next: HTMLElement | null | undefined;
     // The open item's row left: focus stays with its details, a neighbor row would take the selection.
     const own = shownList?.own && (!narrow || shownList.sel.chosen) ? shownList : undefined;
-    if (!navigated && own?.sel.selected && was?.el.getAttribute("data-row-id") === own.rowId(own.sel.selected)) {
+    // A pick that sank behind the fold: the focus goes to Lydra's next one. Elsewhere it would take over.
+    if (!navigated && sunk && was?.el.getAttribute("data-row-id") === `needs/${needs.selected}`) {
+      next = document.querySelector<HTMLElement>(rowSelector(`needs/${autoPick.current}`));
+    } else if (!navigated && own?.sel.selected && was?.el.getAttribute("data-row-id") === own.rowId(own.sel.selected)) {
       next = document.querySelector<HTMLElement>(".pane-details .pane-scroll");
     }
     if (!next && !navigated && was && was.at >= 0) {
       const rows = was.list?.isConnected ? was.list.querySelectorAll<HTMLElement>("[data-row]:not(:disabled)") : undefined;
       // A row that only moved keeps the focus: the one now at its old place would become the selection.
       const id = was.el.getAttribute("data-row-id");
-      next = (id ? document.querySelector<HTMLElement>(rowSelector(id)) : null)
-        ?? rows?.[Math.min(was.at, rows.length - 1)] ?? document.querySelector<HTMLElement>("#panel .empty-state .title");
+      // The "Show more" row's place would select another item: the selected row takes over, else the details.
+      const more = was.el.classList.contains("need-more");
+      const pane = document.querySelector<HTMLElement>(".pane-details .pane-scroll");
+      next = (id ? document.querySelector<HTMLElement>(rowSelector(id)) : more ? was.list?.querySelector<HTMLElement>("[data-row][aria-current]") : null)
+        ?? (more ? (pane?.clientHeight ? pane : null) : rows?.[Math.min(was.at, rows.length - 1)])
+        ?? document.querySelector<HTMLElement>("#panel .empty-state .title");
       rowLeftAt.current = performance.now();
     }
     if (!next && !navigated && was) {
@@ -1388,6 +1420,7 @@ export default function App() {
       }
     }, machineRowId(host));
   const showNeed = (id: string) => {
+    autoPick.current = null;
     needs.setSelected(id);
     needs.setChosen(true);
     setMoved({ focus: narrow ? ".pane-details .pane-scroll" : rowSelector(`needs/${id}`) });
@@ -1431,6 +1464,7 @@ export default function App() {
 
   /** An owner's action on an item or a job. Its entry keeps what runs and why it failed, whatever is selected meanwhile. */
   const decide = async (i: { id: string; type: string; host: string | null; name: string }, kind: DecisionKind, run: () => Promise<unknown>) => {
+    if (autoPick.current === i.id) autoPick.current = null;
     const j = subjectOf(i.id) === "job" ? jobAt(i.host, i.name) : undefined;
     const rows = jobRows(hub, filter);
     const at = rows.findIndex((r) => r.id === `job/${hostKey(i.host)}/${i.name}`);
@@ -1792,7 +1826,6 @@ export default function App() {
                 <Loading label="Reading accounts" rowHeight={73} />
               </>
             )}
-            {hubOn && payload && <AttentionBlock warnings={payload.taskWarnings} />}
           </>
         }
         foot={syncLine || <div className="footer" />}
@@ -1845,7 +1878,14 @@ export default function App() {
       foot={failLine}
       list={
         <>
-          <NeedsList items={items} d={hub} failures={failures} selected={needs.selected} actOf={actOf} onSelect={select} onShow={show} />
+          <NeedsList items={items} folded={unfolded.current ? [] : folded} d={hub} failures={failures} selected={needs.selected} actOf={actOf} onSelect={select} onShow={show}
+            onUnfold={() => {
+              unfolded.current = true;
+              // Before the focus moves, which then finds it selected: not the owner's pick.
+              needs.setSelected((autoPick.current = folded[0].id));
+              newVisit();
+              setMoved({ focus: rowSelector(`needs/${folded[0].id}`) });
+            }} />
           {needsStates()}
           {warnings}
         </>

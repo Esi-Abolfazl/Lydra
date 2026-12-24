@@ -41,6 +41,9 @@ export interface Failure {
 
 interface ListProps {
   items: NeedsItem[];
+  /** The items behind the "Show more" row, which stands where the first of them would. */
+  folded: NeedsItem[];
+  onUnfold: () => void;
   d: HubData;
   failures: Failure[];
   selected: string | null;
@@ -56,13 +59,26 @@ function subOf(i: NeedsItem, d: HubData): string {
   return who ? `${placeLabel(i.place)} · ${who}` : placeLabel(i.place);
 }
 
-export function NeedsList({ items, d, failures, selected, actOf, onSelect, onShow }: ListProps) {
+export function NeedsList({ items, folded, onUnfold, d, failures, selected, actOf, onSelect, onShow }: ListProps) {
   const roving = useRoving<HTMLDivElement>();
-  useRowSlides(roving.ref, items.map((i) => i.id).join("\n"), !!d.view && pendingReads(d).length === 0);
+  const shown = items.filter((i) => !folded.includes(i));
+  // Opening or closing the fold is another view: nothing animates.
+  useRowSlides(roving.ref, shown.map((i) => i.id).join("\n"), !!d.view && pendingReads(d).length === 0, String(folded.length > 0));
   if (!items.length) return null;
   return (
     <div role="grid" className="needs-grid" aria-label="Needs You" ref={roving.ref} onFocus={roving.onFocus} onKeyDown={roving.onGridKeyDown}>
-      {items.map((i, at) => {
+      {items.flatMap((i) => {
+        if (i === folded[0]) return [
+          <div key="more" role="row" className="lrow need need-more" data-row data-slide="more" tabIndex={-1} onClick={onUnfold}
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onUnfold(); } }}>
+            <span role="gridcell" className="need-cell">
+              <span className="lrow-ico" aria-hidden="true"><NeedsYouIcon /></span>
+              Show {folded.length} more failed job{folded.length === 1 ? "" : "s"}
+            </span>
+          </div>,
+        ];
+        if (folded.includes(i)) return [];
+        const at = shown.indexOf(i);
         const act = actOf(i);
         const on = selected === i.id;
         const failure = failures.find((f) => f.id === i.id);

@@ -110,7 +110,7 @@ its own. The one exception is Fable's violet (`--sfab`).
 | 680 to 899px | List and details. The toolbar title is the menu of places |
 | 400 to 679px | One column. Details replace the list, with a named Back button |
 
-A form on the details side has a Back arrow left of its title. In one column the toolbar's Back does this. Both ask before a changed form closes.
+Every form or page that replaces the details has a Back arrow left of its title, never only a Cancel at the bottom: the owner wants to return at once, from the top left. In one column the toolbar's Back does this. Both ask before a changed form closes.
 
 The toolbar is 52px high, the pinned action bar 56px. Spacing steps are 4, 8 and 12px.
 
@@ -168,10 +168,15 @@ The parts live in `src/App.css` and `src/components/`. Use them before you write
 - **One form in the details** (`ChannelDetails.tsx`): a token, a field or the source picker, with its buttons in the pinned bar. Whatever would close a changed one asks the discard question (Escape, Back, another row or place); its Cancel button closes without one, as on the other screens. While it saves, nothing else opens. A token, address or chat ID stays in its input, and shared state holds none of them.
 - **Text that decides** (`cmdText` and `CmdText`): every command, folder, variable name and value shown for a decision goes through both. Argument borders and hidden characters show, right-to-left words keep their order, and a word breaks only when wider than the box.
 - **Decisions** (`JobDecision.tsx`): the reviewed version stays on screen and is what gets sent. A newer one turns Approve and Dismiss off. After "Show new version" the notice names the changed fields and the details show was and now, until the decision or the next version. Needs You and Jobs share these bodies, and `decide` in `App.tsx` runs every job action, so both know what runs and what failed.
+- **Failed jobs** (`NeedsYou.tsx`, `foldedJobs`): after five, one "Show N more failed jobs" row holds the rest until the visit ends. A selected item is never behind it, counts stay whole and opening it animates nothing.
+- **Agent claims**: shown in full where the owner decides. An approved job folds them behind "Show what the agent reported".
+- **Words**: a job is Disabled, and "Disable" and "Enable" change it. A channel's sources use "Turn off" and "Turn back on", settings switches On and Off.
+- **Notification levels** (`levelOf`): failed, warning and success have an icon. A plain message has none; its row keeps the slot so titles line up.
+- **Task warnings**: on macOS they are Needs You items only. Windows and Linux show them above the account list.
 - **Long text** (`Fold` in `Facts.tsx`): a command or a list of names folds with "Show all", never where it is being decided on.
 - **Sheet** (`LaunchdSheet.tsx`): a dialog for a choice list. Each tick saves at once. Ticks are off until this opening has read the list.
 - **Pinned buttons** (`useSettled.ts`): in Needs You, Jobs, Channels, Machines and the account's remove question they ignore presses for 700 ms after what they decide appeared and ignore the second click of a double click. A press counts from where the button went down. One exception: Return in a form somebody typed in submits at once. An ignored press moves no focus, so a button that waits uses `aria-disabled`, not `disabled`. `useStill` does the same for a button in a list that can move. The bar looks faded while it waits, where `Pane`'s `arming` or a later `arm` says so; a first opening looks as usual. It wraps to two rows when larger text does not fit.
-- **Settings** (`Settings.tsx`, `Agents.tsx`): one page with no list. One box per group with hairlines between its rows. A control saves at once; a failure keeps the old value and says why in its row. A result stands where the press was: in the row, or under it.
+- **Settings** (`Settings.tsx`, `Agents.tsx`): one page with no list. One box per group with hairlines between its rows: General, Menu bar (or Tray) and sync, Updates, and the Agents row in a box without a heading. A control saves at once; a failure keeps the old value and says why in its row. A result stands where the press was: in the row, or under it.
 - **Machines** (`Machines.tsx`, `AddMachine.tsx`): list and details. The problem stands at the top, its fix in the bar, and a changed certificate never gets the saffron button. Adding shows the steps in the details; the token stays in its input, and the old fingerprint shows beside the pasted one.
 - **Machine status** (`useHub.ts`): the saved list comes at once, then each machine answers by itself; until then it is "Checking…", never "none".
 - **Keys** (`App.tsx`): Command (Control on Windows and Linux) with the number of a place, `[` and `]` (back, forward), `,` (Settings), F (filter), N (add in Accounts, Channels and Machines), R (refresh), O (Accounts), Control-Command-S (sidebar), Backspace (delete the open notification) and Enter (the main button of the open form, when it stands in the pinned bar). Escape cancels a question, closes a form or goes back.
