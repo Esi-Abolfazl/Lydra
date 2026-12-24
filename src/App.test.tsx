@@ -18,10 +18,11 @@ vi.mock("./api", () => ({
   hubJobAct: vi.fn(async () => null),
   hubChangeAct: vi.fn(async () => null),
   hubJobLog: vi.fn(async () => ({ lines: [] })),
-  hubSources: vi.fn(async () => ({ sources: [], rules: {} })),
+  hubSources: vi.fn(async () => []),
+  hubChannels: vi.fn(async () => ({ channels: [], kinds: [] })),
+  hubPutChannel: vi.fn(async () => null),
   logMessage: vi.fn().mockResolvedValue(undefined),
   quitApp: vi.fn().mockResolvedValue(undefined),
-  CHANNELS_CHANGED: "lydra:channels-changed",
   hubEditJob: vi.fn(async () => null),
   hubMachines: vi.fn().mockRejectedValue("No hub in this test."),
   hubHistory: vi.fn(async () => []),
@@ -88,6 +89,9 @@ beforeEach(() => {
   mocked(update.restartToUpdate).mockClear();
 });
 afterEach(() => vi.useRealTimers());
+
+/** The channel and source parts of the hub data, unread. */
+const noChannels = { sources: {}, sourceErrors: {}, channelErrors: {}, ops: {}, io: { readSources: async () => {}, dropKey: () => {} } };
 
 describe("App", () => {
   it("shows task warnings in the attention block", async () => {
@@ -449,7 +453,7 @@ describe("App", () => {
     const m = { name: null, url: null, fingerprint: null, state: "online" as const, owner: true };
     const job = { name: "j", schedule: { every: "1h" }, cmd: ["old"], cwd: null, env: {}, timeoutSecs: 60, state: "pending" as const, createdBy: "agent" };
     const run = { lastRunAt: null, lastExit: null, nextRunAt: null, interrupted: false };
-    const data = (j: object) => ({ view: { machines: [m] }, jobs: { ".": [j] }, jobErrors: {}, channels: {}, notes: {}, copies: [], seen: {}, adopted: null }) as unknown as HubData;
+    const data = (j: object) => ({ view: { machines: [m] }, jobs: { ".": [j] }, jobErrors: {}, channels: {}, notes: {}, copies: [], seen: {}, adopted: null, ...noChannels }) as unknown as HubData;
     const pending = (cmd: string, specHash: string) => ({ job: { ...job, cmd: [cmd] }, specHash, change: null, running: false, run });
     const changing = (cmd: string, hash: string) => ({
       job: { ...job, cmd: ["base"], state: "enabled" as const }, specHash: "s", running: false, run,
@@ -503,7 +507,7 @@ describe("App", () => {
       job: { ...job, state }, specHash, running: false, run: { lastRunAt: null, lastExit: null, nextRunAt: null, interrupted: false },
       change: { job: { ...job, timeoutSecs }, hash, created: "2026-12-24T10:00:00Z", addedBy: null },
     });
-    const view = (j: object) => <JobDetails id="job/./j" d={{ view: { machines: [m] }, jobs: { ".": [j] }, jobErrors: {}, channels: {}, notes: {}, copies: [], seen: {}, adopted: null } as unknown as HubData}
+    const view = (j: object) => <JobDetails id="job/./j" d={{ view: { machines: [m] }, jobs: { ".": [j] }, jobErrors: {}, channels: {}, notes: {}, copies: [], seen: {}, adopted: null, ...noChannels } as unknown as HubData}
       fmt="day" multi={false} decs={{}} onDecide={(_, __, f) => void f()} leave={(then) => then()}
       onEditing={() => {}} onEngaged={() => {}} onSaved={() => {}} onChoose={() => {}} onOpenMachines={() => {}} onAddChannel={() => {}} onNotifications={() => {}} />;
     const approve = () => screen.getByRole("button", { name: "Approve change" });
@@ -540,6 +544,29 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show new version" }));
     expect(screen.getByText(/^Changed:/)).toHaveTextContent("Changed: Command");
     vi.useRealTimers();
+  });
+
+  it("a lost answer to Add never makes a second channel", async () => {
+    mocked(api.hubMachines).mockResolvedValue({ daemon: "enabled", lastRead: {}, machines: [{ name: null, url: null, fingerprint: null, state: "online", owner: true }] });
+    const channels: object[] = [];
+    mocked(api.hubChannels).mockImplementation(async () => ({ channels: [...channels], kinds: ["webhook"] }));
+    mocked(api.hubPutChannel).mockImplementation(async (_host: null, name: string) => {
+      channels.push({ name, kind: "webhook", url: "https://hooks.example/a", default: "all", level: "all", secret: false, lastTest: null, lastDelivery: null, storedFor: [] });
+      throw "The machine did not answer in time.";
+    });
+    render(<App />);
+    await flush();
+    fireEvent.keyDown(window, { key: "6", metaKey: true });
+    await flush();
+    fireEvent.keyDown(window, { key: "n", metaKey: true });
+    fireEvent.change(await screen.findByLabelText("Address"), { target: { value: "https://hooks.example/a" } });
+    // The pinned bar ignores presses for 700 ms after it appeared.
+    await new Promise((r) => setTimeout(r, 750));
+    fireEvent.click(screen.getAllByRole("button", { name: "Add channel" }).at(-1)!);
+    await waitFor(() => expect(document.querySelector(".pane-note")).toHaveTextContent("did not answer, but webhook is there"));
+    expect(api.hubPutChannel).toHaveBeenCalledTimes(1);
+    expect(api.hubPutChannel).toHaveBeenCalledWith(null, "webhook", expect.objectContaining({ expect: "new" }));
+    expect(screen.queryByLabelText("Name")).toBeNull();
   });
 
   it("shows a settings file warning once", async () => {

@@ -1,4 +1,4 @@
-// Settings pages of the hub: Machines (and Add a machine), Channels, Command line.
+// Settings pages of the hub: Machines (and Add a machine), Command line.
 import { useEffect, useState } from "react";
 import * as api from "../api";
 import { groupFp, hostKey, hostLabel, machineLine, sameFp } from "../hub";
@@ -8,14 +8,10 @@ import { Failed, Loading } from "./Views";
 import { passDirty, useDirty } from "./Discard";
 import { ChevronRightIcon } from "./icons";
 
-export type SetupPage = "add-machine" | "channel" | "add-channel" | "sources" | "cli";
+export type SetupPage = "add-machine" | "cli";
 
 export const PAGE_TITLES: Record<SetupPage, string> = {
   "add-machine": "Add a machine",
-  // The open channel's own name replaces this title.
-  channel: "Channel",
-  "add-channel": "Add a channel",
-  sources: "Sources",
   cli: "Command line and agents",
 };
 

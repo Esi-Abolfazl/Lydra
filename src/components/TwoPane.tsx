@@ -30,7 +30,9 @@ export function Pane({ children, action, note, arm, arming, version }: {
     <>
       <div ref={scroll} className="pane-scroll" tabIndex={-1} role="region" aria-labelledby="pane-title" aria-label="Details">{children}</div>
       {note && <div className="pane-note">{note}</div>}
-      {action && <div className="pin" data-arming={look.on ? (look.n % 2 ? "a" : "b") : undefined} onAnimationEnd={() => setLook((l) => ({ ...l, on: false }))} onClickCapture={guard}>{action}</div>}
+      {action && <div className="pin" data-arming={look.on ? (look.n % 2 ? "a" : "b") : undefined} onAnimationEnd={() => setLook((l) => ({ ...l, on: false }))} onClickCapture={guard}
+        // An ignored press moves no focus either.
+        onMouseDownCapture={guard}>{action}</div>}
     </>
   );
 }

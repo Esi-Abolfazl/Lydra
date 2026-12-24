@@ -34,15 +34,16 @@ export function NoteHead({ x, box, onDelete }: { x: Note; box: Notes; onDelete: 
 }
 
 /** Where it went, one row per channel: the outcome and why the channel was picked or skipped. */
-function DeliveredTo({ n, m, chans, onChangeWhere }: { n: HubNote; m: Machine; chans: ChannelSummary[] | null; onChangeWhere: (rule: string, host: string | null) => void }) {
+function DeliveredTo({ n, m, chans, mine, onChangeWhere }: { n: HubNote; m: Machine; chans: ChannelSummary[] | null; /** This Mac's, for the kinds of what it relayed. */ mine?: ChannelSummary[]; onChangeWhere: (rule: string, host: string | null) => void }) {
   // A notification from another machine: what this Mac's channels did, then that machine's own channels.
   const sets = [...(n.relayed ? [{ by: n.relayed, chans: null, where: hostLabel(null) }] : []), { by: n, chans, where: n.relayed ? hostLabel(m.name) : null }];
   const rows = sets.flatMap(({ by, chans, where }) =>
     Object.entries(by.delivered).filter(([k]) => k !== "fallback").map(([k, v]) => {
       const c = chans?.find((x) => x.name === k);
+      const kind = (where === hostLabel(null) ? mine : chans)?.find((x) => x.name === k)?.kind;
       const why = v.startsWith("skipped:level") ? skipReason(v) : by.routed?.[k] === "on" ? "on for this source" : by.routed?.[k] === "default" ? (c ? lcFirst(REACH_TEXT[c.default]) : "default") : null;
-      return { id: `${where}/${k}`, name: chans && !c ? `${k} (removed)` : k, v, why, where };
-    }).concat(by.delivered.fallback ? [by.delivered.fallback].map((fb) => ({ id: `${where}/fallback`, name: fb.slice(0, fb.indexOf(":")), v: fb.slice(fb.indexOf(":") + 1), why: "fallback", where })) : []));
+      return { id: `${where}/${k}`, name: chans && !c ? `${k} (removed)` : k, v, kind, why, where };
+    }).concat(by.delivered.fallback ? [by.delivered.fallback].map((fb) => ({ id: `${where}/fallback`, name: fb.slice(0, fb.indexOf(":")), v: fb.slice(fb.indexOf(":") + 1), kind: chans?.find((x) => x.name === fb.slice(0, fb.indexOf(":")))?.kind, why: "fallback", where })) : []));
   const rule = n.relayed?.rule ?? n.rule ?? n.source;
   return (
     <section aria-label="Delivered to">
@@ -51,7 +52,7 @@ function DeliveredTo({ n, m, chans, onChangeWhere }: { n: HubNote; m: Machine; c
         <div className="box facts">
           {rows.map((r) => (
             <Fact key={r.id} name={r.name}>
-              <span className={r.v.startsWith("error:") ? "hot-text" : ""}>{outcomeText(r.v)}</span>
+              <span className={r.v.startsWith("error:") ? "hot-text" : ""}>{outcomeText(r.v, r.kind)}</span>
               {r.why && ` · ${r.why}`}
               {r.where && ` · from ${r.where === "This Mac" ? "this Mac" : r.where}`}
             </Fact>
@@ -129,7 +130,7 @@ export default function NoteDetails({ x, d, box, onJob, onReview, onChangeWhere 
             <div className="box"><p className="mono cmd"><CmdText text={claimText(n.open_path)} /></p></div>
           </section>
         )}
-        <DeliveredTo n={n} m={m} chans={d.channels[k] ?? null} onChangeWhere={onChangeWhere} />
+        <DeliveredTo n={n} m={m} chans={d.channels[k] ?? null} mine={d.channels["."]} onChangeWhere={onChangeWhere} />
         <section aria-label="Details">
           <h3>Details</h3>
           <div className="box facts">

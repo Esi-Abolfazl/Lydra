@@ -1,4 +1,4 @@
-import { useRef, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type MouseEvent } from "react";
 
 /** How long after something appeared or moved a press is taken as meant for what stood there before. */
 export const ARM_MS = 700;
@@ -17,4 +17,23 @@ export function useSettled(key: string) {
     if (e.detail <= 1) began.current = now;
     return began.current >= at.current.t && now - at.current.t >= ARM_MS;
   };
+}
+
+/** `useSettled` for a button in a list: a press is ignored for a moment after the button moved, whatever moved it. */
+export function useStill<T extends HTMLElement = HTMLButtonElement>() {
+  const ref = useRef<T>(null);
+  // Where it stands: a row, a callout or a failed line above it moves it. A row's slide is a transform and counts as neither.
+  const [at, setAt] = useState(0);
+  // A window resize moves it without a render of the list.
+  const [, measure] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+  useLayoutEffect(() => {
+    let y = 0;
+    for (let e: HTMLElement | null = ref.current; e; e = e.offsetParent as HTMLElement | null) y += e.offsetTop;
+    setAt(y);
+  });
+  return [ref, useSettled(String(at))] as const;
 }

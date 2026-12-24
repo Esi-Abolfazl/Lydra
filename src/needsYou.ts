@@ -70,7 +70,7 @@ export function needsYou(s: {
     }),
   );
   for (const { host, c, r } of newestFirst(bad, (x) => x.r.at))
-    add("channel", "channels", host, c.name, `${c.name}: ${errorText(r.error)}${on(host)}`);
+    add("channel", "channels", host, c.name, `${c.name}: ${errorText(r.error, c.kind)}${on(host)}`);
 
   const why = { pin: "the certificate changed", refused: "the token was refused", mismatch: "lydrad runs another API version" };
   for (const m of machines)

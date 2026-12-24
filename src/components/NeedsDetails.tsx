@@ -7,7 +7,7 @@ import { latest, type NeedsItem } from "../needsYou";
 import type { AccountStatus, HubJob, LogTimeFormat, Machine, StatusPayload } from "../types";
 import type { HubData } from "../useHub";
 import { OpenButton, SIGN_IN_NOTE } from "./Accounts";
-import { errorText } from "./ChannelParts";
+import { failOf } from "./ChannelParts";
 import { ownerBlock } from "./HubViews";
 import { Command, Fact } from "./Facts";
 import { ChevronRightIcon } from "./icons";
@@ -190,13 +190,15 @@ export default function NeedsDetails(p: DetailProps) {
   if (item.type === "channel") {
     const c = d.channels[k]?.find((x) => x.name === item.name);
     const r = c && latest(c);
+    const failed = failOf(r?.error ?? null, c?.kind);
     return (
       <Body arming={p.arming} action={primary("Fix", onShow)}>
         <div className="box facts">
           <Fact name="Machine">{hostLabel(item.host)}</Fact>
-          <Fact name="Reason">{errorText(r?.error ?? null)}</Fact>
+          <Fact name="Reason">{failed.text}</Fact>
           <Fact name="Time">{timeText(r?.at ?? null)}</Fact>
         </div>
+        {failed.hint && <p>{failed.hint}</p>}
       </Body>
     );
   }

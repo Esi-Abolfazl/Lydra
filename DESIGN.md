@@ -149,7 +149,7 @@ motion set them to zero there, so new motion that uses the tokens follows rules 
 
 The parts live in `src/App.css` and `src/components/`. Use them before you write a new one.
 
-- **Buttons** (`.btn`, `.primary`, `.quiet`, `.danger`, `.icon-btn`): 26px high, 32px in the pinned bar. A
+- **Buttons** (`.btn`, `.primary`, `.quiet`, `.danger`, `.icon-btn`): at least 26px high (32px in the pinned bar), growing with larger text, as selects do. A
   destructive button has red text and a red edge, never a red fill.
 - **Navigation** (`Frame.tsx`): the sidebar and the menu of places.
 - **List** (`.lrow`, `useRoving.ts`): one Tab stop. Up, Down, Home and End move. The selected row has
@@ -157,14 +157,20 @@ The parts live in `src/App.css` and `src/components/`. Use them before you write
 - **Two panes** (`TwoPane.tsx`): list (with an optional top that stays and a foot), details and the pinned bar (`Pane`). `PaneBar`
   runs the toolbar line over both: the list's part, then the open item's head.
 - **Fact rows** (`.box.facts`, `.fact`, `Facts.tsx`): a name on the left, its value and action on the right. A long name wraps and takes at most half. `Facts.tsx` also holds an agent's claims, the command box and a run's output.
-- **List filters** (`Notifications.tsx`): segments, a text field and a removable chip for each other filter, above the scrolled list. Day headings stick.
+- **List filters** (`Notifications.tsx`, `ChanTop` in `Channels.tsx`): segments, a text field and a removable chip for each other filter, above the scrolled list. Day and machine headings stick.
+- **Healthy is quiet** (Channels): no green dot and dim second lines. A failure is the only mark: an icon and red words. This Mac has no heading; other machines do.
+- **Saving at once** (`ChannelIo` in `useHub.ts`): a switch, radio or menu shows the new value while it saves, writes of one machine arrive in order, and a failure puts the value back and says why. State is kept by machine and name, so a late answer lands where it belongs. A save that worked is the state until a read succeeds.
+- **Who tells a failure** (`useHub.ts`): what started the write shows it while it is mounted. Once it is gone, it goes to the line under the Channels, Sources and Jobs lists, never to speech alone: one entry per thing, the newest with "and 1 more", until Dismiss or a save of the same thing that works. A plain line there ("phone removed.") never replaces a failure and goes at the next action.
+- **One form in the details** (`ChannelDetails.tsx`): a token, a field or the source picker, with its buttons in the pinned bar. Whatever would close a changed one asks the discard question (Escape, Back, another row or place); its Cancel button closes without one, as on the other screens. While it saves, nothing else opens. A token, address or chat ID stays in its input, and shared state holds none of them.
 - **Text that decides** (`cmdText` and `CmdText`): every command, folder, variable name and value shown for a decision goes through both. Argument borders and hidden characters show, right-to-left words keep their order, and a word breaks only when wider than the box.
 - **Decisions** (`JobDecision.tsx`): the reviewed version stays on screen and is what gets sent. A newer one turns Approve and Dismiss off. After "Show new version" the notice names the changed fields and the details show was and now, until the decision or the next version. Needs You and Jobs share these bodies, and `decide` in `App.tsx` runs every job action, so both know what runs and what failed.
 - **Long text** (`Fold` in `Facts.tsx`): a command or a list of names folds with "Show all", never where it is being decided on.
 - **Sheet** (`LaunchdSheet.tsx`): a dialog for a choice list. Each tick saves at once. Ticks are off until this opening has read the list.
-- **Pinned buttons** (`useSettled.ts`): in Needs You and Jobs they ignore presses for 700 ms after what they decide appeared, and ignore the second click of a double click. Nothing changes on screen. The bar wraps to two rows when larger text does not fit.
+- **Pinned buttons** (`useSettled.ts`): in Needs You, Jobs and Channels they ignore presses for 700 ms after what they decide appeared and ignore the second click of a double click. An ignored press moves no focus, so a button that waits uses `aria-disabled`, not `disabled`. `useStill` does the same for a button in a list that can move. Nothing changes on screen. The bar wraps to two rows when larger text does not fit.
+- **Keys** (`App.tsx`): Command (Control on Windows and Linux) with the number of a place, `[` and `]` (back, forward), `,` (Settings), F (filter), N (add), R and O (Accounts), Backspace (delete the open notification) and Enter (the main button of the open form, when it stands in the pinned bar). Escape cancels a question, closes a form or goes back.
+- **Held keys and double clicks** (`App.tsx`, the whole window): a repeated Enter does nothing (a new line in a text area still repeats), nor does a repeated Space outside a text field. The second click of a double click that lands on something else does nothing.
 - **Late messages** (`Pane`'s `note`): an error or a changed request sits between the scroll area and the pinned bar, so no button moves.
-  An error about a list's row or a whole list goes to a footer line under the list, outside its scroll (`ErrorLine`: Accounts, `NotesStrip`: Notifications), so no row moves.
+  An error about a list's row or a whole list goes to a footer line under the list, outside its scroll (`ErrorLine`: Accounts, Channels and Jobs, `NotesStrip`: Notifications), so no row moves.
 - **Focus and scroll**: a focus move in Notifications, by key or script, ends with the row fully in view. The list holds what you read only when its rows change. Each list keeps its own scroll offset.
 - **Menu** (`Menu.tsx`): the only popover. A click outside only closes it. With `dialog` it holds form fields.
 - **Views** (`Views.tsx`): warning, error with a retry, empty and loading.

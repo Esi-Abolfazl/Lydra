@@ -22,7 +22,11 @@ import { ARM_MS } from "./components/useSettled";
 import { nudge } from "./components/motion";
 import NoteDetails, { NoteHead } from "./components/NoteDetails";
 import Sessions, { useStops } from "./components/Sessions";
-import { AddChannel, ChannelDetail, Channels, NO_SEL, ownerHosts, SourcesPage, type ChanSel } from "./components/Channels";
+import AddChannel from "./components/AddChannel";
+import ChannelDetails from "./components/ChannelDetails";
+import { ChanTop, ChannelList, Dotted, NO_OWNER, SourceList, channelRowId, channelRows, parseRow, sourceRowId, sourceRows, usable, type ChanTab } from "./components/Channels";
+import SourceDetails from "./components/SourceDetails";
+import { KIND_LABEL } from "./components/ChannelParts";
 import { AddMachine, CliButtonsAlone, CommandLine, HubMenu, Machines, PAGE_TITLES, type SetupPage } from "./components/HubSetup";
 import { shownName } from "./format";
 import { badgeText, claimText, exitText, hostKey, hostLabel, nextRunText } from "./hub";
@@ -62,7 +66,11 @@ const AT_ONCE: ReadonlySet<DecisionKind> = new Set<DecisionKind>(["approve", "ap
 const OF_A_JOB: ReadonlySet<string> = new Set(["approval", "change", "job", "channel", "act"]);
 
 /** A page under a place. Its details replace the list, and Back returns to it. */
-type Nav = { place: Place; page: SetupPage | null; row?: string; chan?: ChanSel; /** A cross link: Back returns to the origin. */ link?: boolean };
+type Nav = { place: Place; page: SetupPage | null; row?: string; /** The Sources view of Channels. */ tab?: "sources"; /** A cross link: Back returns to the origin. */ link?: boolean };
+
+/** Sources is a second list under the Channels place. */
+type ListKey = Place | "sources";
+const listKey = (n: Nav): ListKey => (n.place === "channels" && n.tab ? "sources" : n.place);
 
 /** What a list beside details keeps. `chosen`: the user picked it, so one column shows its details. */
 function useSelection() {
@@ -136,17 +144,39 @@ export default function App() {
   const notes = useSelection();
   /** The job beside its list, by row ID. */
   const jobsSel = useSelection();
+  /** The channel and the source beside their lists, by row ID. */
+  const chanSel = useSelection();
+  const srcSel = useSelection();
+  const [chanQ, setChanQ] = useState("");
+  const [srcQ, setSrcQ] = useState("");
+  /** The Add channel form, which takes the place of the details. */
+  const [addChan, setAddChan] = useState<{ host: string | null | undefined; n: number; /** Opened by a link: Cancel steps back. */ link: boolean } | null>(null);
+  const addChanNow = useRef(addChan);
+  addChanNow.current = addChan;
+  const addChanN = useRef(0);
+  /** The channel added here last: its details say so. */
+  const [newChan, setNewChan] = useState<{ id: string; lost: boolean } | null>(null);
+  /** A plain line under the Channels and Sources lists. It goes at the next action; a failure stands in front of it. */
+  const [plain, setPlain] = useState<string | null>(null);
+  /** The view of Channels shown last. */
+  const lastTab = useRef<"sources" | undefined>(undefined);
   const [sheet, setSheet] = useState(false);
   /** What the last decision about the open job did. `at`: the job's run and state then; another one ends the line. */
   const [jobSaid, setJobSaid] = useState<{ id: string; text: string; at: string; first?: string } | null>(null);
   /** The line under the list after a job was removed. */
   const [removedJob, setRemovedJob] = useState<string | null>(null);
   /** The places with a list beside details. `own`: the open item keeps the focus with its details. */
-  const lists: Partial<Record<Place, { sel: ReturnType<typeof useSelection>; rowId: (id: string) => string; own?: boolean }>> = {
+  const lists: Partial<Record<ListKey, { sel: ReturnType<typeof useSelection>; rowId: (id: string) => string; own?: boolean }>> = {
     accounts: { sel: accounts, rowId: (id) => id },
     needs: { sel: needs, rowId: (id) => `needs/${id}`, own: true },
     notifications: { sel: notes, rowId: (id) => `note/${id}`, own: true },
     jobs: { sel: jobsSel, rowId: (id) => id, own: true },
+    channels: { sel: chanSel, rowId: (id) => id, own: true },
+    sources: { sel: srcSel, rowId: (id) => id, own: true },
+  };
+  const closeAdds = () => {
+    setAdding(false);
+    setAddChan(null);
   };
   /** The owner's actions on Needs You items, by item ID. The details and the rows read them. */
   const [decs, setDecs] = useState<Record<string, Entry>>({});
@@ -504,7 +534,7 @@ export default function App() {
   // The hub shows on macOS only: lydrad and its login agent exist there (Windows and Linux builds hide it).
   // Until the settings answer, or if they never do, the user agent says which OS this is.
   const hubOn = settings ? settings.os === "macos" : /Mac/.test(navigator.userAgent);
-  const { data: hub, refresh: refreshHub, readHost, readAdopted, forget, drop } = useHub(hubOn);
+  const { data: hub, fails, dismiss, refresh: refreshHub, readHost, readAdopted, forget, drop } = useHub(hubOn, history.list[history.at].place === "channels");
   const machines = hub.view?.machines ?? [];
   const multi = machines.length > 1;
   const say = useCallback((text: string) => setMoved({ text }), [setMoved]);
@@ -536,7 +566,9 @@ export default function App() {
   const narrow = layout === "narrow";
   const onNotes = place === "notifications" && !page;
   /** The list beside details on screen, and its row selectors. */
-  const shownList = page ? undefined : lists[place];
+  const tab: ChanTab = here.tab ?? "channels";
+  const onChans = place === "channels" && !page;
+  const shownList = page ? undefined : lists[listKey(here)];
   const list = (shownList ?? lists.accounts!).sel;
   const row = (id: string) => rowSelector((shownList ?? lists.accounts!).rowId(id));
   const onJobs = place === "jobs" && !page;
@@ -547,7 +579,41 @@ export default function App() {
   // A filter that leaves no row, once its machine was read: the list takes the whole width.
   const noneHere = filter !== undefined && !!hub.view && !editing && jobRows(hub, filter).length === 0 && !hub.jobErrors[hostKey(filter)]
     && machines.every((m) => m.name !== filter || (m.state !== "online" && m.state !== "mismatch") || !!hub.jobs[hostKey(m.name)]);
-  const detailsOpen = narrow && !!shownList && !(onJobs && (noJobs || noneHere)) &&(shownList.sel.chosen || (onAccounts && adding));
+  const chans = onChans ? channelRows(hub, filter, chanQ, chanSel.selected) : [];
+  const srcs = onChans ? sourceRows(hub, filter, srcQ, srcSel.selected) : [];
+  const allRead = !!hub.view && machines.every((m) => !usable(m) || (!!hub.channels[hostKey(m.name)] && !!hub.sources[hostKey(m.name)]) || !!hub.channelErrors[hostKey(m.name)] || !!hub.sourceErrors[hostKey(m.name)]);
+  /** Channels are set through an owner token: with none online and nothing kept, one message has the whole width. */
+  const noOwner = !!hub.view && !addChan && !machines.some(usable) && Object.keys(hub.channels).length === 0;
+  const noChans = tab === "channels" && !!hub.view && !addChan && machines.length === 1 && hub.channels[hostKey(null)]?.length === 0 && !hub.channelErrors[hostKey(null)];
+  const chanPanes = onChans && !noOwner && !noChans;
+  const detailsOpen = narrow && !!shownList && !(onJobs && (noJobs || noneHere)) && !(onChans && !chanPanes) && (shownList.sel.chosen || (onAccounts && adding) || (onChans && !!addChan));
+
+  // A removed or filtered-out machine takes its selection; beside its list the first row shows.
+  useLayoutEffect(() => {
+    if (!hub.view) return;
+    for (const sel of [chanSel, srcSel]) {
+      if (!sel.selected) continue;
+      const { k } = parseRow(sel.selected);
+      if (!machines.some((m) => hostKey(m.name) === k) || (filter !== undefined && hostKey(filter) !== k)) {
+        sel.setSelected(null);
+        sel.setChosen(false);
+      }
+    }
+    if (!onChans || narrow || addChan || !allRead) return;
+    const [sel, rows] = tab === "channels" ? [chanSel, chans] : [srcSel, srcs];
+    if (!sel.selected && rows.length) sel.setSelected(rows[0].id);
+  });
+  useEffect(() => {
+    if (onChans) return;
+    setAddChan(null);
+  }, [onChans]);
+  useEffect(() => {
+    if (place === "channels") lastTab.current = here.tab;
+  }, [place, here.tab]);
+  // An error that was left behind is not shown again.
+  const openRow = shownList?.sel.selected;
+  useEffect(() => hub.io.settle(), [place, tab, openRow]);
+  useEffect(() => setPlain(null), [place, tab]);
 
   /** The note whose details are on screen. */
   const openNote = onNotes && (!narrow || notes.chosen) ? notes.selected : null;
@@ -770,15 +836,14 @@ export default function App() {
   }, [watched, readHost, readAdopted]);
 
   /** What a finished action finds on screen. */
-  const view = useRef({ selected, adding, onAccounts: false, onNotes: false, note: null as string | null });
-  view.current = { selected, adding, onAccounts: onAccounts && !page, onNotes, note: notes.selected };
+  const view = useRef({ selected, adding, onAccounts: false, onNotes: false, note: null as string | null, channel: null as string | null });
+  view.current = { selected, adding, onAccounts: onAccounts && !page, onNotes, note: notes.selected, channel: onChans ? chanSel.selected : null };
 
-  const chan = here.chan ?? NO_SEL;
   // The tray listener keeps the first render's `go`.
   const historyRef = useRef(history);
   historyRef.current = history;
   // A discarded way out also closes the Add account form, which outlives its page.
-  const leave = (then: () => void) => (isDirty() ? setAsk(() => () => { setAdding(false); then(); }) : then());
+  const leave = (then: () => void) => (isDirty() ? setAsk(() => () => { closeAdds(); then(); }) : then());
   const stillHere = () => historyRef.current.list[historyRef.current.at] === here;
 
   const select = (id: string) => {
@@ -787,7 +852,8 @@ export default function App() {
     // While the question is up the focus stays on the row whose details show, so "Keep editing" returns there.
     if (dirty && list.selected) document.querySelector<HTMLElement>(row(list.selected))?.focus();
     leave(() => {
-      setAdding(false);
+      closeAdds();
+      setPlain(null);
       list.setSelected(id);
       if (dirty) setMoved({ focus: row(id) });
     });
@@ -799,7 +865,7 @@ export default function App() {
   };
   const closeForm = () => {
     // Disabled while a save runs.
-    const cancel = document.querySelector<HTMLElement>('.pane-details [data-cancel="form"]:not(:disabled)');
+    const cancel = document.querySelector<HTMLElement>('.pane-details [data-cancel="form"]:not(:disabled, [aria-disabled="true"])');
     if (cancel) pressCancel(cancel);
   };
   const scroller = () => document.querySelector<HTMLElement>(".list-scroll");
@@ -816,7 +882,8 @@ export default function App() {
   }, []);
   const show = (id: string, focus: boolean) => {
     const to = () => {
-      setAdding(false);
+      closeAdds();
+      setPlain(null);
       list.setSelected(id);
       list.setChosen(true);
       // In one column the list hides, so focus always follows.
@@ -824,7 +891,7 @@ export default function App() {
       if (narrow && !detailsOpen) nudge(1, ".pane-details");
     };
     // The open one again drops no draft, so it asks nothing.
-    if (id === list.selected && !adding) to();
+    if (id === list.selected && !adding && !addChan) to();
     else leave(to);
   };
   const startAdd = () => {
@@ -841,7 +908,7 @@ export default function App() {
   const toList = () =>
     leave(() => {
       setVisit((v) => v + 1);
-      setAdding(false);
+      closeAdds();
       list.setChosen(false);
       if (list.selected) setMoved({ focus: row(list.selected) });
       nudge(-1, ".pane-list");
@@ -866,14 +933,14 @@ export default function App() {
   const pressed = useRef<Element | null>(null);
   /** `then` runs once the way is clear, also when the page already shows. `from` is the row Back returns to. */
   const go = (next: Nav, then?: () => void, from?: string) => {
-    const same = (cur: Nav) => cur.place === next.place && cur.page === next.page && (!next.chan || next.chan === cur.chan);
+    const same = (cur: Nav) => cur.place === next.place && cur.page === next.page && cur.tab === next.tab;
     if (same(historyRef.current.list[historyRef.current.at])) return then?.();
     const row = from ?? (pressed.current ?? document.activeElement)?.closest<HTMLElement>("[data-row-id]")?.dataset.rowId;
     leave(() => {
       setHistory((h) => {
         const cur = h.list[h.at];
         if (same(cur)) return h;
-        const list = [...h.list.slice(0, h.at), { ...cur, row }, { ...next, chan: next.chan ?? cur.chan }];
+        const list = [...h.list.slice(0, h.at), { ...cur, row }, next];
         return { list, at: list.length - 1 };
       });
       then?.();
@@ -907,13 +974,13 @@ export default function App() {
         at: Math.max(0, Math.min(h.list.length - 1, h.at + by)),
       }));
       // In one column an open item's row is hidden behind its details.
-      const own = lists[to.place];
+      const own = lists[listKey(to)];
       // Looked for after the render: the page that leaves has a details pane too.
       if (to.row) returnTo.current = own && !to.page && narrow && own.sel.chosen ? ".pane-details .pane-scroll" : rowSelector(to.row);
     });
   };
-  const goPlace = (p: Place) => go({ place: p, page: null });
-  const goPage = (p: Place, sub: SetupPage, sel?: ChanSel, from?: string) => go({ place: p, page: sub, chan: sel }, undefined, from);
+  const goPlace = (p: Place) => go({ place: p, page: null, tab: p === "channels" ? lastTab.current : undefined });
+  const goPage = (p: Place, sub: SetupPage) => go({ place: p, page: sub });
 
   // Back goes to where a cross link came from, else to the place's list.
   const previous = history.list[history.at - 1];
@@ -924,9 +991,9 @@ export default function App() {
   const back = () => {
     if (!backTo) return;
     if (backTo === previous) return step(-1);
-    leave(() => replace({ ...backTo, chan: backTo.chan ?? here.chan }));
+    leave(() => replace(backTo));
   };
-  const titleOf = (n: Nav) => (n.page === "channel" && n.chan?.name ? n.chan.name : n.page ? PAGE_TITLES[n.page] : placeLabel(n.place));
+  const titleOf = (n: Nav) => (n.page ? PAGE_TITLES[n.page] : placeLabel(n.place));
 
   // Focus never stays on the page body after a move, a resize or a row that left.
   const focused = useRef<{ el: Element; list: Element | null; at: number; inDetails: boolean } | null>(null);
@@ -1015,7 +1082,7 @@ export default function App() {
   /** A link from an item to the same thing in its place. */
   const openItem = (i: NeedsItem) => {
     const from = `needs/${i.id}`;
-    if (i.place === "channels") return go({ place: "channels", page: "channel", chan: { ...NO_SEL, host: i.host, name: i.name } }, undefined, from);
+    if (i.place === "channels") return go({ place: "channels", page: null, link: true }, () => showChannel(i.host, i.name), from);
     go({ place: i.place, page: null, link: true }, () => {
       // A link to an item outside the machine filter clears it.
       if (i.place === "jobs") {
@@ -1043,11 +1110,116 @@ export default function App() {
     if (h === undefined || !openJob || hostKey(h) === (openJob.startsWith("job/") ? openJob.split("/")[1] : ".")) setFilter(h);
     else leave(() => setFilter(h));
   };
-  const showNotes = (host: string | null, name: string) =>
+  /** A link to an item outside the machine filter clears it. */
+  const unfilter = (host: string | null) => setFilter((f) => (f === undefined || f === host ? f : undefined));
+  const showNotes = (host: string | null, source: string, from: string) =>
     go({ place: "notifications", page: null, link: true }, () => {
-      setFilter((f) => (f === undefined || f === host ? f : undefined));
-      noteBox.setFilter({ seg: "all", text: "", source: `job.${name}` });
-    }, openJob!);
+      unfilter(host);
+      noteBox.setFilter({ seg: "all", text: "", source });
+      // The list it opens has nothing old beside it.
+      notes.setSelected(null);
+      notes.setChosen(false);
+    }, from);
+  const showRow = (sel: ReturnType<typeof useSelection>, id: string) => {
+    sel.setSelected(id);
+    sel.setChosen(true);
+    // In one column the page that leaves has a details pane too: after the render. A row may still be loading.
+    if (narrow) setMoved({ focus: ".pane-details .pane-scroll" });
+    else focusWhenThere(rowSelector(id));
+  };
+  const showChannel = (host: string | null, name: string) => {
+    unfilter(host);
+    setChanQ("");
+    showRow(chanSel, channelRowId(host, name));
+  };
+  const showSource = (host: string | null, source: string) => {
+    unfilter(host);
+    setSrcQ("");
+    showRow(srcSel, sourceRowId(host, source));
+  };
+  const toSource = (host: string | null, source: string, from: string) => go({ place: "channels", page: null, tab: "sources", link: true }, () => showSource(host, source), from);
+  const showNote = (key: string, from: string) =>
+    go({ place: "notifications", page: null, link: true }, () => {
+      setFilter(undefined);
+      noteBox.setFilter({ seg: "all", text: "", source: null });
+      showRow(notes, key);
+      setMoved({ focus: narrow ? ".pane-details .pane-scroll" : rowSelector(`note/${key}`) });
+    }, from);
+  const openAddChan = (host: string | null | undefined, link: boolean) => {
+    setNewChan(null);
+    setPlain(null);
+    setAddChan({ host, n: ++addChanN.current, link });
+    nudge(1, narrow ? ".pane-details" : ".pane-form");
+  };
+  const startAddChan = () => {
+    // With no machine to add to and nothing kept, the list already says why.
+    if (addChan || noOwner) return;
+    const on = machines.find((m) => m.name === filter && usable(m));
+    leave(() => openAddChan(on?.name, false));
+  };
+  /** "Add a channel" elsewhere: the form opens in Channels, and Back returns. */
+  const addChannelFor = (host: string | null, from?: string) => {
+    if (onChans && tab === "channels") return leave(() => openAddChan(host, false));
+    go({ place: "channels", page: null, link: true }, () => openAddChan(host, true), from);
+  };
+  const cancelAddChan = () => {
+    const link = addChan?.link;
+    setAddChan(null);
+    if (link && previous) return step(-1);
+    nudge(-1, narrow ? ".pane-list" : ".pane-details");
+    setMoved({ focus: "[data-add-channel]" });
+  };
+  const addedChan = (n: number, host: string | null, name: string, lost: boolean) => {
+    const text = lost ? `The machine did not answer, but ${name} is there. Send a test to check it.` : `${name} added. Send a test to check it.`;
+    // The owner who moved on keeps their place.
+    setPlain(null);
+    if (addChanNow.current?.n !== n) {
+      if (lost) setPlain(text);
+      return setMoved({ text });
+    }
+    setAddChan(null);
+    unfilter(host);
+    setChanQ("");
+    const id = channelRowId(host, name);
+    setNewChan({ id, lost });
+    chanSel.setSelected(id);
+    chanSel.setChosen(true);
+    setMoved({ focus: ".pin [data-send-test]", text });
+  };
+  const removeChan = async (host: string | null, name: string, here: { readonly current: boolean }) => {
+    const id = channelRowId(host, name);
+    const ids = channelRows(hub, filter, chanQ).map((r) => r.id);
+    const at = ids.indexOf(id);
+    const next = ids[at + 1] ?? ids[at - 1];
+    const start = acts.current;
+    try {
+      await hub.io.remove(host, name, here);
+    } catch {
+      return;
+    }
+    const text = `${claimText(name)} removed.`;
+    setPlain(text);
+    if (view.current.channel !== id) return setMoved({ text });
+    chanSel.setSelected(next ?? null);
+    chanSel.setChosen(false);
+    const still = acts.current === start || noFocus();
+    setMoved({ text, focus: still ? (next ? rowSelector(next) : "[data-add-channel]") : undefined });
+  };
+  const setTab = (t: ChanTab) => {
+    const asks = isDirty();
+    leave(() => {
+      closeAdds();
+      replace({ ...here, tab: t === "sources" ? "sources" : undefined });
+      // The question left the focus behind.
+      if (asks) setMoved({ focus: ".segments [aria-pressed=true]" });
+    });
+  };
+  /** A choice that hides the open item closes its form, which asks first. */
+  const setChanHost = (h: HostFilter) => {
+    const open = shownList?.sel.selected;
+    if (h === undefined || !open || parseRow(open).k === hostKey(h)) setFilter(h);
+    else leave(() => setFilter(h));
+  };
   const showNeed = (id: string) => {
     needs.setSelected(id);
     needs.setChosen(true);
@@ -1056,11 +1228,11 @@ export default function App() {
   /** An approval notice leads to its item. Its message names the job (hub/src/api.rs). */
   const waitingFor = (x: Note) => items.find((i) => (i.type === "approval" || i.type === "change") && i.host === x.m.name && x.n.message.includes(` ${i.name}. Open Jobs`));
   const review = (x: Note, id: string) => go({ place: "needs", page: null, link: true }, () => showNeed(id), `note/${x.key}`);
-  const showJob = (x: Note, host: string | null, name: string) =>
+  const showJob = (host: string | null, name: string, from: string) =>
     go({ place: "jobs", page: null, link: true }, () => {
-      setFilter((f) => (f === undefined || f === host ? f : undefined));
+      unfilter(host);
       chooseJob(`job/${hostKey(host)}/${name}`);
-    }, `note/${x.key}`);
+    }, from);
   const showAccount = (id: string, from: string) =>
     go({ place: "accounts", page: null, link: true }, () => {
       setSelected(id);
@@ -1178,8 +1350,11 @@ export default function App() {
       // The Accounts shortcuts, never while a field has the focus.
       const k = onAccounts && !document.activeElement?.closest("input, textarea, select") ? e.key.toLowerCase() : "";
       const asking = !!panel && !!open(panel, "confirm");
-      if (n) goPlace(n[0]);
-      else if (e.key === "f" && onNotes) document.querySelector<HTMLElement>(".note-filter")?.focus();
+      // The main button of the open form, when it stands in the pinned bar.
+      const main = e.key === "Enter" && panel ? open(panel, "form")?.closest(".pin")?.querySelector<HTMLElement>(".btn.primary") : null;
+      if (main) main.click();
+      else if (n) goPlace(n[0]);
+      else if (e.key === "f" && (onNotes || chanPanes)) document.querySelector<HTMLElement>(".note-filter")?.focus();
       else if (e.key === ",") goPlace("settings");
       // The open note, from its details. A row handles its own.
       else if (e.key === "Backspace" && e.metaKey && note && document.activeElement?.closest(".pane-details, .bar-details") && !document.activeElement.closest("input, textarea, select")) deleteKey(note, e.repeat);
@@ -1187,6 +1362,7 @@ export default function App() {
       else if (e.key === "]") step(1);
       else if (k === "r") refreshAll();
       else if (k === "n" && !asking && payload && !payload.error) startAdd();
+      else if (e.key.toLowerCase() === "n" && onChans && tab === "channels" && !asking) startAddChan();
       else if (k === "o" && !asking && !adding && account) void onOpen(account.id);
       else return;
       e.preventDefault();
@@ -1200,7 +1376,7 @@ export default function App() {
     for (let el = document.activeElement; el && panel?.contains(el) && !cancel; el = el.parentElement) cancel = within(el);
     cancel ??= panel ? within(panel) : undefined;
     // A save that runs cannot be cancelled.
-    if (cancel?.matches(":disabled")) return;
+    if (cancel?.matches(':disabled, [aria-disabled="true"]')) return;
     if (cancel) pressCancel(cancel);
     else if (detailsOpen && !backTo) toList();
     else if (backTo) back();
@@ -1208,6 +1384,38 @@ export default function App() {
     else return;
     e.preventDefault();
   };
+  // Held keys and second clicks act on what has just taken the first one's place.
+  useEffect(() => {
+    const field = (el: Element) => el.matches('textarea, [contenteditable], input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [role="switch"])');
+    const held = (e: KeyboardEvent) => {
+      if (!e.repeat || (e.key !== "Enter" && e.key !== " ")) return;
+      const el = e.target as Element;
+      // A new line in a text area, and spaces in a field, still repeat.
+      if (e.key === " " ? field(el) : el.matches("textarea") && !e.metaKey && !e.ctrlKey) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    // The second click of a double click that lands elsewhere was not aimed there: the first one moved the page.
+    let first: Element | null = null;
+    const again = (e: MouseEvent) => {
+      const el = e.target as Element;
+      const at = el.closest("button, a, label, input, select, textarea, summary") ?? el;
+      if (e.detail <= 1) {
+        if (e.type === "mousedown") first = at;
+      } else if (first && at !== first) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    };
+    window.addEventListener("keydown", held, true);
+    window.addEventListener("mousedown", again, true);
+    window.addEventListener("click", again, true);
+    return () => {
+      window.removeEventListener("keydown", held, true);
+      window.removeEventListener("mousedown", again, true);
+      window.removeEventListener("click", again, true);
+    };
+  }, []);
   const keys = useRef(onKey);
   keys.current = onKey;
   useEffect(() => {
@@ -1279,16 +1487,26 @@ export default function App() {
     && machines.every((m) => (m.state !== "online" && m.state !== "mismatch") || !!hub.notes[hostKey(m.name)]);
   const notesPanes = onNotes && !noNotes;
   const jobsPanes = onJobs && !noJobs && !noneHere;
-  const panes = accountsPanes || needsPanes || notesPanes || jobsPanes;
-  const backName = detailsOpen && editing && onJobs ? jobName : detailsOpen && editing && account ? shownName(account) : backTo ? titleOf(backTo) : placeLabel(shownList ? place : "accounts");
+  const panes = accountsPanes || needsPanes || notesPanes || jobsPanes || chanPanes;
+  const backName = detailsOpen && editing && onJobs ? jobName : detailsOpen && editing && account ? shownName(account) : backTo ? (backTo.tab ? "Sources" : titleOf(backTo)) : onChans && tab === "sources" ? "Sources" : placeLabel(shownList ? place : "accounts");
+  const openChan = chanSel.selected ? parseRow(chanSel.selected) : null;
+  const openSrc = srcSel.selected ? parseRow(srcSel.selected) : null;
+  const openChanKind = openChan && hub.channels[openChan.k]?.find((c) => c.name === openChan.name)?.kind;
   const syncFailed = syncError ?? (payload?.syncActive && payload.sync && !payload.sync.ok ? payload.syncLine : null);
   // In one column the toolbar's Back does this.
-  const formBack = (adding || editing) && !narrow && (
+  const formBack = (adding || editing || addChan) && !narrow && (
     <button type="button" className="icon-btn form-back" aria-label="Back" title="Back" onClick={closeForm}>
       <BackIcon />
     </button>
   );
-  const head = onNotes ? note && <NoteHead x={note} box={noteBox} onDelete={(x) => void deleteNote(x)} />
+  const head = onChans && tab === "sources" ? openSrc && <h2 id="pane-title" className="need-head mono"><Dotted id={openSrc.name} /></h2>
+    : onChans ? (addChan ? <>{formBack}<h2 id="pane-title">Add a channel</h2></> : openChan && (
+      <>
+        <h2 id="pane-title" className="need-head">{claimText(openChan.name)}</h2>
+        {openChanKind && <span className="tag host">{KIND_LABEL[openChanKind]}</span>}
+      </>
+    ))
+    : onNotes ? note && <NoteHead x={note} box={noteBox} onDelete={(x) => void deleteNote(x)} />
     : onNeeds ? item && <h2 id="pane-title" className="need-head">{headOf(item)}</h2>
     : onJobs ? openJob && (
       <>
@@ -1451,9 +1669,9 @@ export default function App() {
           {detailsOpen && noteStrip}
           {layout !== "wide" && head && <div className="pane-head">{head}</div>}
           {note && (!narrow || notes.chosen) ? (
-            <NoteDetails key={note.key} x={note} d={hub} box={noteBox} onJob={(host, name) => showJob(note, host, name)}
+            <NoteDetails key={note.key} x={note} d={hub} box={noteBox} onJob={(host, name) => showJob(host, name, `note/${note.key}`)}
               onReview={waitingFor(note) ? () => review(note, waitingFor(note)!.id) : null}
-              onChangeWhere={(source, host) => goPage("channels", "sources", { ...NO_SEL, host, filter: source }, `note/${note.key}`)} />
+              onChangeWhere={(source, host) => toSource(host, source, `note/${note.key}`)} />
           ) : (
             <div className="empty-state"><p className="dim">Select a notification</p></div>
           )}
@@ -1481,11 +1699,12 @@ export default function App() {
           {jobsList()}
         </>
       }
-      foot={<div className="footer">{removedJob && <span className="line">{removedJob}</span>}</div>}
+      foot={failLine || <div className="footer">{removedJob && <span className="line">{removedJob}</span>}</div>}
       details={
         // In one column the details mount when opened, so what is reviewed is what was opened.
         openJob && (!narrow || jobsSel.chosen) && (
           <>
+            {detailsOpen && failLine}
             {layout !== "wide" && head && <div className="pane-head">{head}</div>}
             <JobDetails key={`${openJob}/${visit}`} id={openJob} d={hub} fmt={settings?.settings.logTimeFormat ?? "day"} multi={multi} decs={decs}
               said={jobSaid?.id === openJob && jobSaid.at === saidAt(jobRow) ? `${jobSaid.text}${jobSaid.first ? ` First run ${nextRunText(jobSaid.first)}.` : ""}` : undefined} onDecide={(t, kind, run) => void decide(t, kind, run)}
@@ -1498,20 +1717,74 @@ export default function App() {
                 return readHost(jobRow?.m?.name ?? null);
               }}
               onChoose={() => setSheet(true)}
-              onOpenMachines={() => goPlace("machines")} onNotifications={showNotes}
-              onAddChannel={(host) => goPage("channels", "add-channel", { ...NO_SEL, host }, openJob)} />
+              onOpenMachines={() => goPlace("machines")} onNotifications={(host, name) => showNotes(host, `job.${name}`, openJob)}
+              onAddChannel={(host) => addChannelFor(host, openJob)} />
           </>
         )
       }
     />
   );
 
+  const openMachine = (host: string | null) =>
+    go({ place: "machines", page: null, link: true }, () => focusWhenThere(rowSelector(`machine/${hostKey(host)}`)), `open/${hostKey(host)}`);
+  const chanTop = () => <ChanTop d={hub} filter={filter} tab={tab} onTab={setTab} q={tab === "channels" ? chanQ : srcQ} onQ={tab === "channels" ? setChanQ : setSrcQ} onHost={setChanHost} />;
+
+  /** The newest failure of a write that nothing else shows any more. */
+  const failLine = fails[0] && <ErrorLine id={fails[0].n!} text={fails.length > 1 ? `${fails[0].text} (and ${fails.length - 1} more)` : fails[0].text} onDismiss={dismiss} />;
+  const chanFoot = failLine || <div className="footer">{plain && <span className="line">{plain}</span>}</div>;
+
+  const channelsView = () => {
+    const list = {
+      d: hub, filter, onSelect: select, onShow: show, onRetry: (host: string | null) => void hub.io.readSources(host), onOpenMachine: openMachine,
+    };
+    const open = tab === "channels" ? openChan : openSrc;
+    const shown = !narrow || shownList?.sel.chosen;
+    return (
+      <TwoPane
+        open={detailsOpen}
+        label={addChan || !open ? undefined : `${claimText(open.name)} details`}
+        top={chanTop()}
+        foot={chanFoot}
+        list={
+          <>
+            {warnings}
+            <HubCallout d={hub} onChanged={() => void refreshHub()} />
+            <HubReadError d={hub} onRetry={() => void refreshHub()} />
+            {tab === "channels"
+              ? <ChannelList {...list} q={chanQ} onQ={setChanQ} selected={addChan ? null : chanSel.selected} onAdd={startAddChan} />
+              : <SourceList {...list} q={srcQ} onQ={setSrcQ} selected={srcSel.selected} />}
+          </>
+        }
+        details={
+          <>
+            {/* In one column the list's line is hidden with the list. */}
+            {detailsOpen && (fails.length > 0 || plain) && chanFoot}
+            {layout !== "wide" && head && <div className="pane-head">{head}</div>}
+            {addChan ? (
+              <AddChannel key={addChan.n} d={hub} start={addChan.host} onOpenMachines={() => goPlace("machines")} onCancel={() => passDirty(cancelAddChan)} onDone={(host, name, lost) => addedChan(addChan.n, host, name, lost)} />
+            ) : open && shown && (tab === "channels" ? (
+              <ChannelDetails key={`${chanSel.selected}/${visit}`} d={hub} host={open.host} name={open.name} added={newChan?.id === chanSel.selected ? (newChan!.lost ? "lost" : "added") : null} leave={leave} say={say}
+                onEngaged={() => { setPlain(null); chanSel.setChosen(true); }} onRemove={(host, name, here) => void removeChan(host, name, here)}
+                onSource={(host, source) => toSource(host, source, chanSel.selected!)} onNote={(key) => showNote(key, chanSel.selected!)} />
+            ) : (
+              <SourceDetails key={`${srcSel.selected}/${visit}`} d={hub} host={open.host} source={open.name} say={say}
+                onEngaged={() => { setPlain(null); srcSel.setChosen(true); }} onGone={() => {
+                  const ids = srcs.map((r) => r.id).filter((x) => x !== srcSel.selected);
+                  srcSel.setSelected((!narrow && ids[0]) || null);
+                  srcSel.setChosen(false);
+                  setMoved({ focus: !narrow && ids[0] ? rowSelector(ids[0]) : ".segments [aria-pressed=true]" });
+                }} onAdd={(host) => addChannelFor(host, srcSel.selected!)}
+                onJob={(host, name) => showJob(host, name, srcSel.selected!)} onNotes={(host, source) => showNotes(host, source, srcSel.selected!)} />
+            ))}
+          </>
+        }
+      />
+    );
+  };
+
   const content = () => {
     // A save or a remove can end after the user has gone elsewhere: it moves only a page still shown.
     if (page === "add-machine") return <AddMachine names={machines.flatMap((m) => (m.name ? [m.name] : []))} onDone={() => { if (stillHere()) back(); void refreshHub(); }} />;
-    if (page === "channel" && chan.name) return <ChannelDetail d={hub} sel={chan} onBack={() => { if (stillHere()) passDirty(back); }} />;
-    if (page === "add-channel") return <AddChannel d={hub} sel={chan} onCancel={() => passDirty(back)} onCreated={(name) => { if (stillHere()) replace({ place: "channels", page: "channel", chan: { ...chan, name, test: true } }); }} />;
-    if (page === "sources") return <SourcesPage d={hub} sel={chan} onAdd={() => goPage("channels", "add-channel")} />;
     if (page === "cli") return <CommandLine />;
     switch (place) {
       case "needs":
@@ -1545,16 +1818,25 @@ export default function App() {
         );
       case "sessions":
         return <Sessions d={hub} box={stops} accounts={payload?.accounts ?? []} onAccount={showAccount} onRetry={() => void refreshHub()} />;
-      case "channels": {
-        // The kept machine may have gone offline or been removed since.
-        const sel = ownerHosts(hub).some((m) => m.name === chan.host) ? chan : { ...chan, host: undefined };
+      case "channels":
         return (
-          <Channels d={hub} sel={sel} onSel={(next) => replace({ ...here, chan: next })}
-            onOpen={(name) => goPage("channels", "channel", { ...sel, name, test: false })}
-            onSources={() => goPage("channels", "sources", { ...sel, filter: "" })}
-            onAdd={() => goPage("channels", "add-channel", sel)} />
+          <>
+            <HubCallout d={hub} onChanged={() => void refreshHub()} />
+            {noOwner ? (
+              <Callout acts={<button type="button" className="btn" onClick={() => goPlace("machines")}>Open machines</button>}>
+                {NO_OWNER}
+              </Callout>
+            ) : (
+              <>
+                {chanTop()}
+                <div className="empty-state">
+                  <p className="title" tabIndex={-1}>No channels. Notifications are kept in history only.</p>
+                  <button type="button" className="btn primary" data-add-channel onClick={startAddChan}>Add channel</button>
+                </div>
+              </>
+            )}
+          </>
         );
-      }
       case "machines":
         return (
           <>
@@ -1616,7 +1898,7 @@ export default function App() {
       <div className="main">
         <PaneBar details={panes && layout === "wide" ? head ?? null : undefined}>
           {(backTo || detailsOpen) && (
-            <button type="button" className="quiet back" aria-label={`Back to ${backName}`} onClick={detailsOpen && editing ? closeForm : backTo ? back : toList}>
+            <button type="button" className="quiet back" aria-label={`Back to ${backName}`} onClick={detailsOpen && (editing || addChan) ? closeForm : backTo ? back : toList}>
               <BackIcon />
               <span className="ellipsis">{backName}</span>
             </button>
@@ -1624,7 +1906,7 @@ export default function App() {
           {detailsOpen ? null : !backTo && hubOn && !sidebar ? (
             <h1 tabIndex={-1}><PlaceMenu key={place} place={place} marks={marks} onPlace={goPlace} restart={restart} restarting={restarting} /></h1>
           ) : (
-            <h1 className="ellipsis" tabIndex={-1} title={titleOf({ place, page, chan })}>{titleOf({ place, page, chan })}</h1>
+            <h1 className="ellipsis" tabIndex={-1} title={titleOf({ place, page })}>{titleOf({ place, page })}</h1>
           )}
           <span className="sp-grow" />
           {hubOn && !sidebar && place !== "needs" && (
@@ -1641,6 +1923,12 @@ export default function App() {
           )}
           {notesPanes && !detailsOpen && <NotesTools box={noteBox} wide={sidebar} machines={machines} host={filter} onHost={setFilter} />}
           {onJobs && !detailsOpen && <JobsTools machines={machines} host={filter} onHost={setJobHost} onChoose={() => setSheet(true)} />}
+          {onChans && !detailsOpen && tab === "channels" && !noOwner && (
+            <button type="button" className="icon-btn" data-add-channel aria-label="Add channel" title="Add channel (⌘N)" onClick={startAddChan}>
+              <PlusIcon />
+            </button>
+          )}
+          {chanPanes && !detailsOpen && machines.length > 1 && <JobsTools machines={machines} host={filter} onHost={setChanHost} />}
           {onAccounts && !detailsOpen && <AccountsMenu onRefresh={refreshAll} onRestartAll={hubOn ? onAskRestart : undefined} restarting={restartingAll} />}
           {!hubOn && onAccounts && !detailsOpen && (
             <button type="button" className="icon-btn" aria-label="Settings" title="Settings" onClick={() => goPlace("settings")}>
@@ -1648,12 +1936,12 @@ export default function App() {
             </button>
           )}
         </PaneBar>
-        <main className={`content${panes ? " flush" : ""}`} id="panel" key={page === "channel" ? `${shownAt}/${chan.name}` : shownAt}>
+        <main className={`content${panes ? " flush" : ""}`} id="panel" key={shownAt}>
           {panes ? (
-            jobsPanes ? jobsView() : notesPanes ? notesView() : needsPanes ? needsView() : accountPanes()
+            chanPanes ? channelsView() : jobsPanes ? jobsView() : notesPanes ? notesView() : needsPanes ? needsView() : accountPanes()
           ) : (
             <div className="column">
-              {page && layout === "narrow" && <p className="page-title" aria-hidden="true">{titleOf({ place, page, chan })}</p>}
+              {page && layout === "narrow" && <p className="page-title" aria-hidden="true">{titleOf({ place, page })}</p>}
               {warnings}
               {content()}
             </div>

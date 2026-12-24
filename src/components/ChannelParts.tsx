@@ -1,10 +1,11 @@
-// Pieces the channel pages and the job and notification rows share: texts, the notifications block and data loading.
+// What the channel views, job details and notifications share: texts and a job's notifications block.
 import { useDirty } from "./Discard";
+import { useShown } from "./Views";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { sourceOf, type HubData } from "../useHub";
 import type { DependencyList, ReactNode } from "react";
-import * as api from "../api";
-import { timeText } from "../hub";
-import type { ChannelKind, ChannelLevel, ChannelReach, ChannelsView, HubSource } from "../types";
+import { hostKey } from "../hub";
+import type { ChannelKind, ChannelLevel, ChannelReach, HubSource } from "../types";
 
 export const Sub = ({ parts }: { parts: ReactNode[] }) => (
   <div className="a-sub">
@@ -32,47 +33,44 @@ const FIXED_ERRORS: Record<string, string> = {
   unsupported: "Desktop banners need macOS",
 };
 
-/** A delivery error kind from lydrad as a plain line. Unknown kinds show as they are. */
-export function errorText(kind: string | null): string {
-  if (!kind) return "Delivery failed";
-  const st = /^status:(\d+)$/.exec(kind);
-  if (st) {
-    const c = Number(st[1]);
-    if (c === 401 || c === 403) return `Token rejected (${c})`;
-    if (c === 400 || c === 404) return `Chat or address not found (${c})`;
-    return `The service answered ${c}`;
-  }
-  return FIXED_ERRORS[kind] ?? "Delivery failed";
+export interface Failed {
+  text: string;
+  /** What to replace or edit, the first one the main button. */
+  fix?: "secret" | "field";
+  /** A failure only the other side can end: what to do there. "Send test" stays the main button. */
+  hint?: string;
 }
 
-/** The channels and the sources of one machine. A newer load wins, so a slow old read never overwrites fresh data. */
-export function useChannelData(host: string | null, enabled = true, key?: string) {
-  const [view, setView] = useState<ChannelsView | null>(null);
-  const [sources, setSources] = useState<HubSource[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const latest = useRef(0);
-  const reload = useCallback(async () => {
-    const mine = ++latest.current;
-    try {
-      const [v, s] = await Promise.all([api.hubChannels(host), api.hubSources(host, key)]);
-      if (mine !== latest.current) return;
-      setView(v);
-      setSources(s);
-      setError(null);
-    } catch (e) {
-      if (mine === latest.current) setError(String(e));
-    }
-  }, [host, key]);
-  // Another machine or key drops what was read. Going away and back keeps it, so an open picker keeps its ticks.
-  useEffect(() => {
-    setView(null);
-    setSources(null);
-  }, [reload]);
-  useEffect(() => {
-    if (enabled) void reload();
-  }, [enabled, reload]);
-  return { view, sources, error, reload };
+/** What a status code means depends on the kind of channel. */
+const BY_STATUS: Partial<Record<ChannelKind, Record<number, (c: number) => Failed>>> = {
+  telegram: {
+    // A badly formed token gets 404 from Telegram, a well formed wrong one 401.
+    401: (c) => ({ text: `Token rejected (${c})`, fix: "secret" }),
+    404: (c) => ({ text: `Token rejected (${c})`, fix: "secret" }),
+    400: (c) => ({ text: `Chat not found (${c})`, fix: "field" }),
+    403: (c) => ({ text: `Telegram refused the message (${c})`, fix: "field", hint: "Open the chat with your bot in Telegram, start or unblock it, then send a test." }),
+  },
+  webhook: {
+    401: (c) => ({ text: `Token rejected (${c})`, fix: "secret" }),
+    403: (c) => ({ text: `Token rejected (${c})`, fix: "secret" }),
+    400: (c) => ({ text: `Address not accepted (${c})`, fix: "field" }),
+    404: (c) => ({ text: `Address not accepted (${c})`, fix: "field" }),
+  },
+};
+
+/** A delivery error from lydrad: its words and its fix. Without `kind`, the channel is not known. */
+export function failOf(error: string | null, kind?: ChannelKind): Failed {
+  if (!error) return { text: "Delivery failed" };
+  const st = /^status:(\d+)$/.exec(error);
+  if (st) {
+    const c = Number(st[1]);
+    if (![400, 401, 403, 404].includes(c)) return { text: `The service answered ${c}` };
+    return (kind && BY_STATUS[kind]?.[c]?.(c)) || { text: `Not delivered (${c})` };
+  }
+  return { text: FIXED_ERRORS[error] ?? "Delivery failed", fix: error === "no-secret" ? "secret" : error === "no-chat" || error === "no-url" ? "field" : undefined };
 }
+
+export const errorText = (error: string | null, kind?: ChannelKind) => failOf(error, kind).text;
 
 /** The level a `skipped:level:<level>` delivery was held back by; null for entries from before the level was stored. */
 const skipLevel = (v: string): ChannelLevel | null => {
@@ -81,8 +79,8 @@ const skipLevel = (v: string): ChannelLevel | null => {
 };
 
 /** A delivery outcome from a history entry as plain text, for the channel page and the notification detail. */
-export const outcomeText = (v: string) =>
-  v === "ok" ? "Delivered" : v.startsWith("error:") ? `Failed · ${errorText(v.slice(6))}` : v.startsWith("skipped:level") ? "Skipped" : "Unknown";
+export const outcomeText = (v: string, kind?: ChannelKind) =>
+  v === "ok" ? "Delivered" : v.startsWith("error:") ? `Failed · ${errorText(v.slice(6), kind)}` : v.startsWith("skipped:level") ? "Skipped" : "Unknown";
 
 /** Why a level skip happened, from the value stored at dispatch. One source for the notification and the channel page. */
 export const skipReason = (v: string) => {
@@ -121,26 +119,27 @@ export function useScrollCue<T extends HTMLElement>(deps: DependencyList) {
 
 export const MoreCue = ({ n }: { n: number }) => (n > 0 ? <p className="dim nb-more" aria-hidden="true">{n} more, scroll</p> : null);
 
-/** The Notifications block of one rule key: a summary, the exceptions, and a picker. `scope` is the word in "Off for this job". */
-export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly, reload, onAdd, onOpen }: {
+/** The Notifications block of one job: a summary, the exceptions, and a picker. */
+export function NotifyBlock({ s, host, io, title = "Notifications", readOnly, onAdd, onOpen }: {
   /** The picker opened. */
   onOpen?: () => void;
   s: HubSource;
   title?: string;
   host: string | null;
-  scope: "job" | "source";
+  io: HubData["io"];
   readOnly?: boolean;
-  reload: () => Promise<void>;
   onAdd: () => void;
 }) {
   const chs = s.channels;
+  const onScreen = useShown();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
-  const [sel, setSel] = useState<Set<string>>(new Set());
+  /** The boxes the owner toggled, by channel: only these are sent. A channel added meanwhile is not one. */
+  const [sel, setSel] = useState<Map<string, boolean>>(new Map());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const { ref: list, more, measure } = useScrollCue<HTMLUListElement>([open, filter, chs.length]);
-  const picker = useDirty<HTMLDivElement>(open && chs.some((c) => sel.has(c.name) !== c.sends));
+  const picker = useDirty<HTMLDivElement>(open && chs.some((c) => (sel.get(c.name) ?? c.sends) !== c.sends));
   const root = useRef<HTMLDivElement>(null);
   /** The pressed button leaves: the focus goes into the picker, or back to the button that opens it. */
   const refocus = useRef(false);
@@ -153,12 +152,10 @@ export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly,
     root.current?.querySelector<HTMLElement>(open ? ".nb-pick input" : "[data-change]")?.focus();
   });
 
-  // A heading among the job's other sections.
-  const Head = scope === "job" ? "h3" : "b";
   if (chs.length === 0)
     return (
       <div className="sec">
-        <Head>{title}</Head>
+        <h3>{title}</h3>
         <p className="empty">No channels yet. <button type="button" className="lnk" onClick={onAdd}>Add a channel</button></p>
       </div>
     );
@@ -167,47 +164,42 @@ export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly,
   const exc = chs.filter((c) => s.exceptions[c.name]);
   const needle = filter.trim().toLowerCase();
   const shown = chs.filter((c) => c.name.toLowerCase().includes(needle));
-  const nowOn = (c: HubSource["channels"][number]) => c.sends;
 
   const reset = async (name: string) => {
     setBusy(true);
     setErr(null);
     try {
-      await api.hubSetSource(host, s.source, name, "default");
+      await io.setSource(host, s.source, name, "default", onScreen);
     } catch (e) {
       setErr(`Could not reset ${name}: ${e}`);
     } finally {
-      await reload();
       refocus.current = true;
       setBusy(false);
     }
   };
   const begin = () => {
-    setSel(new Set(chs.filter(nowOn).map((c) => c.name)));
+    setSel(new Map());
     setFilter("");
     setErr(null);
     setOpen(true);
     refocus.current = true;
     onOpen?.();
   };
-  // Only changed channels are sent. A box equal to the channel's default sends "default", which stores nothing.
   const save = async () => {
     setBusy(true);
     setErr(null);
     const failed: string[] = [];
     let tried = 0;
     for (const c of chs) {
-      const want = sel.has(c.name);
-      if (want === c.sends) continue;
+      const want = sel.get(c.name);
+      if (want === undefined) continue;
       tried++;
-      const isDefault = want === (c.default === "all");
       try {
-        await api.hubSetSource(host, s.source, c.name, isDefault ? "default" : want ? "on" : "off");
+        await io.setSource(host, s.source, c.name, want ? "on" : "off", onScreen);
       } catch (e) {
         failed.push(`${c.name}: ${e}`);
       }
     }
-    await reload();
     setBusy(false);
     if (failed.length) setErr(["Not saved:", ...failed, ...(failed.length < tried ? ["The other changes are saved."] : [])].join("\n"));
     else {
@@ -218,7 +210,7 @@ export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly,
 
   return (
     <div ref={root} className="sec">
-      <Head>{title}</Head>
+      <h3>{title}</h3>
       <div className="nb-lines">
         <p className={`nb-sum${sum.none ? " warn" : ""}`}>{sum.text}</p>
         {sum.levels.length > 0 && <p className="dim">{sum.levels.join(" · ")}</p>}
@@ -229,7 +221,7 @@ export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly,
             <div key={c.name} className="sw-row">
               <div className="h-main">
                 <div className="h-title"><b>{c.name}</b></div>
-                <Sub parts={[`${s.exceptions[c.name] === "off" ? "Off" : "On"} for this ${scope}`]} />
+                <Sub parts={[`${s.exceptions[c.name] === "off" ? "Off" : "On"} for this job`]} />
               </div>
               {!readOnly && <button type="button" className="btn" aria-disabled={busy || undefined} onClick={() => { if (!busy) void reset(c.name); }}>Reset</button>}
             </div>
@@ -248,8 +240,8 @@ export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly,
             {shown.map((c) => (
               <li key={c.name}>
                 <label className="ck">
-                  <input type="checkbox" checked={sel.has(c.name)} disabled={busy}
-                    onChange={(e) => setSel((p) => { const n = new Set(p); if (e.target.checked) n.add(c.name); else n.delete(c.name); return n; })} />
+                  <input type="checkbox" checked={sel.get(c.name) ?? c.sends} disabled={busy}
+                    onChange={(e) => { const on = e.target.checked; setSel((p) => { const n = new Map(p); if (on === c.sends) n.delete(c.name); else n.set(c.name, on); return n; }); }} />
                   <span><b>{c.name}</b><span className="dim">{REACH_TEXT[c.default]}</span></span>
                 </label>
               </li>
@@ -260,7 +252,7 @@ export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly,
           {err && <p className="result bad lines" role="alert">{err}</p>}
           <div className="nb-acts end">
             <button type="button" className="btn" data-cancel="form" disabled={busy} onClick={() => { refocus.current = true; setOpen(false); }}>Cancel</button>
-            <button type="button" className={scope === "job" ? "btn" : "btn primary"} disabled={readOnly} aria-disabled={busy || undefined} onClick={() => { if (!busy) void save(); }}>{busy ? "Saving…" : "Save"}</button>
+            <button type="button" className="btn" disabled={readOnly} aria-disabled={busy || undefined} onClick={() => { if (!busy) void save(); }}>{busy ? "Saving…" : "Save"}</button>
           </div>
         </div>
       )}
@@ -272,9 +264,10 @@ export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly,
 /**
  * The Notifications block of an open job, for the channels of `host`. A job on another machine is relayed by this Mac,
  * so `from` names that machine and the block shows this Mac's channels. `optional` hides the block when `host` has no channels.
- * Loads while the machine is online; offline it keeps what it had, read only.
+ * Reads while the machine is online; offline it keeps what it had, read only.
  */
-export function JobNotifications({ host, name, from, title = "Notifications", optional, online, onAdd, onOpen }: {
+export function JobNotifications({ d, host, name, from, title = "Notifications", optional, online, onAdd, onOpen }: {
+  d: HubData;
   onOpen?: () => void;
   host: string | null;
   name: string;
@@ -284,20 +277,19 @@ export function JobNotifications({ host, name, from, title = "Notifications", op
   online: boolean;
   onAdd: () => void;
 }) {
+  const k = hostKey(host);
+  const io = d.io;
   const key = `job.${name}${from ? `@${from}` : ""}`;
-  const { sources, error, reload } = useChannelData(host, online, from ? key : undefined);
-  const s = sources?.find((x) => x.source === key);
-  if (!s && (optional || (!error && sources) || !online)) return null;
+  useEffect(() => {
+    if (!online) return;
+    void io.readSources(host, key);
+    return () => io.dropKey(host, key);
+  }, [host, key, online, io]);
+  const s = sourceOf(d, k, key);
+  const error = d.sourceErrors[k] ?? d.channelErrors[k];
+  if (!s && (optional || !online)) return null;
   if (s && optional && s.channels.length === 0) return null;
-  return error && !s ? (
-    <div className="sec"><h3>{title}</h3><p className="error">{error}</p><button type="button" className="btn" onClick={() => void reload()}>Try again</button></div>
-  ) : !s ? (
-    <div className="sec"><h3>{title}</h3><p className="empty">Loading…</p></div>
-  ) : (
-    <NotifyBlock s={s} host={host} scope="job" title={title} readOnly={!online} reload={reload} onAdd={onAdd} onOpen={onOpen} />
-  );
+  return s ? <NotifyBlock s={s} host={host} io={io} title={title} readOnly={!online} onAdd={onAdd} onOpen={onOpen} />
+    : error ? <div className="sec"><h3>{title}</h3><p className="error">{error}</p><button type="button" className="btn" onClick={() => void io.readSources(host, key)}>Try again</button></div>
+    : <div className="sec"><h3>{title}</h3><p className="empty">Loading…</p></div>;
 }
-
-/** "Ok 14:02" or "Failed 14:02 · Token rejected (401)" for a delivery or test result. */
-export const resultText = (r: { at: string; ok: boolean; error: string | null }) =>
-  r.ok ? `Ok ${timeText(r.at)}` : `Failed ${timeText(r.at)} · ${errorText(r.error)}`;

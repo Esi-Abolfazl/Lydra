@@ -1,5 +1,5 @@
 // The Jobs list: hub jobs by state, then launchd jobs, as a grid with one Tab stop.
-import { useEffect, useLayoutEffect, useReducer, useRef, useState, type MouseEvent } from "react";
+import { useRef, useState, type MouseEvent } from "react";
 import { claimText, hostKey, hostLabel, jobGroup, lastResultShort, lastRunText, launchdScheduleText, nextRunText, scheduleShort, timeText, type JobGroup } from "../hub";
 import type { AdoptedJob, HubJob, Machine } from "../types";
 import type { HubData } from "../useHub";
@@ -9,7 +9,7 @@ import Menu, { MenuItem } from "./Menu";
 import type { DecisionKind, Owned } from "./NeedsDetails";
 import { useRowSlides } from "./motion";
 import { useRoving } from "./useRoving";
-import { useSettled } from "./useSettled";
+import { useStill } from "./useSettled";
 import { Callout, Loading } from "./Views";
 
 export type Group = JobGroup | "launchd";
@@ -52,21 +52,7 @@ export const decsOf = (decs: Record<string, Owned>, r: JobRow) => (r.a ? (decs[r
 
 /** Stop on a running row. A row that moved puts it where something else was: a press is ignored for a moment. */
 function StopButton({ busy, name, onPress }: { busy: boolean; name: string; onPress: () => void }) {
-  const ref = useRef<HTMLButtonElement>(null);
-  // Where it stands, whatever moved it: a row, a callout or a failed line. A row's slide is a transform and counts as neither.
-  const [at, setAt] = useState(0);
-  // A window resize moves it without a render of the list.
-  const [, measure] = useReducer((n: number) => n + 1, 0);
-  useEffect(() => {
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, []);
-  useLayoutEffect(() => {
-    let y = 0;
-    for (let e: HTMLElement | null = ref.current; e; e = e.offsetParent as HTMLElement | null) y += e.offsetTop;
-    setAt(y);
-  });
-  const settled = useSettled(String(at));
+  const [ref, settled] = useStill();
   return (
     <button ref={ref} type="button" className="btn" tabIndex={-1} aria-disabled={busy || undefined} aria-label={`${busy ? "Stopping…" : "Stop"}, ${name}`}
       onClick={(e: MouseEvent<HTMLButtonElement>) => {
@@ -187,7 +173,7 @@ export function Jobs({ d, filter, selected, decs, shown, onSelect, onShow, onSto
 }
 
 /** The toolbar's ⋯: the machine filter and the launchd sheet. */
-export function JobsTools({ machines, host, onHost, onChoose }: { machines: Machine[]; host: HostFilter; onHost: (h: HostFilter) => void; onChoose: () => void }) {
+export function JobsTools({ machines, host, onHost, onChoose }: { machines: Machine[]; host: HostFilter; onHost: (h: HostFilter) => void; /** Absent where only the machine filter applies. */ onChoose?: () => void }) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const close = (refocus: boolean) => {
@@ -206,10 +192,10 @@ export function JobsTools({ machines, host, onHost, onChoose }: { machines: Mach
             <>
               {item("All machines", () => onHost(undefined), host === undefined)}
               {machines.map((m) => item(hostLabel(m.name), () => onHost(m.name), host === m.name))}
-              <div className="mm-sep" role="separator" />
+              {onChoose && <div className="mm-sep" role="separator" />}
             </>
           )}
-          {item("Choose launchd jobs…", onChoose)}
+          {onChoose && item("Choose launchd jobs…", onChoose)}
         </Menu>
       )}
     </>

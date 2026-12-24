@@ -290,6 +290,9 @@ export interface HubChannel {
   storedFor: string[];
 }
 
+/** A channel as shared state holds it: the open channel's Setup reads the address and chat ID for itself. */
+export type ChannelState = Omit<HubChannel, "chatId" | "url">;
+
 /** What the window keeps in shared state: no address or chat ID, which can carry a token. */
 export type ChannelSummary = Pick<HubChannel, "name" | "kind" | "default" | "level" | "lastTest" | "lastDelivery">;
 
@@ -307,6 +310,8 @@ export interface ChannelBody {
   chatId?: string;
   url?: string;
   secret?: string;
+  /** `new` never overwrites a channel, `there` never makes one that is gone. */
+  expect?: "new" | "there";
 }
 
 /** One rule key (`job.<name>` or a declared source) and what it does now. */

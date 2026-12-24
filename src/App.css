@@ -42,7 +42,7 @@ button, input, select { font: inherit; color: inherit; }
 .bar { height: var(--bar-h); flex: none; display: flex; align-items: center; gap: var(--s2); padding: 0 14px 0 18px; border-bottom: 1px solid var(--line); -webkit-user-select: none; user-select: none; }
 /* Without the sidebar the toolbar holds the macOS window buttons. */
 .frame.mac:not(.with-side) .bar { padding-left: 84px; }
-.bar h1 { margin: 0; min-width: 0; font-size: var(--fs-title); line-height: 20px; font-weight: 650; }
+.bar h1 { margin: 0; min-width: 0; font-size: var(--fs-title); line-height: max(20px, 1.15em); font-weight: 650; }
 .bar .icon-btn { flex: none; }
 .back { flex: none; min-width: 40px; max-width: 40%; gap: 2px; padding: 0 6px 0 0; margin-left: -4px; }
 .back > svg { flex: none; }
@@ -59,10 +59,10 @@ button, input, select { font: inherit; color: inherit; }
 /* ---- Shared parts ---- */
 :is(button, input, select, textarea, a, summary, [tabindex]):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 input:not([type="checkbox"], [type="radio"], [role="switch"]), textarea, select {
-  height: 26px; padding: 0 8px; background: var(--btn-bg); border: 1px solid var(--ctl-edge); border-radius: var(--btn-radius);
+  height: max(26px, 1.6em + 4px); padding: 0 8px; background: var(--btn-bg); border: 1px solid var(--ctl-edge); border-radius: var(--btn-radius);
 }
 textarea { height: auto; padding: 4px 8px; }
-select { padding: 0 4px; }
+select { height: max-content; min-height: 26px; padding: 0 4px; }
 :is(input, select, textarea):disabled { opacity: 0.5; }
 :is(input, textarea)[aria-invalid="true"] { border-color: var(--att); }
 input[role="switch"] {
@@ -114,7 +114,7 @@ input[role="switch"]:disabled { cursor: default; }
 .bar-details, .pane-head { display: flex; align-items: center; gap: var(--s2); min-width: 0; padding: 0 20px; }
 .bar-details { flex: 1; }
 .pane-head { height: var(--bar-h); flex: none; border-bottom: 1px solid var(--line); }
-.bar-details h2, .pane-head h2 { margin: 0; min-width: 0; font-size: var(--fs-title); line-height: 20px; font-weight: 650; }
+.bar-details h2, .pane-head h2 { margin: 0; min-width: 0; font-size: var(--fs-title); line-height: max(20px, 1.15em); font-weight: 650; }
 /* The arrow, not its hit area, lines up with the text below. */
 .form-back { margin-left: -8px; }
 .pane-form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -136,7 +136,7 @@ input[role="switch"]:disabled { cursor: default; }
 /* A late error comes in above the bar, so the main button stays where it is. */
 .pane-details > .footer { order: 1; }
 .pane-details > .pin { order: 2; }
-.pin > .btn { flex: 1; justify-content: center; height: 32px; white-space: nowrap; }
+.pin > .btn { flex: 1; justify-content: center; min-height: 32px; white-space: nowrap; }
 @media (max-width: 679px) {
   .pane-list { width: 100%; border-right: 0; }
   .pane-details, .panes[data-open] .pane-list { display: none; }
@@ -161,7 +161,7 @@ input[role="switch"]:disabled { cursor: default; }
 .btn {
   font-size: var(--fs-body); color: var(--text);
   background: var(--btn-bg); border: 1px solid var(--btn-edge); border-radius: var(--btn-radius);
-  height: 26px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px;
+  height: max-content; min-height: 26px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px;
   cursor: pointer; white-space: nowrap;
 }
 .btn.primary { background: var(--saffron); border-color: transparent; color: var(--saffron-ink); font-weight: 650; }
@@ -314,7 +314,6 @@ input[role="switch"]:disabled { cursor: default; }
 .a-sub > span + span::before { content: "\00a0· "; color: var(--dim); }
 .a-sub .hot { color: var(--hot-text); }
 .a-sub .warn { color: var(--warn-text); }
-.a-sub .ok { color: var(--ok); }
 /* A failed Open lies over the hidden status. */
 .a-sub.failed { display: grid; }
 .a-sub.failed > span { grid-area: 1 / 1; }
@@ -340,11 +339,6 @@ input[role="switch"]:disabled { cursor: default; }
 .remove .actions { display: flex; gap: var(--s2); }
 .remove p { margin: 0; text-align: right; overflow-wrap: anywhere; }
 .remove .check-row { padding: 0; }
-.remove.asking { flex-basis: 100%; margin-left: 0; align-items: stretch; }
-.remove.asking p { text-align: left; }
-.remove.asking .actions { justify-content: flex-end; }
-/* In a list row the confirm keeps the row's inset. */
-.a-item > .remove.asking { margin: 0 var(--s3) var(--s2); }
 .group-meta { font-weight: 400; color: var(--dim); }
 
 /* Account details: the limits box, the facts box, then Remove. */
@@ -362,7 +356,7 @@ button.fact { cursor: pointer; }
 .facts > button:focus-visible, .tasks > .fact:focus-visible { outline-offset: 3px; border-radius: 4px; }
 .fact-value { display: flex; align-items: center; justify-content: flex-end; gap: var(--s2); min-width: 0; text-align: right; overflow-wrap: anywhere; }
 .fact-value > span:first-child { min-width: 0; }
-.btn.fact-btn { flex: none; height: 24px; }
+.btn.fact-btn { flex: none; min-height: 24px; }
 .details .remove { align-items: stretch; margin: 0; }
 .details .remove p { text-align: left; }
 .details .remove-btn { align-self: flex-start; }
@@ -467,7 +461,7 @@ button.fact { cursor: pointer; }
 .row.wrap { flex-wrap: wrap; row-gap: var(--s2); }
 .row.wrap > .hint { flex-basis: 100%; }
 .tray-pick { position: relative; }
-.tray-pick > .btn { height: 36px; gap: 10px; padding: 0 10px 0 12px; }
+.tray-pick > .btn { min-height: 36px; gap: 10px; padding: 0 10px 0 12px; }
 .tray-strip { display: flex; align-items: center; gap: 8px; }
 .tray-strip > * { width: 23px; height: 22px; object-fit: contain; }
 .tray-strip > i { background: currentColor; mask: center / contain no-repeat; }
@@ -481,7 +475,6 @@ button.fact { cursor: pointer; }
 .tasks .task-name { color: var(--text); font-weight: 600; }
 
 /* ---- Background hub (option A, .claude/samples/hub/gallery.css) ---- */
-.host-pick { max-width: 220px; min-width: 0; font-size: var(--fs-small); }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
 .dot.on { background: var(--ok); }
 .dot.off { background: var(--dim); opacity: 0.6; }
@@ -542,7 +535,7 @@ section > .a-list { margin-top: 0; }
 .kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 4px 10px; font-size: var(--fs-small); margin: 0; }
 .kv dt { color: var(--dim); }
 .kv dd { margin: 0; overflow-wrap: anywhere; }
-.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: calc(var(--fs-body) - 1.5px); }
 .log .err { color: var(--hot-text); }
 .log { background: light-dark(#f6f6f7, #262624); border: 1px solid var(--tile-edge); border-radius: 6px; padding: 6px 8px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; max-height: 240px; overflow-y: auto; }
 .detail { padding: 0 var(--s3) var(--s3); display: grid; gap: var(--s2); font-size: var(--fs-small); }
@@ -637,11 +630,11 @@ section > .a-list { margin-top: 0; }
 .note-filter { width: 100%; }
 .clear-bar { display: grid; gap: var(--s2); font-size: var(--fs-small); padding: var(--s2) var(--s3); background: var(--group); border: 1px solid var(--line); border-radius: var(--tile-radius); }
 .segments { display: flex; gap: 2px; padding: 2px; background: var(--side); border-radius: 8px; }
-.segments > button { flex: 1; height: 24px; border: 0; border-radius: var(--btn-radius); background: transparent; font-size: var(--fs-small); cursor: pointer; }
+.segments > button { flex: 1; min-height: 24px; border: 0; border-radius: var(--btn-radius); background: transparent; font-size: var(--fs-small); cursor: pointer; }
 .segments > button[aria-pressed="true"] { background: var(--btn-bg); box-shadow: inset 0 0 0 1px var(--btn-edge); font-weight: 600; }
-.segments .dim { font-weight: 400; }
+.segments .dim { color: var(--sel-dim); font-weight: 400; }
 .chips { display: flex; flex-wrap: wrap; gap: var(--s1); }
-.btn.filter-chip { max-width: 100%; height: 22px; white-space: normal; overflow-wrap: anywhere; font-size: var(--fs-small); }
+.btn.filter-chip { max-width: 100%; min-height: 22px; white-space: normal; overflow-wrap: anywhere; font-size: var(--fs-small); }
 .filter-chip > svg { flex: none; }
 .list-scroll:has(> .note-list) { overflow-anchor: none; }
 .note-list { margin: 0; padding: 0; list-style: none; }
@@ -651,6 +644,51 @@ section > .a-list { margin-top: 0; }
 .note-li + .note-li::before { content: ""; display: block; height: 1px; margin: 0 10px; background: var(--line); }
 /* The hairline after the selected row would cover its bottom edge. Hidden, so no row moves. */
 .note-li:has([aria-current="true"]) + .note-li::before { visibility: hidden; }
+
+/* Channels and Sources: rows under their machine, whose name sticks. */
+.chan-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
+.chan-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s1); justify-items: start; }
+.chan-group > :is(.note-list, .callout, ul) { justify-self: stretch; }
+.chan-group > h2 { position: sticky; top: 0; z-index: 2; justify-self: stretch; margin: 0; padding: var(--s1) 10px; background: var(--page); }
+.chan-group > h2 { color: var(--text); }
+.chan-group > h3 { margin: var(--s2) 10px var(--s1); font-weight: 400; }
+.chan-group > :is(.empty, .btn), .chan-list > :is(.empty, .btn) { margin-inline: 10px; }
+.chan-list > .btn { justify-self: start; }
+.chan-group > ul:empty { display: none; }
+.chan-li + .chan-li::before { content: ""; display: block; height: 1px; margin: 0 10px; background: var(--line); }
+.chan-li:has([aria-current="true"]) + .chan-li::before { visibility: hidden; }
+.lrow.chan { min-height: 28px; padding-block: var(--s1); scroll-margin-top: 28px; }
+.lrow.chan:focus-visible { outline-offset: -2px; }
+.lrow.chan b.mono { font-weight: 500; }
+/* A long name wraps beside the kind, which stays at the top right. */
+.lrow.chan .job-top { flex-wrap: nowrap; }
+.lrow.chan .job-top > b { flex: 1; overflow-wrap: anywhere; }
+.lrow.chan[aria-current="true"] :is(.lrow-sub:not(.hot-text), .job-next) { color: var(--sel-dim); }
+.lrow.chan.away b { color: var(--dim); }
+.chan-bad { display: flex; align-items: center; gap: var(--s1); }
+.chan-bad > svg { flex: none; width: 14px; height: 14px; }
+.chan-status { display: grid; gap: var(--s1); }
+.chan-status .old, .chan-status .old * { color: var(--dim); }
+.box.recent > .lrow { min-height: 0; padding: var(--s2) 0; border-radius: 0; }
+.box.recent > div.lrow { cursor: default; background: none; }
+.box.recent b { font-weight: 500; }
+.radios { border: 0; margin: 0; padding: 0; min-width: 0; }
+.radios legend { padding: 0; margin-bottom: 4px; }
+.radios :is(.ck, .opt) { min-height: 24px; }
+.add-form [hidden] { display: none; }
+/* The room for "Saved" is there before it shows. */
+.setup-said { min-height: calc(var(--fs-small) * 1.4); }
+.radios .ck > input { width: auto; height: auto; margin: 0; accent-color: var(--saffron); }
+.field.radios > .opt input { margin-top: 3px; }
+.field.level select, .add-form .field > select { width: auto; max-width: 100%; justify-self: start; }
+.add-form { max-width: 400px; }
+.switch-fact label.fact { cursor: pointer; padding-block: var(--s2); }
+.switch-fact b { font-weight: 600; }
+.switch-fact > .result { padding-bottom: var(--s2); }
+input[role="switch"][aria-disabled="true"] { opacity: 0.5; cursor: default; }
+.box.facts .fact > .show-in { min-width: 0; }
+/* Remove stands apart from the rest of the details. */
+.details > .apart { margin-top: var(--s3); }
 .note-row { align-items: flex-start; gap: var(--s2); min-height: 56px; scroll-margin-top: 30px; }
 .note-row:focus-visible { outline-offset: -2px; }
 .note-dot { flex: none; width: 8px; line-height: 18px; }
@@ -721,7 +759,6 @@ section > .a-list { margin-top: 0; }
 .sheet-list { min-height: 0; overflow-y: auto; }
 .sheet .check-row { padding: 6px 0; }
 .small-line { display: block; font-size: var(--fs-small); }
-.ok-text { color: var(--ok); }
 .dot.done { background: var(--dim); }
 /* Day strip. Ticks are scheduled runs, dots manual runs; green ok, red failed, gray still to come. */
 .strip { display: grid; gap: 2px; }
@@ -743,7 +780,6 @@ section > .a-list { margin-top: 0; }
 
 /* Notification channels (ADR 0004) */
 .sec { display: grid; gap: var(--s2); }
-.sp { display: flex; justify-content: space-between; align-items: center; gap: var(--s2); flex-wrap: wrap; }
 .sw-row { display: flex; justify-content: space-between; align-items: center; gap: var(--s2); padding: 6px var(--s3); }
 .sw-row .h-main { flex: 1; }
 .pick { display: grid; gap: var(--s2); }
@@ -767,7 +803,7 @@ section > .a-list { margin-top: 0; }
 .nb-acts { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
 .nb-acts.end { justify-content: flex-end; }
 .nb-pick { padding: var(--s2) var(--s3); background: var(--tile-bg); border: 1px solid var(--tile-edge); border-radius: var(--tile-radius); }
-.nb-pick .pick-list { max-height: 240px; }
+.nb-pick .pick-list, .details .pick .pick-list { max-height: 240px; }
 /* Fade at the bottom edge while more rows wait below. */
 .pick-list[data-more] { mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
 .nb-more { margin: 0; font-size: var(--fs-small); text-align: center; }
@@ -793,3 +829,5 @@ button.fact:active { background: color-mix(in srgb, var(--ink) 8%, transparent);
 .lrow:not([aria-current="true"], :disabled, :has(button:active)):active,
 .acct:not([aria-selected="true"], :has(button:active)):active { background: color-mix(in srgb, var(--ink) 10%, transparent); }
 .swatch:not([aria-disabled="true"]):active { filter: brightness(0.85); }
+/* A form in the details keeps its own button at its width. */
+.details .form > .btn { justify-self: start; }

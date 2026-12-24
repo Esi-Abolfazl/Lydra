@@ -71,14 +71,11 @@ export const hubJobLog = (host: Host, name: string) => hub<{ lines: string[] }>(
 export const hubConfig = (host: Host) => hub<HubConfig>({ op: "config", host });
 export const hubChannels = (host: Host) => hub<ChannelsView>({ op: "channels", host });
 /** Creates a channel or updates the fields sent. The body may carry the write-only `secret`. */
-/** Fired on `window` after a channel is added, changed or removed, so views that cache channel names refetch. */
-export const CHANNELS_CHANGED = "lydra:channels-changed";
-const changed = <T,>(p: Promise<T>) => p.then((v) => { window.dispatchEvent(new Event(CHANNELS_CHANGED)); return v; });
-export const hubPutChannel = (host: Host, name: string, body: ChannelBody) => changed(hub<HubChannel>({ op: "putChannel", host, name, body }));
+export const hubPutChannel = (host: Host, name: string, body: ChannelBody) => hub<HubChannel>({ op: "putChannel", host, name, body });
 /** Removes the channel, its secret and every source exception for it. */
-export const hubDeleteChannel = (host: Host, name: string) => changed(hub<unknown>({ op: "deleteChannel", host, name }));
+export const hubDeleteChannel = (host: Host, name: string) => hub<unknown>({ op: "deleteChannel", host, name });
 /** One test to this channel, ignoring rules and level. Resolves with the outcome, failed or not. */
-export const hubTestChannel = (host: Host, name: string) => changed(hub<ChannelResult>({ op: "testChannel", host, name }));
+export const hubTestChannel = (host: Host, name: string) => hub<ChannelResult>({ op: "testChannel", host, name });
 export const hubSources = (host: Host, key?: string) => hub<HubSource[]>({ op: "sources", host, key });
 /** `default` removes the exception. */
 export const hubSetSource = (host: Host, source: string, channel: string, state: "on" | "off" | "default") =>

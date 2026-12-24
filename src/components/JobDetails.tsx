@@ -188,8 +188,8 @@ function HubDetails({ row, m, j, d, fmt, multi, decs, said, onDecide, onEditing,
   const folder = spec.cwd ? <CmdText text={cmdText([spec.cwd])} /> : "Its own folder in the hub store";
   const channels = (
     <div className="job-channels">
-      {m.name && <JobNotifications host={null} from={m.name} name={name} online onOpen={onEngaged} onAdd={() => onAddChannel(null)} />}
-      {m.owner && <JobNotifications host={m.name} name={name} title={m.name ? `Also from ${m.name}` : undefined} optional={!!m.name} online={m.state === "online"} onOpen={onEngaged} onAdd={() => onAddChannel(m.name)} />}
+      {m.name && <JobNotifications d={d} host={null} from={m.name} name={name} online onOpen={onEngaged} onAdd={() => onAddChannel(null)} />}
+      {m.owner && <JobNotifications d={d} host={m.name} name={name} title={m.name ? `Also from ${m.name}` : undefined} optional={!!m.name} online={m.state === "online"} onOpen={onEngaged} onAdd={() => onAddChannel(m.name)} />}
     </div>
   );
 

@@ -1,5 +1,5 @@
 // The views a list shows when it has no rows: a warning box, empty, loading and error.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { WarnIcon } from "./icons";
 
 export function Callout({ children, acts, hot }: { children: ReactNode; acts?: ReactNode; hot?: boolean }) {
@@ -59,4 +59,14 @@ export function useMounted() {
     return () => void (mounted.current = false);
   }, []);
   return mounted;
+}
+
+/** Whether the details that hold this part are on screen: in one column they stay mounted behind the list. */
+export function useShown() {
+  const mounted = useMounted();
+  return useMemo(() => ({
+    get current() {
+      return mounted.current && document.querySelector(".pane-details")?.checkVisibility?.() !== false;
+    },
+  }), []);
 }
