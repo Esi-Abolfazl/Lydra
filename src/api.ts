@@ -2,8 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AgentApp,
-  AdoptedJob, ChannelBody, ChannelResult, ChannelsView, DaemonState, HubChannel, HubConfig, HubSource, HubJob, HubNote, LiveSession, MachinesView, Settings, SettingsPatch, SettingsView, StatusPayload, TrayPictures,
-} from "./types";
+  AdoptedJob, ChannelBody, ChannelResult, ChannelsView, DaemonState, HubChannel, HubConfig, HubSource, HubJob, HubNote, LiveSession, MachinesView, Settings, SettingsPatch, SettingsView, StatusPayload, TrayPictures, JobSpec } from "./types";
 
 export const getStatus = () => invoke<StatusPayload>("get_status");
 export const getSettings = () => invoke<SettingsView>("get_settings");
@@ -60,7 +59,7 @@ export type JobAct = "approve" | "enable" | "disable" | "run" | "stop" | "remove
 export const hubJobAct = (host: Host, name: string, act: JobAct, specHash?: string | null) =>
   hub<unknown>({ op: "jobAct", host, name, act, specHash: specHash ?? null });
 /** An owner edit: applies at once and drops a waiting change. */
-export const hubEditJob = (host: Host, name: string, patch: Record<string, unknown>) => hub<unknown>({ op: "editJob", host, name, patch });
+export const hubEditJob = (host: Host, name: string, patch: Record<string, unknown>) => hub<{ job?: JobSpec } | null>({ op: "editJob", host, name, patch });
 export const hubChangeAct = (host: Host, name: string, act: "approve" | "dismiss", changeHash?: string) =>
   hub<unknown>({ op: "changeAct", host, name, act, changeHash: changeHash ?? null });
 export const hubAgents = (host: Host) => hub<AgentApp[]>({ op: "agents", host });

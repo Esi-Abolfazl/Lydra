@@ -1,11 +1,16 @@
 // Pieces the channel pages and the job and notification rows share: texts, the notifications block and data loading.
 import { useDirty } from "./Discard";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { DependencyList } from "react";
+import type { DependencyList, ReactNode } from "react";
 import * as api from "../api";
 import { timeText } from "../hub";
-import { Sub } from "./JobChange";
 import type { ChannelKind, ChannelLevel, ChannelReach, ChannelsView, HubSource } from "../types";
+
+export const Sub = ({ parts }: { parts: ReactNode[] }) => (
+  <div className="a-sub">
+    {parts.filter((p) => p !== false && p != null && p !== "").map((p, i) => <span key={i}>{p}</span>)}
+  </div>
+);
 
 export const KIND_LABEL: Record<ChannelKind, string> = { desktop: "Desktop", telegram: "Telegram", webhook: "Webhook" };
 export const REACH_TEXT: Record<ChannelReach, string> = { all: "Every source", none: "Only sources I turn on" };
@@ -58,11 +63,13 @@ export function useChannelData(host: string | null, enabled = true, key?: string
       if (mine === latest.current) setError(String(e));
     }
   }, [host, key]);
+  // Another machine or key drops what was read. Going away and back keeps it, so an open picker keeps its ticks.
   useEffect(() => {
-    if (!enabled) return;
     setView(null);
     setSources(null);
-    void reload();
+  }, [reload]);
+  useEffect(() => {
+    if (enabled) void reload();
   }, [enabled, reload]);
   return { view, sources, error, reload };
 }
@@ -115,7 +122,9 @@ export function useScrollCue<T extends HTMLElement>(deps: DependencyList) {
 export const MoreCue = ({ n }: { n: number }) => (n > 0 ? <p className="dim nb-more" aria-hidden="true">{n} more, scroll</p> : null);
 
 /** The Notifications block of one rule key: a summary, the exceptions, and a picker. `scope` is the word in "Off for this job". */
-export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly, reload, onAdd }: {
+export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly, reload, onAdd, onOpen }: {
+  /** The picker opened. */
+  onOpen?: () => void;
   s: HubSource;
   title?: string;
   host: string | null;
@@ -131,12 +140,25 @@ export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly,
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const { ref: list, more, measure } = useScrollCue<HTMLUListElement>([open, filter, chs.length]);
-  const picker = useDirty<HTMLDivElement>(!readOnly && open && chs.some((c) => sel.has(c.name) !== c.sends));
+  const picker = useDirty<HTMLDivElement>(open && chs.some((c) => sel.has(c.name) !== c.sends));
+  const root = useRef<HTMLDivElement>(null);
+  /** The pressed button leaves: the focus goes into the picker, or back to the button that opens it. */
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!refocus.current || busy) return;
+    refocus.current = false;
+    const at = document.activeElement;
+    // Not from somewhere else the owner has gone to meanwhile.
+    if (at && !at.contains(root.current) && !root.current?.contains(at)) return;
+    root.current?.querySelector<HTMLElement>(open ? ".nb-pick input" : "[data-change]")?.focus();
+  });
 
+  // A heading among the job's other sections.
+  const Head = scope === "job" ? "h3" : "b";
   if (chs.length === 0)
     return (
       <div className="sec">
-        <b>{title}</b>
+        <Head>{title}</Head>
         <p className="empty">No channels yet. <button type="button" className="lnk" onClick={onAdd}>Add a channel</button></p>
       </div>
     );
@@ -156,6 +178,7 @@ export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly,
       setErr(`Could not reset ${name}: ${e}`);
     } finally {
       await reload();
+      refocus.current = true;
       setBusy(false);
     }
   };
@@ -164,6 +187,8 @@ export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly,
     setFilter("");
     setErr(null);
     setOpen(true);
+    refocus.current = true;
+    onOpen?.();
   };
   // Only changed channels are sent. A box equal to the channel's default sends "default", which stores nothing.
   const save = async () => {
@@ -185,12 +210,15 @@ export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly,
     await reload();
     setBusy(false);
     if (failed.length) setErr(["Not saved:", ...failed, ...(failed.length < tried ? ["The other changes are saved."] : [])].join("\n"));
-    else setOpen(false);
+    else {
+      refocus.current = true;
+      setOpen(false);
+    }
   };
 
   return (
-    <div className="sec">
-      <b>{title}</b>
+    <div ref={root} className="sec">
+      <Head>{title}</Head>
       <div className="nb-lines">
         <p className={`nb-sum${sum.none ? " warn" : ""}`}>{sum.text}</p>
         {sum.levels.length > 0 && <p className="dim">{sum.levels.join(" · ")}</p>}
@@ -203,15 +231,14 @@ export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly,
                 <div className="h-title"><b>{c.name}</b></div>
                 <Sub parts={[`${s.exceptions[c.name] === "off" ? "Off" : "On"} for this ${scope}`]} />
               </div>
-              {!readOnly && <button type="button" className="btn" disabled={busy} onClick={() => void reset(c.name)}>Reset</button>}
+              {!readOnly && <button type="button" className="btn" aria-disabled={busy || undefined} onClick={() => { if (!busy) void reset(c.name); }}>Reset</button>}
             </div>
           ))}
         </div>
       )}
-      {readOnly ? (
-        <p className="dim note">Connect to this machine to change it.</p>
-      ) : !open ? (
-        <div className="nb-acts"><button type="button" className="btn" onClick={begin}>Change channels…</button></div>
+      {readOnly && <p className="dim note">Connect to this machine to change it.</p>}
+      {!open ? !readOnly && (
+        <div className="nb-acts"><button type="button" className="btn" data-change onClick={begin}>Change channels…</button></div>
       ) : (
         <div ref={picker} className="nb-pick pick">
           {chs.length > 8 && (
@@ -232,8 +259,8 @@ export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly,
           {shown.length === 0 && <p className="empty">No channel matches {filter.trim()}.</p>}
           {err && <p className="result bad lines" role="alert">{err}</p>}
           <div className="nb-acts end">
-            <button type="button" className="btn" data-cancel="form" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
-            <button type="button" className="btn primary" disabled={busy} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</button>
+            <button type="button" className="btn" data-cancel="form" disabled={busy} onClick={() => { refocus.current = true; setOpen(false); }}>Cancel</button>
+            <button type="button" className={scope === "job" ? "btn" : "btn primary"} disabled={readOnly} aria-disabled={busy || undefined} onClick={() => { if (!busy) void save(); }}>{busy ? "Saving…" : "Save"}</button>
           </div>
         </div>
       )}
@@ -247,7 +274,8 @@ export function NotifyBlock({ s, host, scope, title = "Notifications", readOnly,
  * so `from` names that machine and the block shows this Mac's channels. `optional` hides the block when `host` has no channels.
  * Loads while the machine is online; offline it keeps what it had, read only.
  */
-export function JobNotifications({ host, name, from, title = "Notifications", optional, online, onAdd }: {
+export function JobNotifications({ host, name, from, title = "Notifications", optional, online, onAdd, onOpen }: {
+  onOpen?: () => void;
   host: string | null;
   name: string;
   from?: string;
@@ -262,11 +290,11 @@ export function JobNotifications({ host, name, from, title = "Notifications", op
   if (!s && (optional || (!error && sources) || !online)) return null;
   if (s && optional && s.channels.length === 0) return null;
   return error && !s ? (
-    <div className="sec"><b>{title}</b><p className="error">{error}</p><button type="button" className="btn" onClick={() => void reload()}>Try again</button></div>
+    <div className="sec"><h3>{title}</h3><p className="error">{error}</p><button type="button" className="btn" onClick={() => void reload()}>Try again</button></div>
   ) : !s ? (
-    <div className="sec"><b>{title}</b><p className="empty">Loading…</p></div>
+    <div className="sec"><h3>{title}</h3><p className="empty">Loading…</p></div>
   ) : (
-    <NotifyBlock s={s} host={host} scope="job" title={title} readOnly={!online} reload={reload} onAdd={onAdd} />
+    <NotifyBlock s={s} host={host} scope="job" title={title} readOnly={!online} reload={reload} onAdd={onAdd} onOpen={onOpen} />
   );
 }
 

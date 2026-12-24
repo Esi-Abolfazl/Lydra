@@ -1,9 +1,11 @@
-import { useState, type MouseEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useSettled } from "./useSettled";
 
 /** The details side: what scrolls, and the main action pinned under it. A form renders this itself. */
-export function Pane({ children, action, note, arm, arming }: {
+export function Pane({ children, action, note, arm, arming, version }: {
   children: ReactNode;
+  /** What the owner decides on. Another one shows from its top: what gets sent is on screen. */
+  version?: string;
   action?: ReactNode;
   /** A late message, above the pinned bar so no button moves. */
   note?: ReactNode;
@@ -16,14 +18,17 @@ export function Pane({ children, action, note, arm, arming }: {
   // Off again when it has run: CSS would replay it on a fold that hides and shows the details.
   const [look, setLook] = useState({ arm, n: arming ? 1 : 0, on: !!arming });
   if (look.arm !== arm) setLook({ arm, n: look.n + 1, on: true });
+  const scroll = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { scroll.current!.scrollTop = 0; }, [version]);
   const guard = (e: MouseEvent) => {
-    if (arm === undefined || settled(e)) return;
+    // A Cancel changes nothing, and Escape presses it at once.
+    if (arm === undefined || (e.target as Element).closest("[data-cancel]") || settled(e)) return;
     e.preventDefault();
     e.stopPropagation();
   };
   return (
     <>
-      <div className="pane-scroll" tabIndex={-1} role="region" aria-labelledby="pane-title" aria-label="Details">{children}</div>
+      <div ref={scroll} className="pane-scroll" tabIndex={-1} role="region" aria-labelledby="pane-title" aria-label="Details">{children}</div>
       {note && <div className="pane-note">{note}</div>}
       {action && <div className="pin" data-arming={look.on ? (look.n % 2 ? "a" : "b") : undefined} onAnimationEnd={() => setLook((l) => ({ ...l, on: false }))} onClickCapture={guard}>{action}</div>}
     </>

@@ -1,14 +1,14 @@
 // Notifications: what App keeps about them, the filters above the list, and the list with one Tab stop.
-import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import * as api from "../api";
 import { isolate, ranText } from "../format";
 import { badgeText, dayText, exitText, failedChannels, hostKey, hostLabel, showOverrides, timeText } from "../hub";
 import type { HubNote, Machine } from "../types";
 import { unreadOf, type HubData } from "../useHub";
 import { ErrorLine } from "./Accounts";
-import { HostProblems, OfflineLines, hostsOf, type HostFilter } from "./HubViews";
-import { BellIcon, CheckAllIcon, CheckIcon, CircleCheckIcon, CircleXIcon, MoreIcon, TriangleAlertIcon, XIcon } from "./icons";
-import Menu from "./Menu";
+import { FilterChip, HostProblems, OfflineLines, hostsOf, type HostFilter } from "./HubViews";
+import { BellIcon, CheckAllIcon, CircleCheckIcon, CircleXIcon, MoreIcon, TriangleAlertIcon } from "./icons";
+import Menu, { MenuItem } from "./Menu";
 import { useRoving } from "./useRoving";
 import { useSettled } from "./useSettled";
 import { Empty, Failed, Loading } from "./Views";
@@ -267,13 +267,8 @@ export function NotesTools({ box, wide, machines, host, onHost }: { box: Notes; 
   };
   const off = box.marking || !box.covered.some((x) => x.unread);
   const label = box.marking ? "Marking…" : "Mark all read";
-  const item = (text: string, act: () => void, checked?: boolean, disabled = false): ReactNode => (
-    <button key={text} type="button" className="mm-item" role={checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={checked} aria-disabled={disabled || undefined}
-      onClick={() => { if (disabled) return; close(true); act(); }}>
-      <span className="mm-mark">{checked && <CheckIcon />}</span>
-      <span className="mm-label">{text}</span>
-      <span />
-    </button>
+  const item = (text: string, act: () => void, checked?: boolean, disabled = false) => (
+    <MenuItem key={text} text={text} checked={checked} disabled={disabled} onPick={() => { close(true); act(); }} />
   );
   return (
     <>
@@ -336,12 +331,7 @@ const SEGMENTS: [Segment, string][] = [["all", "All"], ["unread", "Unread"], ["f
 export function NotesTop({ box, host, onHost }: { box: Notes; host: HostFilter; onHost: (h: HostFilter) => void }) {
   const base = filterNotes(box.covered, { ...box.filter, seg: "all", text: "" }, null);
   const counts: Record<Segment, number> = { all: base.length, unread: base.filter((x) => x.unread).length, failed: base.filter((x) => x.failed).length };
-  const chip = (text: string, clear: () => void) => (
-    <button type="button" className="btn filter-chip" aria-label={`Remove filter ${text}`} title="Remove filter" onClick={() => { focusFilter(); clear(); }}>
-      <span dir="auto">{text}</span>
-      <XIcon />
-    </button>
-  );
+  const chip = (text: string, clear: () => void) => <FilterChip text={text} onRemove={() => { focusFilter(); clear(); }} />;
   return (
     <div className="list-top">
       {box.asking && <ClearBar box={box} />}

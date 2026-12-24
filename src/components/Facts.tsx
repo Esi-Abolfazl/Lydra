@@ -1,5 +1,5 @@
 // Parts the details views share: fact rows in one box, an agent's claims, a command and a run's output.
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { claimText } from "../hub";
 import type { Origin } from "../types";
 import { CmdText } from "./CmdText";
@@ -11,8 +11,12 @@ export const Fact = ({ name, children, mono }: { name: string; children: ReactNo
   </div>
 );
 
+/** What the agent reported about itself, by the name of its row. */
+export const claimsOf = (o: Origin | null | undefined): [string, string | undefined][] =>
+  [["Reported model", o?.model], ["Reported folder", o?.cwd], ["Reported session", o?.session], ["Reported client", o?.client]];
+
 export function Claims({ o }: { o: Origin | null | undefined }) {
-  const claims: [string, string | undefined][] = [["Reported model", o?.model], ["Reported folder", o?.cwd], ["Reported session", o?.session], ["Reported client", o?.client]];
+  const claims = claimsOf(o);
   return (
     <>
       {claims.map(([k, v]) => v && (
@@ -22,13 +26,37 @@ export function Claims({ o }: { o: Origin | null | undefined }) {
   );
 }
 
-/** `text` is already escaped. */
-export const Command = ({ text }: { text: string }) => (
-  <section aria-label="Command">
-    <h3>Command</h3>
-    <div className="box"><p className="mono cmd"><CmdText text={text} /></p></div>
-  </section>
-);
+/** Shows `lines` lines of its content, and "Show all" while there is more. */
+export function Fold({ lines, all = "Show all", children }: { lines: number; all?: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [more, setMore] = useState(false);
+  useLayoutEffect(() => {
+    const el = box.current!;
+    const measure = () => { if (el.classList.contains("folded") && el.clientHeight) setMore(el.scrollHeight > el.clientHeight + 1); };
+    measure();
+    const seen = new ResizeObserver(measure);
+    seen.observe(el);
+    return () => seen.disconnect();
+  });
+  return (
+    <>
+      <div ref={box} className={open ? undefined : "folded"} style={open ? undefined : { maxHeight: `${lines}lh` }}>{children}</div>
+      {(more || open) && <button type="button" className="show-in" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less" : all}</button>}
+    </>
+  );
+}
+
+/** `text` is already escaped. `fold`: only for a command nobody is deciding on. */
+export const Command = ({ text, fold }: { text: string; fold?: boolean }) => {
+  const body = <p className="mono cmd"><CmdText text={text} /></p>;
+  return (
+    <section aria-label="Command">
+      <h3>Command</h3>
+      <div className="box">{fold ? <div><Fold lines={6}>{body}</Fold></div> : body}</div>
+    </section>
+  );
+};
 
 export const OutputBox = ({ lines }: { lines: { text: string; err: boolean }[] }) => (
   <div className="run-box mono">{lines.map((l, i) => <span key={i} dir="auto" className={l.err ? "hot-text" : undefined}>{l.text}</span>)}</div>

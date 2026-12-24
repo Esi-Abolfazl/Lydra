@@ -117,8 +117,16 @@ export function failedChannels(n: HubNote): string[] {
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
+/** "Every 5 min", "Every 4 h", "Every day", "Every 2 days". */
+const everyText = (every: string) =>
+  `Every ${every.replace(/^(\d+)([smhd])$/, (_, n: string, u: string) => (u === "d" ? (n === "1" ? "day" : `${n} days`) : `${n} ${u === "m" ? "min" : u}`))}`;
+
+/** A launchd schedule as the backend words it ("every 4h, kept running"), with its interval worded like a job's. */
+export const launchdScheduleText = (s: string) =>
+  claimText(s.replace(/^every (\d+) ?(h|min|s)\b/i, (_, n: string, u: string) => everyText(n + (u === "min" ? "m" : u))));
+
 export function scheduleText(s: HubJob["job"]["schedule"]): string {
-  if (s.every) return `Every ${s.every}`;
+  if (s.every) return everyText(s.every);
   const at = (s.at ?? []).join(", ");
   const wd = s.weekdays ?? [];
   if (wd.length === 0 || wd.length === 7) return `Every day at ${at}`;
@@ -141,7 +149,7 @@ export function cronText(cron: string): string {
 
 /** The schedule in few words: hourly runs at one minute become ranges ("Hourly 00 to 05, 08 to 13"). */
 export function scheduleShort(s: HubJob["job"]["schedule"]): string {
-  if (s.every) return `Every ${s.every.replace(/^(\d+)([mhd])$/, "$1 $2")}`;
+  if (s.every) return everyText(s.every);
   const at = s.at ?? [];
   const wd = s.weekdays ?? [];
   const days = wd.length === 0 || wd.length === 7 ? "Daily" : wd.length === 5 && [1, 2, 3, 4, 5].every((d) => wd.includes(d)) ? "Weekdays" : wd.map((d) => WEEKDAYS[d - 1]).join(", ");
@@ -229,8 +237,11 @@ export function dayStrip(j: HubJob, now = new Date()): { marks: StripMark[]; now
         for (const x of s.at ?? []) slots.push(t0 + (Number(x.slice(0, 2)) * 60 + Number(x.slice(3))) * 60_000);
       slots.sort((a, b) => a - b);
     }
+    // The hub does not say when a job was approved or its schedule set: today's first recorded run is the earliest sure start.
+    const since = j.run.lastRunAt ? Math.min(...ran.map((r) => r.t)) : Infinity;
     slots.forEach((t, i) => {
       if (t > now.getTime()) return void marks.push({ at: frac(t), kind: "plan", manual: false });
+      if (t < since) return;
       // A planned time with no recorded run before the next planned time: lydrad ran it before it kept runs, or missed it.
       const until = slots[i + 1] ?? t0 + day;
       if (!ran.some((r) => r.t >= t && r.t < until)) marks.push({ at: frac(t), kind: "unknown", manual: false });

@@ -1,4 +1,4 @@
-// Settings pages of the hub: Machines (and Add a machine), Channels, Command line, launchd jobs.
+// Settings pages of the hub: Machines (and Add a machine), Channels, Command line.
 import { useEffect, useState } from "react";
 import * as api from "../api";
 import { groupFp, hostKey, hostLabel, machineLine, sameFp } from "../hub";
@@ -8,7 +8,7 @@ import { Failed, Loading } from "./Views";
 import { passDirty, useDirty } from "./Discard";
 import { ChevronRightIcon } from "./icons";
 
-export type SetupPage = "add-machine" | "channel" | "add-channel" | "sources" | "cli" | "launchd";
+export type SetupPage = "add-machine" | "channel" | "add-channel" | "sources" | "cli";
 
 export const PAGE_TITLES: Record<SetupPage, string> = {
   "add-machine": "Add a machine",
@@ -17,14 +17,12 @@ export const PAGE_TITLES: Record<SetupPage, string> = {
   "add-channel": "Add a channel",
   sources: "Sources",
   cli: "Command line and agents",
-  launchd: "launchd jobs",
 };
 
 /** The hub part of Settings: one row per page. */
 export function HubMenu({ onOpen }: { onOpen: (p: SetupPage) => void }) {
   const rows: [SetupPage, string][] = [
     ["cli", "Install the lydra command and connect agents"],
-    ["launchd", "Existing launchd jobs to show under Jobs"],
   ];
   return (
     <section className="settings-group" aria-label="Background hub">
@@ -209,7 +207,7 @@ export function AddMachine({ names, onDone }: { names: string[]; onDone: () => v
   );
 }
 
-// ---------------------------------------------------------------- Command line and launchd
+// ---------------------------------------------------------------- Command line
 
 /** Agent apps Lydra offers by name. Any other name works too. */
 const PRESETS: { slug: string; name: string }[] = [
@@ -245,12 +243,12 @@ export function CommandLine() {
 }
 
 /** `CliButtons` with its own list, for views that do not show the apps themselves. */
-export function CliButtonsAlone() {
-  return <CliButtons agents={useAgentApps()} />;
+export function CliButtonsAlone({ setupOnly }: { setupOnly?: boolean }) {
+  return <CliButtons agents={useAgentApps()} setupOnly={setupOnly} />;
 }
 
 /** The two buttons the empty Notifications view and the Command line page share. */
-export function CliButtons({ agents }: { agents: AgentAppsState }) {
+export function CliButtons({ agents, setupOnly }: { agents: AgentAppsState; setupOnly?: boolean }) {
   const { apps, error, reload } = agents;
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [setup, setSetup] = useState<string | null>(null);
@@ -303,7 +301,7 @@ export function CliButtons({ agents }: { agents: AgentAppsState }) {
   return (
     <div className="cli">
       <div className="acts">
-        <button type="button" className="btn" onClick={() => void install()}>Install command line tool</button>
+        {!setupOnly && <button type="button" className="btn" onClick={() => void install()}>Install command line tool</button>}
         <button type="button" className="btn" aria-expanded={picking} disabled={!!busy} onClick={toggle}>Copy agent setup</button>
       </div>
       {picking && (
@@ -441,47 +439,5 @@ export function AgentApps({ agents }: { agents: AgentAppsState }) {
       )}
       {result && <p className={`result ${result.ok ? "ok" : "bad"}`} role="status">{result.text}</p>}
     </section>
-  );
-}
-
-export function Launchd({ d, onChanged }: { d: HubData; onChanged: () => void }) {
-  const [err, setErr] = useState<string | null>(null);
-  if (!d.adopted) return <p className="empty">Loading launchd jobs…</p>;
-  const picked = new Set(d.adopted.items.map((a) => a.label));
-  const usable = new Set(d.adopted.candidates);
-  // An adopted job whose plist is gone is no candidate, but it needs a row to be unticked.
-  const labels = [...new Set([...usable, ...picked])].sort();
-  const toggle = async (label: string, on: boolean) => {
-    const next = on ? [...picked, label] : [...picked].filter((l) => l !== label);
-    try {
-      await api.hubSetAdopted(next.sort());
-      setErr(null);
-      onChanged();
-    } catch (e) {
-      setErr(String(e));
-    }
-  };
-  return (
-    <>
-      <p className="dim hint">Picked jobs show under Jobs, read only. Lydra can start and stop them; it never edits, loads or removes them.</p>
-      {err && <p className="error">{err}</p>}
-      {labels.length === 0 ? (
-        <p className="empty">No launchd jobs in ~/Library/LaunchAgents.</p>
-      ) : (
-        <ul className="a-list">
-          {labels.map((l) => (
-            <li key={l} className="a-item">
-              <label className="check-row">
-                <input type="checkbox" checked={picked.has(l)} onChange={(e) => void toggle(l, e.target.checked)} />
-                <span>
-                  <span className="mono">{l}</span>
-                  {!usable.has(l) && <><br /><span className="warn-text hint">No valid plist. Untick to remove it from Jobs.</span></>}
-                </span>
-              </label>
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
   );
 }

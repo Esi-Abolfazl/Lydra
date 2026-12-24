@@ -1,6 +1,7 @@
 // The one menu popover: fixed to its button, closes outside, moves with the arrow keys.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { CheckIcon } from "./icons";
 
 const GAP = 4;
 
@@ -8,6 +9,18 @@ const GAP = 4;
 function focusItem(el: HTMLElement | undefined) {
   el?.focus({ preventScroll: true });
   el?.scrollIntoView?.({ block: "nearest" });
+}
+
+/** A menu row with room for a check. With `checked` it is one choice of several. */
+export function MenuItem({ text, checked, disabled, onPick }: { text: string; checked?: boolean; disabled?: boolean; onPick: () => void }) {
+  return (
+    <button type="button" className="mm-item" role={checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={checked} aria-disabled={disabled || undefined}
+      onClick={() => { if (!disabled) onPick(); }}>
+      <span className="mm-mark">{checked && <CheckIcon />}</span>
+      <span className="mm-label">{text}</span>
+      <span />
+    </button>
+  );
 }
 
 interface Props {

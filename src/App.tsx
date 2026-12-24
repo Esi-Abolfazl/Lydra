@@ -4,7 +4,7 @@ import * as api from "./api";
 import { AccountList, AccountsMenu, ErrorLine, SyncLine, othersRunning, sectionsOf } from "./components/Accounts";
 import AccountDetails, { AccountHead } from "./components/AccountDetails";
 import TwoPane, { Pane, PaneBar } from "./components/TwoPane";
-import NeedsDetails, { headOf, type Decision, type DecisionKind } from "./components/NeedsDetails";
+import NeedsDetails, { headOf, type DecisionKind, type Owned } from "./components/NeedsDetails";
 import AddAccount from "./components/AddAccount";
 import AttentionBlock from "./components/AttentionBlock";
 import { BackIcon, GearIcon, PlusIcon } from "./components/icons";
@@ -13,16 +13,19 @@ import { NeedsList, NeedsStates, pendingReads, type RowAct } from "./components/
 import { Callout, Empty, Failed, Loading } from "./components/Views";
 import { needsYou, type NeedsItem } from "./needsYou";
 import Settings from "./components/Settings";
-import { Jobs, HubCallout, HostProblems, OfflineLines, startHub, type HostFilter } from "./components/HubViews";
+import { HubCallout, HostProblems, OfflineLines, startHub, type HostFilter } from "./components/HubViews";
+import { Jobs, JobsTools, jobDecs, jobRows, jobTarget, launchdTarget, rowName, subjectOf, type JobRow } from "./components/Jobs";
+import JobDetails from "./components/JobDetails";
+import LaunchdSheet from "./components/LaunchdSheet";
 import { HubReadError, NotesList, NotesStrip, NotesTools, NotesTop, useNotes, type Note } from "./components/Notifications";
 import { ARM_MS } from "./components/useSettled";
 import { nudge } from "./components/motion";
 import NoteDetails, { NoteHead } from "./components/NoteDetails";
 import Sessions, { useStops } from "./components/Sessions";
 import { AddChannel, ChannelDetail, Channels, NO_SEL, ownerHosts, SourcesPage, type ChanSel } from "./components/Channels";
-import { AddMachine, CliButtonsAlone, CommandLine, HubMenu, Launchd, Machines, PAGE_TITLES, type SetupPage } from "./components/HubSetup";
+import { AddMachine, CliButtonsAlone, CommandLine, HubMenu, Machines, PAGE_TITLES, type SetupPage } from "./components/HubSetup";
 import { shownName } from "./format";
-import { badgeText, hostKey, hostLabel } from "./hub";
+import { badgeText, claimText, exitText, hostKey, hostLabel, nextRunText } from "./hub";
 import { unreadOf, useHub } from "./useHub";
 import { checkForUpdate, downloadUpdate, installBeforeQuit, installUpdate, nextUpdatePhase, restartToUpdate, type UpdatePhase } from "./update";
 import type { SettingsPatch, SettingsView, StatusPayload } from "./types";
@@ -31,29 +34,32 @@ const REFRESH_MS = 30_000;
 const UPDATE_EVERY_MS = 6 * 3_600_000;
 const UPDATE_RETRY_MS = 5 * 60_000;
 
-/** An owner's action on a Needs You item, from the press until its item left or changed. */
-interface Entry extends Decision {
-  host: string | null;
-  name: string;
+/** An owner's action on a Needs You item or a job, from the press until its item left or changed. */
+interface Entry extends Owned {
   /** `acts` at the press: a move of the focus only follows if there was none since. */
   start: number;
-  /** A run's or a sync's last one before the press: its own end is another. */
-  from?: string | null;
   /** When a run stops being polled, whatever the hub says. */
   until?: number;
   /** The version it was sent for. */
   v: string;
+  /** It was a Needs You item at the press: the entry leaves with the item. */
+  listed: boolean;
+  /** Remove: the row that takes the removed one's place. */
+  next?: string;
   /** A success was announced while the machine could not be read, so its item is not known to have left. */
   told?: boolean;
 }
 
 /** What failed, as "{job}: could not approve. {reason}". */
-const VERB: Record<DecisionKind, string> = { approve: "approve", approveChange: "approve the change", dismiss: "dismiss the change", run: "run", start: "start", sync: "sync" };
+const VERB: Record<DecisionKind, string> = { approve: "approve", approveChange: "approve the change", dismiss: "dismiss the change", run: "run", stop: "stop", enable: "enable", disable: "turn off", remove: "remove", start: "start", sync: "sync" };
+/** hub_view.rs's words for a change that left before the owner's press. */
+const CHANGE_GONE = "This change is gone.";
 const SUBJECT: Partial<Record<DecisionKind, string>> = { start: "Background hub", sync: "Sync" };
 const SAID: Partial<Record<DecisionKind, string>> = { approve: "Job approved.", approveChange: "Change approved.", dismiss: "Change dismissed.", start: "Starting the background hub.", sync: "Sync finished." };
+const saidOf = (d: Entry) => SAID[d.kind] ?? `${claimText(d.name)} ${({ stop: "stopped", enable: "enabled", disable: "turned off", remove: "removed", run: "started" } as Partial<Record<DecisionKind, string>>)[d.kind]}.`;
 /** Decided the moment the request succeeds. The others are over only when their item left. */
-const AT_ONCE: ReadonlySet<DecisionKind> = new Set<DecisionKind>(["approve", "approveChange", "dismiss"]);
-const OF_A_JOB: ReadonlySet<string> = new Set(["approval", "change", "job", "channel"]);
+const AT_ONCE: ReadonlySet<DecisionKind> = new Set<DecisionKind>(["approve", "approveChange", "dismiss", "stop", "enable", "disable", "remove"]);
+const OF_A_JOB: ReadonlySet<string> = new Set(["approval", "change", "job", "channel", "act"]);
 
 /** A page under a place. Its details replace the list, and Back returns to it. */
 type Nav = { place: Place; page: SetupPage | null; row?: string; chan?: ChanSel; /** A cross link: Back returns to the origin. */ link?: boolean };
@@ -128,11 +134,19 @@ export default function App() {
   const needs = useSelection();
   /** The notification beside its list, by `hostKey/id`. */
   const notes = useSelection();
+  /** The job beside its list, by row ID. */
+  const jobsSel = useSelection();
+  const [sheet, setSheet] = useState(false);
+  /** What the last decision about the open job did. `at`: the job's run and state then; another one ends the line. */
+  const [jobSaid, setJobSaid] = useState<{ id: string; text: string; at: string; first?: string } | null>(null);
+  /** The line under the list after a job was removed. */
+  const [removedJob, setRemovedJob] = useState<string | null>(null);
   /** The places with a list beside details. `own`: the open item keeps the focus with its details. */
   const lists: Partial<Record<Place, { sel: ReturnType<typeof useSelection>; rowId: (id: string) => string; own?: boolean }>> = {
     accounts: { sel: accounts, rowId: (id) => id },
     needs: { sel: needs, rowId: (id) => `needs/${id}`, own: true },
     notifications: { sel: notes, rowId: (id) => `note/${id}`, own: true },
+    jobs: { sel: jobsSel, rowId: (id) => id, own: true },
   };
   /** The owner's actions on Needs You items, by item ID. The details and the rows read them. */
   const [decs, setDecs] = useState<Record<string, Entry>>({});
@@ -326,8 +340,6 @@ export default function App() {
   const onSaveFrame = async (id: string, color: string, label: string): Promise<string | null> => {
     try {
       await api.saveFrame(id, color, label);
-      // The draft is saved, so a question about dropping it is over.
-      if (view.current.onAccounts) setAsk(null);
       void refresh();
       return null;
     } catch (e) {
@@ -359,7 +371,6 @@ export default function App() {
   const closeAdd = () => {
     const made = added.current;
     added.current = null;
-    setAsk(null);
     setAdding(false);
     // In one column that is the list again, unless the new account's details open.
     nudge(-1, layout === "narrow" ? ".pane-list, .pane-details" : ".pane-details");
@@ -493,7 +504,7 @@ export default function App() {
   // The hub shows on macOS only: lydrad and its login agent exist there (Windows and Linux builds hide it).
   // Until the settings answer, or if they never do, the user agent says which OS this is.
   const hubOn = settings ? settings.os === "macos" : /Mac/.test(navigator.userAgent);
-  const { data: hub, refresh: refreshHub, readHost, forget, drop } = useHub(hubOn);
+  const { data: hub, refresh: refreshHub, readHost, readAdopted, forget, drop } = useHub(hubOn);
   const machines = hub.view?.machines ?? [];
   const multi = machines.length > 1;
   const say = useCallback((text: string) => setMoved({ text }), [setMoved]);
@@ -528,7 +539,15 @@ export default function App() {
   const shownList = page ? undefined : lists[place];
   const list = (shownList ?? lists.accounts!).sel;
   const row = (id: string) => rowSelector((shownList ?? lists.accounts!).rowId(id));
-  const detailsOpen = narrow && !!shownList && (shownList.sel.chosen || (onAccounts && adding));
+  const onJobs = place === "jobs" && !page;
+  const allJobs = jobRows(hub, undefined);
+  // The empty state takes the whole width: every machine that can be read answered and none has a job.
+  const noJobs = !!hub.view && !!hub.adopted && !hub.adoptedError && allJobs.length === 0 && !editing && Object.keys(hub.jobErrors).length === 0
+    && machines.every((m) => (m.state !== "online" && m.state !== "mismatch") || !!hub.jobs[hostKey(m.name)]);
+  // A filter that leaves no row, once its machine was read: the list takes the whole width.
+  const noneHere = filter !== undefined && !!hub.view && !editing && jobRows(hub, filter).length === 0 && !hub.jobErrors[hostKey(filter)]
+    && machines.every((m) => m.name !== filter || (m.state !== "online" && m.state !== "mismatch") || !!hub.jobs[hostKey(m.name)]);
+  const detailsOpen = narrow && !!shownList && !(onJobs && (noJobs || noneHere)) &&(shownList.sel.chosen || (onAccounts && adding));
 
   /** The note whose details are on screen. */
   const openNote = onNotes && (!narrow || notes.chosen) ? notes.selected : null;
@@ -554,6 +573,29 @@ export default function App() {
     notes.setChosen(false);
   });
 
+  const openJob = jobsSel.selected;
+  const jobRow = allJobs.find((r) => r.id === openJob);
+  const jobName = openJob ? claimText(rowName(openJob)) : "";
+  const shownJobs = hubOn ? jobRows(hub, filter) : [];
+  const jobsRead = !!hub.view && (!!hub.adopted || !!hub.adoptedError) && pendingReads(hub).length === 0;
+  useLayoutEffect(() => {
+    // Gone with its machine, or outside the filter.
+    if (openJob && hub.view) {
+      const k = openJob.startsWith("job/") ? openJob.split("/")[1] : ".";
+      if ((openJob.startsWith("job/") && !machines.some((m) => hostKey(m.name) === k)) || (filter !== undefined && hostKey(filter) !== k)) {
+        jobsSel.setSelected(null);
+        jobsSel.setChosen(false);
+      }
+    } else if (!openJob && onJobs && !narrow && jobsRead && shownJobs.length) jobsSel.setSelected(shownJobs[0].id);
+  });
+  useEffect(() => setJobSaid((s) => (s && s.id === openJob && onJobs ? s : null)), [openJob, onJobs]);
+  useEffect(() => {
+    if (onJobs) return;
+    setRemovedJob(null);
+    setSheet(false);
+  }, [onJobs]);
+  const saidAt = (j: typeof jobRow) => (j?.j ? `${j.j.job.state}/${j.j.running}/${j.j.run.lastRunAt}` : "");
+
   const item = items.find((i) => i.id === needs.selected);
   const detailsShown = onNeeds && (!narrow || needs.chosen);
   /** The open item was solved elsewhere. */
@@ -566,10 +608,16 @@ export default function App() {
   /** A machine whose jobs can be read now: an item that left one that cannot is not solved. */
   const readableHost = (host: string | null) => machines.some((m) => m.name === host && (m.state === "online" || m.state === "mismatch"));
   const awayText = (m: (typeof machines)[number]) => (m.state === "offline" ? `${hostLabel(m.name)} is offline now.` : `Lydra can't read ${m.name ?? "this Mac"} now.`);
-  /** What a failure belongs to: another version or another failed run is not it. */
-  const versionOf = (i: NeedsItem) => {
-    const j = hub.jobs[hostKey(i.host)]?.find((x) => x.job.name === i.name);
-    return i.type === "approval" ? j?.specHash ?? "" : i.type === "change" ? j?.change?.hash ?? "" : i.type === "job" ? j?.run.lastRunAt ?? "" : "";
+  const jobAt = (host: string | null, name: string) => hub.jobs[hostKey(host)]?.find((j) => j.job.name === name);
+  /** What a failure belongs to: another version, another run or another state is not it. */
+  const versionOf = (id: string, host: string | null, name: string) => {
+    const type = id.split("/")[0];
+    if (type === "launchd") return String(hub.adopted?.items.find((a) => a.label === name)?.pid);
+    const j = jobAt(host, name);
+    if (type === "approval") return j?.specHash ?? "";
+    if (type === "change") return j?.change?.hash ?? "";
+    if (type === "job") return j?.run.lastRunAt ?? "";
+    return type === "act" && j ? `${j.job.state}/${j.running}/${j.run.lastRunAt}` : "";
   };
   const leftText = (n: number) => (n === 0 ? "Nothing needs you." : n === 1 ? "1 item needs you." : `${n} items need you.`);
   /** The item IDs of now and of machines that can't be read, and whether the first full read is over: a later new ID is announced. */
@@ -589,7 +637,8 @@ export default function App() {
     for (const [id, d] of Object.entries(decs)) {
       if (d.state === "busy") continue;
       const it = items.find((i) => i.id === id);
-      const readable = !OF_A_JOB.has(id.split("/")[0]) || readableHost(d.host);
+      const type = id.split("/")[0];
+      const readable = !OF_A_JOB.has(type) || readableHost(d.host);
       // A failure stays for a machine that comes back.
       if (!readable) {
         if (d.state !== "done" || d.told) continue;
@@ -600,32 +649,62 @@ export default function App() {
         }
         next[id] = { ...d, told: true };
         changed = true;
-        said.push(`${SAID[d.kind]} ${awayText(m)}`);
+        said.push(`${saidOf(d)} ${awayText(m)}`);
         continue;
       }
       if (d.state === "failed") {
-        if (!it) drop(id);
-        else if (d.v !== versionOf(it)) drop(id);
+        // A change that is gone keeps its reason with the job, until another change comes.
+        if (d.why === CHANGE_GONE ? !!versionOf(id, d.host, d.name) : (d.listed && !it) || d.v !== versionOf(id, d.host, d.name)) drop(id);
         continue;
       }
-      if (it && !AT_ONCE.has(d.kind)) {
-        const run = d.kind === "run" ? jobOf(it) : undefined;
-        if (run && !run.running && run.run.lastRunAt !== d.from) {
-          drop(id);
-          said.push(`${d.name} failed again.`);
-        } else if (d.kind === "sync" && payload?.sync && !payload.sync.ok && String(payload.sync.atMs) !== d.from) drop(id);
-        continue;
+      // A run of a job is over when the job says so.
+      const run = d.kind === "run" && type === "job" ? jobAt(d.host, d.name) : undefined;
+      if (run) {
+        if (run.running || run.run.lastRunAt === d.from) {
+          if (!run.running && Date.now() > d.until!) drop(id);
+          continue;
+        }
+        const exit = run.run.lastExit ?? "0";
+        const who = claimText(d.name);
+        // The owner's Stop says it itself.
+        if (!(exit === "stopped" && jobDecs(decs, d.host, d.name).some((x) => x.kind === "stop")))
+          said.push(exit === "0" ? `${who} finished.` : exit === "stopped" ? `${who} stopped.` : exit === "interrupted" ? `${who} was interrupted.`
+            : `${who} failed${d.listed ? " again" : ""}, ${exitText(exit)}.`);
+        drop(id);
+      } else {
+        if (it && !AT_ONCE.has(d.kind)) {
+          if (d.kind === "sync" && payload?.sync && !payload.sync.ok && String(payload.sync.atMs) !== d.from) drop(id);
+          continue;
+        }
+        drop(id);
+        said.push(d.kind === "run" && type === "job" ? `${claimText(d.name)} finished.` : saidOf(d));
       }
-      drop(id);
-      said.push(d.kind === "run" ? `${d.name} finished.` : SAID[d.kind]!);
-      if (it) continue;
+      // The open job of Jobs: a removed one gives its place to a neighbor, a decided one keeps it.
+      const rowId = `job/${hostKey(d.host)}/${d.name}`;
+      // Also with the focus on the page: a second click on a button that left drops it there.
+      const still = acts.current === d.start || noFocus();
+      if (subjectOf(id) === "job" && d.kind === "remove") setRemovedJob(`${claimText(d.name)} removed.`);
+      if (subjectOf(id) === "job" && jobsSel.selected === rowId) {
+        const idle = still && onJobs;
+        if (d.kind === "remove") {
+          jobsSel.setSelected(d.next ?? null);
+          jobsSel.setChosen(false);
+          if (idle) focus = d.next ? rowSelector(d.next) : ".empty-state .title";
+        } else if (d.kind === "approve" || d.kind === "approveChange" || d.kind === "dismiss") {
+          // The first run's time is worded at render, so it does not go old.
+          const first = d.kind === "approve" ? jobAt(d.host, d.name)?.run.nextRunAt ?? undefined : undefined;
+          setJobSaid({ id: rowId, at: saidAt(jobRow), first, text: d.kind === "approve" ? "Approved." : d.kind === "approveChange" ? "Change approved. It applies from the next run." : "Change dismissed. The job didn't change." });
+          if (idle) focus = ".pane-details .pane-scroll";
+        }
+      }
+      if (it || !d.listed) continue;
       left = true;
       if (onNeeds && needs.selected === id) {
         const to = items[Math.min(itemAt.current, items.length - 1)];
         needs.setSelected(to?.id ?? null);
         needs.setChosen(false);
         if (to && !narrow) armNext.current = to.id;
-        if (acts.current === d.start) focus = to ? rowSelector(`needs/${to.id}`) : ".empty-state .title";
+        if (still) focus = to ? rowSelector(`needs/${to.id}`) : ".empty-state .title";
       }
     }
     if (changed) setDecs(next);
@@ -662,8 +741,7 @@ export default function App() {
   // A run started here: its machine is read every 3 s while the window shows, until the run ends.
   const rerunning = [...new Set(Object.values(decs).filter((d) => {
     if (d.kind !== "run" || d.state === "failed" || Date.now() > d.until!) return false;
-    const j = items.some((i) => i.type === "job" && i.host === d.host && i.name === d.name)
-      ? hub.jobs[hostKey(d.host)]?.find((x) => x.job.name === d.name) : undefined;
+    const j = jobAt(d.host, d.name);
     return !!j && (j.running || j.run.lastRunAt === d.from);
   }).map((d) => hostKey(d.host)))].join("\n");
   const until = Math.max(0, ...Object.values(decs).map((d) => d.until ?? 0));
@@ -680,6 +758,16 @@ export default function App() {
       read();
     };
   }, [rerunning, until, readHost]);
+
+  // The open job runs: while its details are on screen it is read every 2 s, launchd (which reads all its jobs) every 5 s.
+  const watched = !onJobs || !jobRow || (narrow && !jobsSel.chosen) ? null : jobRow.a ? (jobRow.a.pid != null ? "launchd" : null) : jobRow.j.running && readableHost(jobRow.m.name) ? hostKey(jobRow.m.name) : null;
+  useEffect(() => {
+    if (watched === null) return;
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") void (watched === "launchd" ? readAdopted() : readHost(watched === "." ? null : watched));
+    }, watched === "launchd" ? 5000 : 2000);
+    return () => clearInterval(t);
+  }, [watched, readHost, readAdopted]);
 
   /** What a finished action finds on screen. */
   const view = useRef({ selected, adding, onAccounts: false, onNotes: false, note: null as string | null });
@@ -886,6 +974,8 @@ export default function App() {
       return;
     }
     const was = focused.current;
+    // A list that reorders moves the focused row, which drops its focus.
+    if (was?.el.isConnected && was.el.hasAttribute("data-row") && noFocus()) (was.el as HTMLElement).focus();
     const lost = !!was && !was.el.isConnected;
     if (waiting || !noFocus() || !(navigated || lost)) return;
     focused.current = null;
@@ -930,7 +1020,7 @@ export default function App() {
       // A link to an item outside the machine filter clears it.
       if (i.place === "jobs") {
         setFilter(undefined);
-        focusWhenThere(rowSelector(`job/${hostKey(i.host)}/${i.name}`));
+        chooseJob(`job/${hostKey(i.host)}/${i.name}`);
       }
       if (i.place === "machines") focusWhenThere(rowSelector(`machine/${hostKey(i.host)}`));
       if (i.place !== "accounts") return;
@@ -942,6 +1032,22 @@ export default function App() {
     }, from);
   };
 
+  /** A link to a job opens its details. */
+  const chooseJob = (id: string) => {
+    jobsSel.setSelected(id);
+    jobsSel.setChosen(true);
+    setMoved({ focus: narrow ? ".pane-details .pane-scroll" : rowSelector(id) });
+  };
+  /** The machine filter of Jobs. A choice that hides the open job closes its form, which asks first. */
+  const setJobHost = (h: HostFilter) => {
+    if (h === undefined || !openJob || hostKey(h) === (openJob.startsWith("job/") ? openJob.split("/")[1] : ".")) setFilter(h);
+    else leave(() => setFilter(h));
+  };
+  const showNotes = (host: string | null, name: string) =>
+    go({ place: "notifications", page: null, link: true }, () => {
+      setFilter((f) => (f === undefined || f === host ? f : undefined));
+      noteBox.setFilter({ seg: "all", text: "", source: `job.${name}` });
+    }, openJob!);
   const showNeed = (id: string) => {
     needs.setSelected(id);
     needs.setChosen(true);
@@ -953,7 +1059,7 @@ export default function App() {
   const showJob = (x: Note, host: string | null, name: string) =>
     go({ place: "jobs", page: null, link: true }, () => {
       setFilter((f) => (f === undefined || f === host ? f : undefined));
-      focusWhenThere(rowSelector(`job/${hostKey(host)}/${name}`));
+      chooseJob(`job/${hostKey(host)}/${name}`);
     }, `note/${x.key}`);
   const showAccount = (id: string, from: string) =>
     go({ place: "accounts", page: null, link: true }, () => {
@@ -984,28 +1090,44 @@ export default function App() {
     setMoved({ text: "Notification deleted.", focus: stayed ? (next ? rowSelector(`note/${next}`) : ".empty-state .title") : undefined });
   };
 
-  /** An owner's action on an item. Its entry keeps what runs and why it failed, whatever is selected meanwhile. */
-  const decide = async (i: NeedsItem, kind: DecisionKind, run: () => Promise<unknown>) => {
-    const j = jobOf(i);
+  /** An owner's action on an item or a job. Its entry keeps what runs and why it failed, whatever is selected meanwhile. */
+  const decide = async (i: { id: string; type: string; host: string | null; name: string }, kind: DecisionKind, run: () => Promise<unknown>) => {
+    const j = subjectOf(i.id) === "job" ? jobAt(i.host, i.name) : undefined;
+    const rows = jobRows(hub, filter);
+    const at = rows.findIndex((r) => r.id === `job/${hostKey(i.host)}/${i.name}`);
+    // The next row of the group, else the nearest one.
+    const near = [rows[at + 1], rows[at - 1]].filter(Boolean);
     const entry: Entry = {
-      kind, state: "busy", host: i.host, name: i.name, start: acts.current, v: versionOf(i),
+      kind, state: "busy", host: i.host, name: i.name, start: acts.current, v: versionOf(i.id, i.host, i.name),
       from: kind === "sync" ? String(payload?.sync?.atMs) : j?.run.lastRunAt,
       until: kind === "run" ? Date.now() + ((j?.job.timeoutSecs ?? 0) + 60) * 1000 : undefined,
+      listed: items.some((x) => x.id === i.id),
+      next: kind === "remove" && at >= 0 ? (near.find((r) => r.group === rows[at].group) ?? near[0])?.id : undefined,
     };
     const put = (more: Partial<Entry>) => setDecs((m) => ({ ...m, [i.id]: { ...entry, ...more } }));
-    put({});
-    let failed = false;
+    // A new action ends the older errors about the same thing.
+    setJobSaid(null);
+    setRemovedJob(null);
+    setDecs((m) => ({ ...Object.fromEntries(Object.entries(m).filter(([id, d]) => !(d.state === "failed" && subjectOf(id) === subjectOf(i.id) && d.host === i.host && d.name === i.name))), [i.id]: entry }));
+    let failed: Partial<Entry> | undefined;
     try {
       await run();
     } catch (e) {
-      failed = true;
-      put({ state: "failed", error: `${SUBJECT[kind] ?? i.name}: could not ${VERB[kind]}. ${e}` });
+      failed = { state: "failed", why: String(e), error: `${SUBJECT[kind] ?? claimText(i.name)}: could not ${VERB[kind]}. ${e}` };
+      // A change that is gone takes its item along: the reason is told once, after the read.
+      if (failed.why !== CHANGE_GONE) put(failed);
     }
     if (kind === "sync") await refresh();
     else if (kind === "start") await refreshHub();
+    else if (i.type === "launchd") await readAdopted();
     else await readHost(i.host);
     // A failure was shown at once, and the owner may have pressed again since.
     if (!failed) put({ state: "done" });
+    else if (failed.why === CHANGE_GONE) put(failed);
+  };
+  const stopJob = (r: JobRow) => {
+    if (r.a) void decide(launchdTarget(r.a.label), "stop", () => api.hubAdoptedAct(r.a.label, "stop"));
+    else void decide(jobTarget("stop", r.m.name, r.j.job.name), "stop", () => api.hubJobAct(r.m.name, r.j.job.name, "stop"));
   };
   const actOf = (i: NeedsItem): RowAct | null => {
     const d = decs[i.id];
@@ -1120,15 +1242,6 @@ export default function App() {
     if (payload?.sync?.ok) setSyncError(null);
   }, [payload?.sync?.atMs, payload?.sync?.ok]);
 
-  const machineFilter = multi && place === "jobs" && (
-    <select className="host-pick" aria-label="Machine" title={filter === undefined ? undefined : hostLabel(filter)} value={filter === undefined ? "*" : hostKey(filter)}
-      onChange={(e) => setFilter(e.target.value === "*" ? undefined : e.target.value === "." ? null : e.target.value)}>
-      <option value="*">All machines</option>
-      {machines.map((m) => <option key={hostKey(m.name)} value={hostKey(m.name)}>{hostLabel(m.name)}</option>)}
-    </select>
-  );
-  // Below 900 px the filter has its own row, which keeps its height while the machines load.
-  const filterRow = !sidebar && <div className="list-bar">{machineFilter}</div>;
   const restartNow = () => {
     if (!restarting) leave(() => void onRestart());
   };
@@ -1165,8 +1278,9 @@ export default function App() {
   const noNotes = !!hub.view && noteBox.all.length === 0 && Object.keys(hub.noteErrors).length === 0
     && machines.every((m) => (m.state !== "online" && m.state !== "mismatch") || !!hub.notes[hostKey(m.name)]);
   const notesPanes = onNotes && !noNotes;
-  const panes = accountsPanes || needsPanes || notesPanes;
-  const backName = detailsOpen && editing && account ? shownName(account) : backTo ? titleOf(backTo) : placeLabel(shownList ? place : "accounts");
+  const jobsPanes = onJobs && !noJobs && !noneHere;
+  const panes = accountsPanes || needsPanes || notesPanes || jobsPanes;
+  const backName = detailsOpen && editing && onJobs ? jobName : detailsOpen && editing && account ? shownName(account) : backTo ? titleOf(backTo) : placeLabel(shownList ? place : "accounts");
   const syncFailed = syncError ?? (payload?.syncActive && payload.sync && !payload.sync.ok ? payload.syncLine : null);
   // In one column the toolbar's Back does this.
   const formBack = (adding || editing) && !narrow && (
@@ -1176,6 +1290,13 @@ export default function App() {
   );
   const head = onNotes ? note && <NoteHead x={note} box={noteBox} onDelete={(x) => void deleteNote(x)} />
     : onNeeds ? item && <h2 id="pane-title" className="need-head">{headOf(item)}</h2>
+    : onJobs ? openJob && (
+      <>
+        {formBack}
+        <h2 id="pane-title" className="need-head">{editing ? `Edit ${jobName}` : jobName}</h2>
+        {!editing && jobRow?.j?.change && <span className="tag warn">Change waiting</span>}
+      </>
+    )
     : adding ? <>{formBack}<h2 id="pane-title">Add account</h2></> : account && <>{formBack}<AccountHead a={account} /></>;
   const warnings = (
     <>
@@ -1268,7 +1389,8 @@ export default function App() {
     );
   };
 
-  const failures = Object.entries(decs).flatMap(([id, d]) => (d.error ? [{ id, text: d.error, short: `Could not ${VERB[d.kind]}`, said: detailsShown && needs.selected === id }] : []));
+  // What was no item here (a Stop, a Run of a healthy job) keeps its error with the job.
+  const failures = Object.entries(decs).flatMap(([id, d]) => (d.error && d.listed ?[{ id, text: d.error, short: `Could not ${VERB[d.kind]}`, said: detailsShown && needs.selected === id }] : []));
   const needsStates = () => <NeedsStates items={items} d={hub} status={payload} statusError={error} failures={failures} onRetry={() => void refreshAll()} />;
   const needsView = () => (
     <TwoPane
@@ -1340,6 +1462,50 @@ export default function App() {
     />
   );
 
+  const jobsList = () => (
+    <>
+      <HubCallout d={hub} onChanged={() => void refreshHub()} />
+      <HubReadError d={hub} onRetry={() => void refreshHub()} />
+      <Jobs d={hub} filter={filter} selected={openJob} decs={decs} shown={!narrow || jobsSel.chosen ? openJob : null} onSelect={select} onShow={show}
+        onStop={stopJob} onHost={(h) => { setJobHost(h); document.querySelector<HTMLElement>("[data-jobs-menu]")?.focus(); }} onRetry={() => void refreshHub()} onOpenMachines={() => goPlace("machines")} />
+    </>
+  );
+
+  const jobsView = () => (
+    <TwoPane
+      open={detailsOpen}
+      label={openJob ? `${jobName} details` : undefined}
+      list={
+        <>
+          {warnings}
+          {jobsList()}
+        </>
+      }
+      foot={<div className="footer">{removedJob && <span className="line">{removedJob}</span>}</div>}
+      details={
+        // In one column the details mount when opened, so what is reviewed is what was opened.
+        openJob && (!narrow || jobsSel.chosen) && (
+          <>
+            {layout !== "wide" && head && <div className="pane-head">{head}</div>}
+            <JobDetails key={`${openJob}/${visit}`} id={openJob} d={hub} fmt={settings?.settings.logTimeFormat ?? "day"} multi={multi} decs={decs}
+              said={jobSaid?.id === openJob && jobSaid.at === saidAt(jobRow) ? `${jobSaid.text}${jobSaid.first ? ` First run ${nextRunText(jobSaid.first)}.` : ""}` : undefined} onDecide={(t, kind, run) => void decide(t, kind, run)}
+              onEditing={setEditing} onEngaged={() => jobsSel.setChosen(true)} leave={leave}
+              onSaved={(text) => {
+                // Spoken with the name: the owner may be on another job by now.
+                setMoved({ text: `${jobName}: ${text}` });
+                setJobSaid({ id: openJob, text, at: saidAt(jobRow) });
+                void refreshHub();
+                return readHost(jobRow?.m?.name ?? null);
+              }}
+              onChoose={() => setSheet(true)}
+              onOpenMachines={() => goPlace("machines")} onNotifications={showNotes}
+              onAddChannel={(host) => goPage("channels", "add-channel", { ...NO_SEL, host }, openJob)} />
+          </>
+        )
+      }
+    />
+  );
+
   const content = () => {
     // A save or a remove can end after the user has gone elsewhere: it moves only a page still shown.
     if (page === "add-machine") return <AddMachine names={machines.flatMap((m) => (m.name ? [m.name] : []))} onDone={() => { if (stillHere()) back(); void refreshHub(); }} />;
@@ -1347,7 +1513,6 @@ export default function App() {
     if (page === "add-channel") return <AddChannel d={hub} sel={chan} onCancel={() => passDirty(back)} onCreated={(name) => { if (stillHere()) replace({ place: "channels", page: "channel", chan: { ...chan, name, test: true } }); }} />;
     if (page === "sources") return <SourcesPage d={hub} sel={chan} onAdd={() => goPage("channels", "add-channel")} />;
     if (page === "cli") return <CommandLine />;
-    if (page === "launchd") return <Launchd d={hub} onChanged={() => void refreshHub()} />;
     switch (place) {
       case "needs":
         return needsStates();
@@ -1365,11 +1530,17 @@ export default function App() {
           </>
         );
       case "jobs":
+        if (noneHere && !noJobs) return jobsList();
         return (
           <>
-            {filterRow}
             <HubCallout d={hub} onChanged={() => void refreshHub()} />
-            <Jobs d={hub} filter={filter} multi={multi} fmt={settings?.settings.logTimeFormat ?? "day"} onRefresh={() => void refreshHub()} onOpenMachines={() => goPlace("machines")} onAddChannel={(host) => goPage("channels", "add-channel", { ...NO_SEL, host })} />
+            <HubReadError d={hub} onRetry={() => void refreshHub()} />
+            <HostProblems d={hub} filter={undefined} onOpenMachines={() => goPlace("machines")} />
+            <Empty title="No jobs yet">
+              <p className="dim">Agents add jobs. You approve them here.</p>
+              <CliButtonsAlone setupOnly />
+            </Empty>
+            <OfflineLines d={hub} filter={undefined} />
           </>
         );
       case "sessions":
@@ -1456,7 +1627,6 @@ export default function App() {
             <h1 className="ellipsis" tabIndex={-1} title={titleOf({ place, page, chan })}>{titleOf({ place, page, chan })}</h1>
           )}
           <span className="sp-grow" />
-          {sidebar && !page && machineFilter}
           {hubOn && !sidebar && place !== "needs" && (
             <button type="button" className="btn needs-btn" onClick={() => goPlace("needs")}>
               Needs You
@@ -1470,6 +1640,7 @@ export default function App() {
             </button>
           )}
           {notesPanes && !detailsOpen && <NotesTools box={noteBox} wide={sidebar} machines={machines} host={filter} onHost={setFilter} />}
+          {onJobs && !detailsOpen && <JobsTools machines={machines} host={filter} onHost={setJobHost} onChoose={() => setSheet(true)} />}
           {onAccounts && !detailsOpen && <AccountsMenu onRefresh={refreshAll} onRestartAll={hubOn ? onAskRestart : undefined} restarting={restartingAll} />}
           {!hubOn && onAccounts && !detailsOpen && (
             <button type="button" className="icon-btn" aria-label="Settings" title="Settings" onClick={() => goPlace("settings")}>
@@ -1479,7 +1650,7 @@ export default function App() {
         </PaneBar>
         <main className={`content${panes ? " flush" : ""}`} id="panel" key={page === "channel" ? `${shownAt}/${chan.name}` : shownAt}>
           {panes ? (
-            notesPanes ? notesView() : needsPanes ? needsView() : accountPanes()
+            jobsPanes ? jobsView() : notesPanes ? notesView() : needsPanes ? needsView() : accountPanes()
           ) : (
             <div className="column">
               {page && layout === "narrow" && <p className="page-title" aria-hidden="true">{titleOf({ place, page, chan })}</p>}
@@ -1499,6 +1670,7 @@ export default function App() {
           }}
         />
       )}
+      {hubOn && <LaunchdSheet open={sheet && onJobs} d={hub} onRead={readAdopted} onClose={() => setSheet(false)} />}
       {askRestart && (
         <ConfirmDialog
           title="Restart all Claude windows?"

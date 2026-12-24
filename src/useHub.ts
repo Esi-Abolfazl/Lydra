@@ -27,6 +27,8 @@ export interface HubData {
   /** When each host was last reachable. */
   seen: Record<string, number>;
   adopted: { candidates: string[]; items: AdoptedJob[] } | null;
+  /** Why the last read of the launchd jobs failed. */
+  adoptedError?: string;
   /** "unknown" when the process list could not be read. */
   sessions: LiveSession[] | "unknown" | null;
 }
@@ -138,16 +140,22 @@ export function useHub(enabled: boolean) {
     });
   }, [once]);
 
+  const readAdopted = useCallback(() => once("adopted", async () => {
+    try {
+      const a = await api.hubAdopted();
+      setD((o) => ({ ...o, adopted: a, adoptedError: undefined }));
+    } catch (e) {
+      setD((o) => ({ ...o, adoptedError: String(e) }));
+    }
+  }), [once]);
+
   const refresh = useCallback(async () => {
     if (!enabled) return;
     // This Mac's reads do not wait for the machine list, which can wait on a sleeping machine.
     // shortcut: remote reads and the mark-read result still wait for the slowest machine in the list, add a
     // per-host status operation in hub_view.rs when the Machines screen is built.
     const here = Promise.allSettled([readHost(null), readChannels(null)]);
-    const adopted = once("adopted", async () => {
-      const a = await api.hubAdopted();
-      setD((o) => ({ ...o, adopted: a }));
-    });
+    const adopted = readAdopted();
     const sessions = once("sessions", async () => {
       let s: HubData["sessions"];
       try {
@@ -178,7 +186,7 @@ export function useHub(enabled: boolean) {
       ]);
     });
     await Promise.allSettled([here, adopted, sessions, hosts]);
-  }, [enabled, once, readHost, readChannels]);
+  }, [enabled, once, readHost, readChannels, readAdopted]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -219,7 +227,7 @@ export function useHub(enabled: boolean) {
     setD((o) => ({ ...o, ...split(notesRef.current) }));
   }, []);
 
-  return { data: d, refresh, readHost, forget, drop };
+  return { data: d, refresh, readHost, readAdopted, forget, drop };
 }
 
 /** Unread notifications of one host: IDs after its watermark (IDs sort by time) and not marked read one by one. */

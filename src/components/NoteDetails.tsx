@@ -9,7 +9,7 @@ import { REACH_TEXT, lcFirst, outcomeText, skipReason } from "./ChannelParts";
 import { CmdText } from "./CmdText";
 import { Claims, Command, Fact, OutputBox } from "./Facts";
 import { CheckIcon, ChevronRightIcon, TrashIcon } from "./icons";
-import { CLAIMS_NOTE, cap, hasClaims, whoName } from "./JobChange";
+import { CLAIMS_NOTE, cap, hasClaims, whoName } from "./JobDecision";
 import { awayNote, levelOf, noteTitle, type Note, type Notes } from "./Notifications";
 import { Pane } from "./TwoPane";
 

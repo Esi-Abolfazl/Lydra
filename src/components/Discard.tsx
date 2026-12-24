@@ -1,17 +1,23 @@
 // Leaving a changed form asks first. Forms report only whether they changed, never their values.
-import { useEffect, useId, useRef, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 /** The root element of each changed form. */
 const changed = new Set<RefObject<Element | null>>();
+/** An open question hears that a draft ended. */
+const ended = new Set<() => void>();
 let passing = false;
 
 /** Put the returned ref on the form's root: Escape asks only for the form it closes. */
 export function useDirty<T extends Element = HTMLFormElement>(on: boolean) {
   const ref = useRef<T>(null);
-  useEffect(() => {
+  // A layout effect: a form that left asks nothing for a focus move in the same commit.
+  useLayoutEffect(() => {
     if (!on) return;
     changed.add(ref);
-    return () => void changed.delete(ref);
+    return () => {
+      changed.delete(ref);
+      ended.forEach((f) => f());
+    };
   }, [on]);
   return ref;
 }
@@ -19,6 +25,9 @@ export function useDirty<T extends Element = HTMLFormElement>(on: boolean) {
 /** Whether any form is changed, or with `within` the form that holds it. */
 export const isDirty = (within?: Node) =>
   !passing && (within ? [...changed].some((r) => r.current?.contains(within)) : changed.size > 0);
+
+/** The name of the changed thing, where its form's root carries `data-name`. */
+const dirtyName = () => [...changed].map((r) => r.current?.getAttribute("data-name")).find(Boolean);
 
 /** Leaves without asking: after a save, a Cancel press or a confirmed discard. */
 export function passDirty(leave: () => void) {
@@ -61,5 +70,14 @@ export function ConfirmDialog({ title, body, keep, act, onKeep, onAct }: Confirm
 }
 
 export function DiscardDialog({ onKeep, onDiscard }: { onKeep: () => void; onDiscard: () => void }) {
-  return <ConfirmDialog title="Discard your changes?" body="What you typed here is not saved." keep="Keep editing" act="Discard" onKeep={onKeep} onAct={onDiscard} />;
+  const name = dirtyName();
+  // The question belongs to the drafts it was asked about: it closes when they are gone, whoever ended them.
+  const [mine] = useState(() => [...changed]);
+  useEffect(() => {
+    const check = () => { if (!mine.some((r) => changed.has(r))) onKeep(); };
+    ended.add(check);
+    check();
+    return () => void ended.delete(check);
+  });
+  return <ConfirmDialog title={name ? `Discard your changes to ${name}?` : "Discard your changes?"} body="What you typed here is not saved." keep="Keep editing" act={name ? "Discard changes" : "Discard"} onKeep={onKeep} onAct={onDiscard} />;
 }

@@ -40,7 +40,7 @@ vi.mock("./update", async () => ({
 import App from "./App";
 import { EditForm } from "./components/JobChange";
 import NeedsDetails from "./components/NeedsDetails";
-import { Jobs } from "./components/HubViews";
+import JobDetails from "./components/JobDetails";
 import type { HubData } from "./useHub";
 import * as api from "./api";
 import * as update from "./update";
@@ -487,10 +487,58 @@ describe("App", () => {
     change.unmount();
 
     mocked(api.hubJobAct).mockClear();
-    const jobs = (j: object) => <Jobs d={data(j)} filter={undefined} multi={false} fmt="day" onRefresh={() => {}} onOpenMachines={() => {}} onAddChannel={() => {}} />;
+    const jobs = (j: object) => <JobDetails id="job/./j" d={data(j)} fmt="day" multi={false} decs={{}} onDecide={(_, __, f) => void f()}
+      onEditing={() => {}} onEngaged={() => {}} onSaved={() => {}} onChoose={() => {}} leave={(then) => then()} onOpenMachines={() => {}} onAddChannel={() => {}} onNotifications={() => {}} />;
     const list = render(jobs(pending("old", "a")));
     await review("Approve and enable", () => list.rerender(jobs(pending("new", "b"))));
     expect(api.hubJobAct).toHaveBeenCalledExactlyOnceWith(null, "j", "approve", "b");
+    vi.useRealTimers();
+  });
+
+  it("Approve follows the text on screen: a new one shows from its top, the owner's own Turn off keeps it", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance"] });
+    const m = { name: null, url: null, fingerprint: null, state: "online" as const, owner: true };
+    const job = { name: "j", schedule: { every: "1h" }, cmd: ["base"], cwd: null, env: {}, timeoutSecs: 60, state: "enabled" as const, createdBy: "agent" };
+    const at = (state: "enabled" | "disabled", specHash: string, timeoutSecs: number, hash: string) => ({
+      job: { ...job, state }, specHash, running: false, run: { lastRunAt: null, lastExit: null, nextRunAt: null, interrupted: false },
+      change: { job: { ...job, timeoutSecs }, hash, created: "2026-12-24T10:00:00Z", addedBy: null },
+    });
+    const view = (j: object) => <JobDetails id="job/./j" d={{ view: { machines: [m] }, jobs: { ".": [j] }, jobErrors: {}, channels: {}, notes: {}, copies: [], seen: {}, adopted: null } as unknown as HubData}
+      fmt="day" multi={false} decs={{}} onDecide={(_, __, f) => void f()} leave={(then) => then()}
+      onEditing={() => {}} onEngaged={() => {}} onSaved={() => {}} onChoose={() => {}} onOpenMachines={() => {}} onAddChannel={() => {}} onNotifications={() => {}} />;
+    const approve = () => screen.getByRole("button", { name: "Approve change" });
+    mocked(api.hubChangeAct).mockClear();
+    const r = render(view(at("enabled", "a", 90, "c")));
+    // Turned off, nothing the owner reads changed: no notice.
+    r.rerender(view(at("disabled", "b", 90, "c")));
+    expect(screen.queryByRole("button", { name: "Show new version" })).toBeNull();
+    expect(approve()).not.toHaveAttribute("aria-disabled");
+    // An agent's change in the same kind of read.
+    r.rerender(view(at("enabled", "d", 300, "e")));
+    expect(approve()).toHaveAttribute("aria-disabled", "true");
+    const scroll = document.querySelector<HTMLElement>(".pane-scroll")!;
+    scroll.scrollTop = 500;
+    fireEvent.click(screen.getByRole("button", { name: "Show new version" }));
+    expect(scroll.scrollTop).toBe(0);
+    vi.advanceTimersByTime(700);
+    fireEvent.click(approve());
+    await flush();
+    expect(api.hubChangeAct).toHaveBeenCalledExactlyOnceWith(null, "j", "approve", "e");
+    // The owner saves an edit of a pending job, and an agent's edit comes in the same read: it is not the owner's own.
+    r.unmount();
+    const pending = (specHash: string, cmd: string, timeoutSecs: number) => ({ ...at("enabled", specHash, 90, "c"), change: null, job: { ...job, state: "pending" as const, cmd: [cmd], timeoutSecs } });
+    mocked(api.hubEditJob).mockResolvedValueOnce({ result: "pending", job: pending("f", "base", 120).job });
+    const own = render(view(pending("a", "base", 60)));
+    vi.advanceTimersByTime(700);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await flush();
+    own.rerender(view(pending("g", "agents-own", 120)));
+    await flush();
+    expect(screen.getByRole("button", { name: "Approve and enable" })).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Show new version" }));
+    expect(screen.getByText(/^Changed:/)).toHaveTextContent("Changed: Command");
     vi.useRealTimers();
   });
 

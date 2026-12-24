@@ -4,10 +4,9 @@ import * as api from "../api";
 import { hostKey, hostLabel, timeText } from "../hub";
 import type { HubData } from "../useHub";
 import type { ChannelKind, ChannelLevel, ChannelReach, ChannelResult, HubSource } from "../types";
-import { KIND_LABEL, LEVEL_TEXT, MoreCue, NotifyBlock, REACH_TEXT, errorText, outcomeText, resultText, skipReason, summaryOf, useChannelData, useScrollCue, validSource } from "./ChannelParts";
+import { Sub, KIND_LABEL, LEVEL_TEXT, MoreCue, NotifyBlock, REACH_TEXT, errorText, outcomeText, resultText, skipReason, summaryOf, useChannelData, useScrollCue, validSource } from "./ChannelParts";
 import { Callout, Failed, Loading } from "./Views";
 import { useDirty } from "./Discard";
-import { Sub } from "./JobChange";
 import { ChevronRightIcon } from "./icons";
 
 /** Which machine and channel the pages show. `name` is the open channel; `filter` presets Sources; `test` focuses Send test. */
