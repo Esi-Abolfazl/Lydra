@@ -7,7 +7,7 @@ import TwoPane, { Pane, PaneBar } from "./components/TwoPane";
 import NeedsDetails, { headOf, type DecisionKind, type Owned } from "./components/NeedsDetails";
 import AddAccount from "./components/AddAccount";
 import AttentionBlock from "./components/AttentionBlock";
-import { BackIcon, GearIcon, NeedsYouIcon, PlusIcon } from "./components/icons";
+import { BackIcon, GearIcon, NeedsYouIcon, PlusIcon, SidebarIcon, UpdateIcon } from "./components/icons";
 import { PlaceMenu, placeLabel, PLACES, Sidebar, useLayout, type Marks, type Place } from "./components/Frame";
 import { NeedsList, NeedsStates, pendingReads, type RowAct } from "./components/NeedsYou";
 import { Callout, Empty, Failed, Loading } from "./components/Views";
@@ -159,8 +159,9 @@ export default function App() {
   const addMachNow = useRef(addMach);
   addMachNow.current = addMach;
   const addMachN = useRef(0);
-  /** Ctrl Command S hides the sidebar. */
-  const [sideOff, setSideOff] = useState(false);
+  /** The sidebar shows only its icons. */
+  const [rail, setRail] = useState(() => localStorage.getItem("lydra.rail") === "1");
+  useEffect(() => localStorage.setItem("lydra.rail", rail ? "1" : "0"), [rail]);
   const [chanQ, setChanQ] = useState("");
   const [srcQ, setSrcQ] = useState("");
   /** The Add channel form, which takes the place of the details. */
@@ -574,7 +575,7 @@ export default function App() {
   const here = history.list[history.at];
   const { place, page }: Nav = hubOn || here.place === "settings" ? here : { place: "accounts", page: null };
   const layout = useLayout();
-  const sidebar = hubOn && layout === "wide" && !sideOff;
+  const sidebar = hubOn && layout === "wide";
 
   const onAccounts = place === "accounts";
   const onNeeds = place === "needs" && !page;
@@ -1546,7 +1547,7 @@ export default function App() {
     if (hubOn && e.metaKey && e.ctrlKey && e.key.toLowerCase() === "s") {
       if (document.querySelector("dialog, [role=dialog], [role=menu]")) return;
       e.preventDefault();
-      setSideOff((v) => !v);
+      if (sidebar) setRail((v) => !v);
       return;
     }
     const panel = document.getElementById("panel");
@@ -1677,10 +1678,12 @@ export default function App() {
     });
   };
   const restart = updatePhase === "ready" || restarting ? restartNow : null;
-  const restartButton = (className: string) =>
+  // An icon cannot say "Restarting…", so it fades (no data-busy).
+  const restartButton = (className: string, iconOnly = false) =>
     restart && (
-      <button type="button" className={className} title={`Version ${updateVersion} is ready`} aria-disabled={restarting || undefined} data-busy={restarting || undefined} onClick={restart}>
-        {restarting ? "Restarting…" : "Restart to update"}
+      <button type="button" className={className} title={iconOnly && restarting ? "Restarting…" : `${iconOnly ? "Restart to update. " : ""}Version ${updateVersion} is ready`} aria-disabled={restarting || undefined} data-busy={(!iconOnly && restarting) || undefined} onClick={restart}>
+        {iconOnly && <UpdateIcon />}
+        <span className={iconOnly ? "sr-only" : undefined}>{restarting ? "Restarting…" : "Restart to update"}</span>
       </button>
     );
   const fileError = payload?.error && payload.accounts.length === 0;
@@ -2184,9 +2187,14 @@ export default function App() {
   return (
     <div className={`frame${hubOn ? " mac" : ""}${sidebar ? " with-side" : ""}`}>
       <div className="sr-only" role="status" aria-live="polite">{moved?.text && <p key={moved.n}>{moved.text}</p>}</div>
-      {sidebar && <Sidebar place={place} marks={marks} onPlace={goPlace} foot={restartButton("btn side-restart")} />}
+      {sidebar && <Sidebar place={place} marks={marks} onPlace={goPlace} foot={restartButton("btn side-restart", rail)} rail={rail} />}
       <main className="main">
         <PaneBar details={panes && layout === "wide" ? head ?? null : undefined}>
+          {sidebar && (
+            <button type="button" className="icon-btn side-toggle" aria-label={rail ? "Expand sidebar" : "Collapse sidebar"} title={`${rail ? "Expand" : "Collapse"} sidebar (⌃⌘S)`} onClick={() => setRail(!rail)}>
+              <SidebarIcon />
+            </button>
+          )}
           {(backTo || detailsOpen) && (
             <button type="button" className="quiet back" aria-label={`Back to ${backName}`} aria-disabled={(detailsOpen && (editing || addChan || addMach) && cancelOff) || undefined} onClick={detailsOpen && (editing || addChan || addMach) ? closeForm : backTo ? back : toList}>
               <BackIcon />

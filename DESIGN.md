@@ -106,9 +106,15 @@ its own. The one exception is Fable's violet (`--sfab`).
 
 | Window | Shows |
 | --- | --- |
-| 900px and up | Sidebar 200, list 360, details |
+| 900px and up | Sidebar 200, or 84 with icons only; list 360, details |
 | 680 to 899px | List and details. The toolbar title is the menu of places |
 | 400 to 679px | One column. Details replace the list, with a named Back button |
+
+The owner sets the list's width with the divider: drag it, use the arrow keys, or double-click for 360px. One width serves every
+place and is kept. List and details never get less than 320px each.
+
+The toolbar's first button (Control-Command-S) switches the sidebar to icons only and back. There, names are tooltips, and counts,
+numbers and dots stay at the icon's right.
 
 Every form or page that replaces the details has a Back arrow left of its title, never only a Cancel at the bottom: the owner wants to return at once, from the top left. In one column the toolbar's Back does this. Both ask before a changed form closes.
 

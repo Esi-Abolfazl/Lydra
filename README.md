@@ -49,7 +49,8 @@ sudo apt install ./Lydra_*_Linux_x64.deb
 - **Accounts**: the list shows each account with its status and its 5-hour and weekly use. The details beside it show the selected account: every limit, running sessions (macOS), scheduled tasks, sync group, label and color, and "Remove account…". The list starts on the "Use next" account. In a narrow window the details replace the list, and "‹ Accounts" returns.
 - **Add account**: click the + button and give it a name. Then click Open and sign in to Claude there. Lydra asks for no sign-in of its own.
 - **Open**: click Open on an account's row, or under its details, to open its Claude window.
-- **Keyboard** (Ctrl replaces ⌘ on Windows and Linux): Up and Down move through the accounts, Right reaches Open, Return moves to the details and Escape goes back. ⌘N adds an account, ⌘O opens the selected one and ⌘R refreshes. ⌘N also adds a channel or a machine in those places, and Control-⌘-S hides or shows the sidebar.
+- **Keyboard** (Ctrl replaces ⌘ on Windows and Linux): Up and Down move through the accounts, Right reaches Open, Return moves to the details and Escape goes back. ⌘N adds an account, ⌘O opens the selected one and ⌘R refreshes. ⌘N also adds a channel or a machine in those places, and Control-⌘-S shrinks the sidebar to its icons and back.
+- **Panel sizes**: drag the line between a list and its details, or focus it and use the arrow keys. Double-click it for the normal width. Lydra keeps the width.
 - **Restart all Claude windows**: tray menu item, or the ··· menu in Accounts. Use it after a Claude update. Lydra asks you first, in the window; the tray item opens the window to ask. It then asks each window to quit, syncs once and reopens the ones that were open. A window that does not quit stays open and you quit it yourself.
 - **Scheduled tasks**: an account with tasks shows a "Scheduled tasks" line in its details. Lydra never changes or copies a task.
 - **Sign in**: quit your other Claude windows first. The sign-in can open in another account.
@@ -61,7 +62,7 @@ sudo apt install ./Lydra_*_Linux_x64.deb
 
 ## Background hub (macOS)
 
-The window has a sidebar with Accounts, Needs You, Notifications, Jobs, Sessions, Channels, Machines and Settings. Below 900px the sidebar becomes a menu in the title. `lydrad`, a background service, does the work, so notifications and jobs keep going when the window is closed.
+The window has a sidebar with Accounts, Needs You, Notifications, Jobs, Sessions, Channels, Machines and Settings. The button left of the title (or Control-Command-S) shrinks the sidebar to its icons and back. Below 900px the sidebar becomes a menu in the title. `lydrad`, a background service, does the work, so notifications and jobs keep going when the window is closed.
 
 - **Needs You**: what waits for you now, such as an approval, a failed job or a sign-in. Open an item to see its details and act there. An approval shows the command first, and environment values stay hidden until you click "Show values". A change shows Was and Now for what differs. If a request changes while it is open, approving and dismissing are off until you look at the new version. An action that failed stays with its item until the item changes or leaves. After five failed jobs, one "Show N more failed jobs" row holds the rest until you press it or the visit ends; the counts always include them.
 

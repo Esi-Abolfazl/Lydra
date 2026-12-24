@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { useSettled } from "./useSettled";
 
 /** The details side: what scrolls, and the main action pinned under it. A form renders this itself. */
@@ -61,6 +61,71 @@ export function PaneBar({ children, details }: { children: ReactNode; details?: 
   );
 }
 
+const WIDTH_KEY = "lydra.listWidth";
+/** The width the owner asked for, on every screen. App.css has the default and keeps both sides readable. */
+const setWidth = (px: number) => document.documentElement.style.setProperty("--list-w", `${px}px`);
+const saved = Number(localStorage.getItem(WIDTH_KEY));
+if (saved > 0) setWidth(saved);
+
+/** The line between the list and the details: drag it, use the arrow keys, or double-click for the default width. */
+function Divider() {
+  const bar = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ from: number; moved: boolean } | null>(null);
+  const width = () => bar.current!.previousElementSibling!.getBoundingClientRect().width;
+  // What is on screen, after the limits of App.css: the next move starts there, and a wider window does not grow the list.
+  const save = () => {
+    const px = Math.round(width());
+    setWidth(px);
+    localStorage.setItem(WIDTH_KEY, String(px));
+  };
+  const reset = () => {
+    document.documentElement.style.removeProperty("--list-w");
+    localStorage.removeItem(WIDTH_KEY);
+  };
+  useEffect(() => {
+    const el = bar.current!, list = el.previousElementSibling!;
+    const say = () => el.setAttribute("aria-valuenow", String(Math.round((list.clientWidth / (el.parentElement!.clientWidth || 1)) * 100)));
+    const seen = new ResizeObserver(say);
+    seen.observe(list);
+    seen.observe(el.parentElement!);
+    return () => seen.disconnect();
+  }, []);
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "Enter") reset();
+    else {
+      const to = { ArrowLeft: width() - 16, ArrowRight: width() + 16, Home: 0, End: 9999 }[e.key];
+      if (to === undefined) return;
+      setWidth(to);
+      save();
+    }
+    e.preventDefault();
+  };
+  const onPointerDown = (e: PointerEvent) => {
+    // A Control-click opens the context menu, which swallows the release.
+    if (e.button !== 0 || e.ctrlKey) return;
+    bar.current!.setPointerCapture(e.pointerId);
+    drag.current = { from: e.clientX - width(), moved: false };
+  };
+  const onPointerMove = (e: PointerEvent) => {
+    if (!drag.current) return;
+    // The release was missed: the drag is over.
+    if (!(e.buttons & 1)) return onLostPointerCapture();
+    drag.current.moved = true;
+    setWidth(e.clientX - drag.current.from);
+  };
+  const onLostPointerCapture = () => {
+    if (drag.current?.moved) save();
+    drag.current = null;
+  };
+  return (
+    <div ref={bar} className="divider" role="separator" aria-orientation="vertical" aria-label="List width" aria-valuemin={0} aria-valuemax={100} tabIndex={0}
+      title="Drag to resize. Double-click to reset." onKeyDown={onKeyDown} onDoubleClick={reset}
+      // A drag selects no text and takes no focus.
+      onMouseDown={(e) => e.preventDefault()} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onLostPointerCapture={onLostPointerCapture} />
+  );
+}
+
 /**
  * List and details side by side; in one column (below 680 px) `open` shows the details instead of the list.
  * `top` stays above the list and `foot` under it. The details bring their own `Pane`. `label` names them.
@@ -73,6 +138,7 @@ export default function TwoPane({ top, list, foot, details, open, label }: { top
         <div className="list-scroll">{list}</div>
         {foot}
       </div>
+      <Divider />
       <section className="pane-details" aria-label={label}>{details}</section>
     </div>
   );

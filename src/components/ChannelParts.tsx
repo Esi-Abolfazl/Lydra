@@ -114,7 +114,14 @@ export function useScrollCue<T extends HTMLElement>(deps: DependencyList) {
     const edge = el.getBoundingClientRect().bottom;
     setMore(Array.from(el.children).filter((li) => li.getBoundingClientRect().bottom > edge + 1).length);
   }, []);
-  useLayoutEffect(measure, deps);
+  useLayoutEffect(() => {
+    measure();
+    if (!ref.current) return;
+    // The divider changes the width, so rows wrap or unwrap.
+    const seen = new ResizeObserver(measure);
+    seen.observe(ref.current);
+    return () => seen.disconnect();
+  }, deps);
   return { ref, more, measure };
 }
 

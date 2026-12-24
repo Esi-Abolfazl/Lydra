@@ -68,19 +68,21 @@ function BrandMark() {
   );
 }
 
-export function Sidebar({ place, marks, onPlace, foot }: { place: Place; marks: Marks; onPlace: (p: Place) => void; foot: ReactNode }) {
+/** `rail`: icons only. Each name moves to the tooltip and stays for screen readers. */
+export function Sidebar({ place, marks, onPlace, foot, rail }: { place: Place; marks: Marks; onPlace: (p: Place) => void; foot: ReactNode; rail: boolean }) {
   // A nav is no grid: the grid handler must not reach the DOM.
   const { onGridKeyDown: _grid, ...roving } = useRoving<HTMLElement>();
   const item = (id: Place, label: string, Icon: () => ReactNode) => (
-    <button key={id} type="button" className="place" data-row aria-current={place === id ? "page" : undefined} onClick={() => onPlace(id)}>
+    <button key={id} type="button" className="place" data-row title={rail ? label : undefined} aria-current={place === id ? "page" : undefined} onClick={() => onPlace(id)}>
       <Icon />
-      <span className="ellipsis">{label}</span>
+      <span className={rail ? "sr-only" : "ellipsis"}>{label}</span>
       <Mark place={id} marks={marks} />
     </button>
   );
   return (
-    <aside className="side">
-      <div className="side-top" data-tauri-drag-region="deep"><BrandMark /></div>
+    <aside className={`side${rail ? " rail" : ""}`}>
+      {/* The window buttons fill the top of the rail. */}
+      <div className="side-top" data-tauri-drag-region="deep">{!rail && <BrandMark />}</div>
       <nav aria-label="Places" {...roving}>
         {PLACES.map(([id, label, Icon]) => item(id, label, Icon))}
         <span className="sp-grow" />

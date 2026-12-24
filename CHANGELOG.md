@@ -9,6 +9,8 @@ Format: one `## [version]` heading per release. The lines under it, until the ne
 ## What's new
 
 - The whole window is new. A sidebar lists the places: Accounts, Needs You, Notifications, Jobs, Sessions, Channels and Machines, with Settings below. You pick an item in a list and its details open beside it. In a narrow window the details replace the list.
+- You can drag the line between a list and its details to give either side more room. Double-click it for the normal width.
+- The sidebar can shrink to its icons. Click the button left of the title or press Control-⌘-S.
 - Needs You collects what waits for you: approvals, failed jobs, broken channels and sign-ins. Open an item to see its details and act there.
 - An approval shows the whole command, folder and schedule. When an agent changes a job, you see what it was and what it is now. If the request changes while you read it, Approve turns off until you look at the new version.
 - The menu bar icon is the Lydra logo and fills with your usage: the tall dragon is the 5-hour limit, the short one the weekly limits. Settings has two more styles, an app tile and a border.
