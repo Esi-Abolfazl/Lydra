@@ -1,4 +1,3 @@
-/** "5m", "1h 29m", "2d 3h": the launcher's fmtSpan. */
 /** usage-band's bar color, ported from hooks/pills.ts:236-254 (format.test.ts holds values from the original). */
 const GREY = "#9a988f";
 const STOPS: [number, [number, number, number]][] = [
@@ -22,10 +21,10 @@ export function meterColor(pct: number): string {
 
 export function fmtSpan(ms: number): string {
   const m = Math.max(0, Math.round(ms / 60_000));
-  if (m < 60) return `${m}m`;
+  if (m < 60) return `${m} min`;
   const h = Math.floor(m / 60);
-  if (h < 24) return m % 60 === 0 ? `${h}h` : `${h}h ${m % 60}m`;
-  return h % 24 === 0 ? `${Math.floor(h / 24)}d` : `${Math.floor(h / 24)}d ${h % 24}h`;
+  if (h < 24) return m % 60 === 0 ? `${h} h` : `${h} h ${m % 60} min`;
+  return h % 24 === 0 ? `${Math.floor(h / 24)} d` : `${Math.floor(h / 24)} d ${h % 24} h`;
 }
 
 /** An age, the one place it is formatted: "just now", "5 min ago", "3 h ago", "2 d ago". */
@@ -96,3 +95,6 @@ export function firstGrapheme(s: string): string {
 
 /** Wraps a right-to-left name in isolate marks, so it cannot reorder the sentence around it. */
 export const isolate = (s: string) => (/[\u0590-\u08ff\ufb1d-\ufefc]/.test(s) ? `\u2068${s}\u2069` : s);
+
+/** Nobody sees the window. A focused one counts as seen, in case a system never reports "visible" again. */
+export const isHidden = () => document.visibilityState === "hidden" && !document.hasFocus();

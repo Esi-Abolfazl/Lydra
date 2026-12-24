@@ -9,7 +9,7 @@ pub fn install_cli(home: &Path, exe: &Path) -> Result<PathBuf, String> {
     }
     let s = exe.to_string_lossy();
     if s.contains("/AppTranslocation/") {
-        return Err("move Lydra to Applications first".into());
+        return Err("Move Lydra to Applications first.".into());
     }
     if !s.contains(".app/Contents/MacOS/") {
         return Err("Lydra is not running from an app bundle".into());
@@ -31,11 +31,11 @@ fn link(link: &Path, target: &Path) -> Result<PathBuf, String> {
         Ok(m) if m.file_type().is_symlink() => {
             let old = std::fs::read_link(link).map_err(io)?;
             if !old.to_string_lossy().ends_with(".app/Contents/MacOS/lydra-cli") {
-                return Err("~/.local/bin/lydra exists and is not Lydra's; remove it first".into());
+                return Err("Another file is at ~/.local/bin/lydra. Remove it, then try again.".into());
             }
             std::fs::remove_file(link).map_err(io)?;
         }
-        Ok(_) => return Err("~/.local/bin/lydra exists and is not Lydra's; remove it first".into()),
+        Ok(_) => return Err("Another file is at ~/.local/bin/lydra. Remove it, then try again.".into()),
     }
     std::os::unix::fs::symlink(target, link).map_err(io)?;
     Ok(link.to_path_buf())

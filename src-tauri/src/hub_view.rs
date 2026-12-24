@@ -122,7 +122,7 @@ mod imp {
     /// Window wording for a client error. The CLI keeps its own (`ClientErr` Display).
     fn msg(e: &ClientErr) -> String {
         match e {
-            ClientErr::Down => "lydrad is not running.".into(),
+            ClientErr::Down => "The background hub isn't running.".into(),
             ClientErr::Pin => "The machine presented a different certificate. Lydra stopped talking to it.".into(),
             ClientErr::Status(401, _) => "The machine refused this token.".into(),
             ClientErr::Status(403, _) => "This needs the machine's owner token.".into(),
@@ -135,10 +135,10 @@ mod imp {
             ClientErr::Status(400, k) if k == "invalid-slug" => "Use at least one letter or digit in the name.".into(),
             ClientErr::Status(404, k) if k == "no-change" => "This change is gone.".into(),
             ClientErr::Status(404, k) if k == "no-such-app" => "That app has no token.".into(),
-            ClientErr::Status(404, _) => "That job no longer exists.".into(),
-            ClientErr::Status(c, k) => format!("The machine answered {c} ({k})."),
+            ClientErr::Status(404, _) => "This job no longer exists.".into(),
+            ClientErr::Status(c, k) => format!("The machine answered with an error ({c}, {k})."),
             ClientErr::Net(k) if k == "timeout" => "The machine did not answer in time.".into(),
-            ClientErr::Net(k) => format!("Could not reach the machine ({k})."),
+            ClientErr::Net(_) => "Could not reach the machine.".into(),
             ClientErr::Invalid(m) => m.to_string(),
         }
     }
@@ -198,15 +198,15 @@ mod imp {
         // lydrad older than the channel endpoints answers 404 with no error code.
         // Channel names and source ids use `valid_source`, which allows dots and underscores.
         let key = |k: &str| {
-            if hub::api::valid_source(k) && k != "." && k != ".." { Ok(()) } else { Err("invalid name".to_string()) }
+            if hub::api::valid_source(k) && k != "." && k != ".." { Ok(()) } else { Err("Lydra can't use this name.".to_string()) }
         };
-        let rule = |k: &str| if hub::routes::valid_key(k) && k != "." && k != ".." { Ok(()) } else { Err("invalid name".to_string()) };
+        let rule = |k: &str| if hub::routes::valid_key(k) && k != "." && k != ".." { Ok(()) } else { Err("Lydra can't use this name.".to_string()) };
         let chan = |x: ClientErr| match x {
-            ClientErr::Status(404, k) if k == "no-such-channel" => "That channel no longer exists.".to_string(),
+            ClientErr::Status(404, k) if k == "no-such-channel" => "This channel no longer exists.".to_string(),
             ClientErr::Status(404, k) if k == "error" => "Update lydrad on this machine to manage channels.".to_string(),
             ClientErr::Status(409, k) if k == "channel-exists" => "A channel with that name already exists.".to_string(),
-            ClientErr::Status(400, k) if k == "kind-fixed" => "A channel's kind cannot change.".to_string(),
-            ClientErr::Status(400, k) if k == "unsupported-kind" => "This machine cannot send that kind of channel.".to_string(),
+            ClientErr::Status(400, k) if k == "kind-fixed" => "You can't change a channel's kind. Add a new channel instead.".to_string(),
+            ClientErr::Status(400, k) if k == "unsupported-kind" => "This machine can't use that kind of channel.".to_string(),
             ClientErr::Status(400, k) if k == "invalid-url" => "Use an http:// or https:// address.".to_string(),
             x => msg(&x),
         };
@@ -252,7 +252,7 @@ mod imp {
                     }
                     "enable" | "disable" | "run" | "stop" => c.post(&path(&act), json!({})).await.map_err(e),
                     "remove" => c.job_remove(&name).await.map_err(e),
-                    _ => Err("unknown action".into()),
+                    _ => Err("Lydra doesn't know this action.".into()),
                 }
             }
             Op::EditJob { host, name, patch } => {
@@ -272,7 +272,7 @@ mod imp {
                         let q = change_hash.map(|h| format!("?changeHash={h}")).unwrap_or_default();
                         c.delete(&format!("/v1/jobs/{name}/change{q}")).await.map_err(edit)
                     }
-                    _ => Err("unknown action".into()),
+                    _ => Err("Lydra doesn't know this action.".into()),
                 }
             }
             Op::Agents { host } => client(&host)?.get("/v1/agents").await.map_err(e),
@@ -289,13 +289,13 @@ mod imp {
             }
             Op::RevokeAgent { host, slug } => {
                 if !hub::jobs::valid_name(&slug) {
-                    return Err("invalid app".into());
+                    return Err("Choose an app from the list.".into());
                 }
                 client(&host)?.delete(&format!("/v1/agents/{slug}")).await.map_err(e)
             }
             Op::AgentSetup { slug, name } => {
                 if !hub::jobs::valid_name(&slug) {
-                    return Err("invalid app".into());
+                    return Err("Choose an app from the list.".into());
                 }
                 let c = client(&None)?;
                 match c.post("/v1/agents", json!({ "name": name, "slug": slug })).await {
@@ -461,7 +461,7 @@ mod imp {
                 match act.as_str() {
                     "run" => crate::adopt::run(&label, &labels)?,
                     "stop" => crate::adopt::stop(&label, &labels)?,
-                    _ => return Err("unknown action".into()),
+                    _ => return Err("Lydra doesn't know this action.".into()),
                 }
                 Ok(json!({}))
             }

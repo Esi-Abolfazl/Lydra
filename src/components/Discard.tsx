@@ -79,5 +79,5 @@ export function DiscardDialog({ onKeep, onDiscard }: { onKeep: () => void; onDis
     check();
     return () => void ended.delete(check);
   });
-  return <ConfirmDialog title={name ? `Discard your changes to ${name}?` : "Discard your changes?"} body="What you typed here is not saved." keep="Keep editing" act={name ? "Discard changes" : "Discard"} onKeep={onKeep} onAct={onDiscard} />;
+  return <ConfirmDialog title={name ? `Discard your changes to ${name}?` : "Discard your changes?"} body="Your changes aren't saved." keep="Keep editing" act="Discard changes" onKeep={onKeep} onAct={onDiscard} />;
 }

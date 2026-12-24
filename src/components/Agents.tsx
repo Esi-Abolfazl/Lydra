@@ -1,10 +1,11 @@
 // "Agents and command line": the lydra command, and each agent app's token and setup. A token is never shown.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import * as api from "../api";
-import { claimText } from "../hub";
+import { claimText, dateText } from "../hub";
 import type { AgentApp } from "../types";
 import { about, other, type Failure } from "../useHub";
 import { useDirty } from "./Discard";
+import { useRowSlides } from "./motion";
 import { Failed, holdsFocus, useShown } from "./Views";
 
 /** Agent apps Lydra offers by name. Any other name works too. */
@@ -15,8 +16,6 @@ const PRESETS: { slug: string; name: string }[] = [
   { slug: "cursor", name: "Cursor" },
   { slug: "opencode", name: "OpenCode" },
 ];
-
-const dateText = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 /** A failure that ends after its view is gone goes to the window's line. */
 type Tell = (here: { readonly current: boolean }, f: Failure) => void;
@@ -126,7 +125,7 @@ export function CliButtonsAlone({ setupOnly, tell, untell }: { setupOnly?: boole
       <p className="note">{label}</p>
       <div className="acts">
         {list.map((a) => (
-          <button key={a.slug} type="button" className="btn" aria-disabled={!!setup.busy || undefined} onClick={() => void setup.copy(a).then((ok) => { if (ok) setPicking(false); })}>
+          <button key={a.slug} type="button" className="btn" aria-disabled={!!setup.busy || undefined} data-busy={setup.busy === a.slug || undefined} onClick={() => void setup.copy(a).then((ok) => { if (ok) setPicking(false); })}>
             {setup.busy === a.slug ? `Setting up ${a.name}…` : a.name}
           </button>
         ))}
@@ -273,9 +272,11 @@ export default function AgentsPage({ leave, tell, untell }: {
   const named = apps?.filter((a) => !a.legacy) ?? [];
   const legacy = apps?.find((a) => a.legacy);
   const rows = [...named, ...(legacy ? [legacy] : [])];
+  const list = useRef<HTMLUListElement>(null);
+  useRowSlides(list, rows.map((a) => a.slug).join("\n"), !!apps);
   return (
     <div ref={root} className="settings">
-      <p className="dim hint">The lydra command lets scripts send notifications and add jobs. Agents use it through MCP; paste the agent setup into their config.</p>
+      <p className="dim hint">The lydra command lets scripts send notifications and add jobs. To connect an agent, copy its setup below and paste it into the agent's settings.</p>
       <section className="settings-group" aria-label="Command line">
         <div className="box">
           <div className="row">
@@ -288,32 +289,32 @@ export default function AgentsPage({ leave, tell, untell }: {
       <section className="settings-group" aria-labelledby="agent-apps-h">
         <h2 id="agent-apps-h" className="group-h">Agent apps</h2>
         <p className="dim hint">Each app gets its own token. Revoke one to cut off only that app.</p>
-        {error && <Failed retry={load}>Could not load agent apps: {error}</Failed>}
+        {error && <Failed retry={load}>Could not read agent apps: {error}</Failed>}
         {!apps ? (
           !error && <p className="empty">Loading agent apps…</p>
         ) : (
           <>
-            {rows.length === 0 && result?.row !== undefined && <p className="result ok" role="status">{result.text}</p>}
+            {rows.length === 0 && result?.row !== undefined && <p className="result ok fade-in" role="status">{result.text}</p>}
             {named.length === 0 && (
               <p className="dim hint">
                 {legacy ? "Add an app per agent, then revoke the legacy token." : "No agent apps yet. Add one so its jobs and notifications show which app sent them."}
               </p>
             )}
             {rows.length > 0 && (
-              <ul className="box app-list">
+              <ul ref={list} className="box app-list" role="list" aria-labelledby="agent-apps-h">
                 {rows.map((a, i) => (
                   <Fragment key={a.slug}>
-                  {result?.row === i && <li><p className="result ok" role="status">{result.text}</p></li>}
-                  <li>
+                  {result?.row === i && <li><p className="result ok fade-in" role="status">{result.text}</p></li>}
+                  <li data-slide={a.slug}>
                     <div className="row">
                       <div className="text">
                         <b>{claimText(a.name)}</b>
-                        <span className="hint">{a.legacy ? "Shared by every agent set up before 0.3.0" : a.created ? `Added ${dateText(a.created)}` : ""}</span>
+                        <span className="hint">{a.legacy ? "Shared by every agent set up before 0.3.0" : a.created ? `Added ${dateText(new Date(a.created))}` : ""}</span>
                       </div>
                       {confirm !== a.slug && (
                         <span className="acts">
                           {!a.legacy && (
-                            <button type="button" className="btn" aria-label={`Copy setup for ${a.name}`} aria-disabled={acting || undefined} onClick={() => { if (acting) return; fresh(); void setup.copy(a); }}>
+                            <button type="button" className="btn" aria-label={`Copy setup for ${a.name}`} aria-disabled={acting || undefined} data-busy={setup.busy === a.slug || undefined} onClick={() => { if (acting) return; fresh(); void setup.copy(a); }}>
                               {setup.busy === a.slug ? `Setting up ${a.name}…` : "Copy setup"}
                             </button>
                           )}
@@ -323,7 +324,7 @@ export default function AgentsPage({ leave, tell, untell }: {
                       )}
                     </div>
                     {confirm === a.slug && (
-                      <div className="confirm">
+                      <div className="confirm fade-in">
                         <p>
                           {a.legacy
                             ? remote === false
@@ -334,7 +335,7 @@ export default function AgentsPage({ leave, tell, untell }: {
                         {refused && <p className="result bad" role="alert">{refused}</p>}
                         <div className="acts end">
                           <button type="button" className="btn" data-cancel="confirm" autoFocus aria-disabled={!!busy || undefined} onClick={() => { if (busy) return; focus.current = `[data-revoke="${a.slug}"]`; setConfirm(null); fresh(); }}>Cancel</button>
-                          <button type="button" className="btn danger" aria-disabled={acting || undefined} onClick={(e) => { if (e.detail <= 1) void revoke(a); }}>
+                          <button type="button" className="btn danger" aria-disabled={acting || undefined} data-busy={busy === a.slug || undefined} onClick={(e) => { if (e.detail <= 1) void revoke(a); }}>
                             {busy === a.slug ? "Revoking…" : a.legacy ? "Revoke legacy token" : `Revoke ${a.name}`}
                           </button>
                         </div>
@@ -344,7 +345,7 @@ export default function AgentsPage({ leave, tell, untell }: {
                   </li>
                   </Fragment>
                 ))}
-                {result?.row !== undefined && result.row >= rows.length && <li><p className="result ok" role="status">{result.text}</p></li>}
+                {result?.row !== undefined && result.row >= rows.length && <li><p className="result ok fade-in" role="status">{result.text}</p></li>}
               </ul>
             )}
             {adding ? (
@@ -354,7 +355,7 @@ export default function AgentsPage({ leave, tell, untell }: {
                   {PRESETS.map((p) => {
                     const have = apps.some((a) => a.slug === p.slug);
                     return (
-                      <button key={p.slug} type="button" className="btn" disabled={have} aria-disabled={acting || undefined} onClick={() => void add(p.name, p.slug)}>
+                      <button key={p.slug} type="button" className="btn" disabled={have} aria-disabled={acting || undefined} data-busy={busy === p.slug || undefined} onClick={() => void add(p.name, p.slug)}>
                         {busy === p.slug ? "Adding…" : have ? `${p.name} · Added` : p.name}
                       </button>
                     );
@@ -362,7 +363,7 @@ export default function AgentsPage({ leave, tell, untell }: {
                 </div>
                 <form className="field inline" onSubmit={(e: FormEvent) => { e.preventDefault(); if (name.trim()) void add(name.trim(), null); }}>
                   <input type="text" aria-label="Other app name" placeholder="Other app name" maxLength={40} autoFocus readOnly={busy === "other"} value={name} onChange={(e) => setName(e.target.value)} />
-                  <button type="submit" className="btn" disabled={!name.trim()} aria-disabled={acting || undefined}>{busy === "other" ? "Adding…" : "Add"}</button>
+                  <button type="submit" className="btn" disabled={!name.trim()} aria-disabled={acting || undefined} data-busy={busy === "other" || undefined}>{busy === "other" ? "Adding…" : "Add"}</button>
                 </form>
                 <p className="dim hint">Shown on jobs and notifications this app adds.</p>
                 <div className="acts">

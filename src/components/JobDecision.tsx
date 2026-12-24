@@ -2,7 +2,7 @@
 // and both show it with the same parts.
 import { Fragment, useState } from "react";
 import * as api from "../api";
-import { claimText, cmdText, envName, hostLabel, scheduleText, timeText } from "../hub";
+import { claimText, cmdText, envName, hostLabel, scheduleText, timeText, timeoutText } from "../hub";
 import type { HubData } from "../useHub";
 import type { HubJob, JobSpec, LogTimeFormat, Machine, Origin } from "../types";
 import { CmdText } from "./CmdText";
@@ -18,8 +18,6 @@ export const hasClaims = (o: Origin | null | undefined) => !!o && o.app !== "own
 export const CLAIMS_NOTE = "Model, folder, session and client are what the agent reported. Lydra can't check them.";
 
 export const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
-
-export const timeoutText = (s: number) => (s % 60 === 0 ? `${s / 60} min` : `${s} s`);
 
 type EnvChange = { name: string; kind: "added" | "removed" | "changed"; was?: string; now?: string };
 type DiffLine = { label: string; was: string; now: string; code?: boolean; mark?: boolean } | { label: string; env: EnvChange[] };
@@ -183,8 +181,8 @@ export function ApprovalBody({ m, spec }: { m: Machine; spec: JobSpec }) {
       <p className="dim small">{m.name ? `It runs on ${m.name}, with the files lydrad can reach there.` : "It runs as you, with your files."} Approve only a command you recognize.</p>
       <div className="box facts">
         <Fact name="Runs on">{hostLabel(m.name)}</Fact>
-        <Fact name="Working folder" mono={!!spec.cwd}>{spec.cwd ? <CmdText text={cmdText([spec.cwd])} /> : "Its own folder in the hub store"}</Fact>
-        <Fact name="Schedule">{scheduleText(spec.schedule)}{spec.schedule.every ? ", first run one period after approval" : ""}</Fact>
+        <Fact name="Working folder" mono={!!spec.cwd}>{spec.cwd ? <CmdText text={cmdText([spec.cwd])} /> : "Its own folder"}</Fact>
+        <Fact name="Schedule">{scheduleText(spec.schedule)}{spec.schedule.every ? `, first run ${spec.schedule.every.replace(/^(\d+)([smhd])$/, (_, n: string, u: string) => `${n} ${u === "m" ? "min" : u}`)} after approval` : ""}</Fact>
         <Fact name="Timeout">{timeoutText(spec.timeoutSecs)}</Fact>
         <div className="env">
           <div className="fact">
@@ -247,7 +245,7 @@ export function RunOutput({ d, m, j, fmt, whole }: { d: HubData; m: Machine; j: 
     <section aria-label="Output">
       <h3>Output</h3>
       {!fromLog ? (note.run!.output.length === 0 ? none : <OutputBox lines={note.run!.output} />)
-        : Array.isArray(log.lines) && log.lines.length === 0 ? none : <LogBlock log={log} fmt={fmt} takeFocus={all} />}
+        : <LogBlock log={log} fmt={fmt} takeFocus={all} none="No output from this run." />}
       {whole && note && !all && <button type="button" className="show-in" onClick={() => setAll(true)}>Show whole log</button>}
     </section>
   );

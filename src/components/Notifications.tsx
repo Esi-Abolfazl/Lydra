@@ -1,12 +1,12 @@
 // Notifications: what App keeps about them, the filters above the list, and the list with one Tab stop.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import * as api from "../api";
-import { isolate, ranText } from "../format";
+import { isHidden, isolate, ranText } from "../format";
 import { badgeText, dayText, exitText, failedChannels, hostKey, hostLabel, showOverrides, timeText } from "../hub";
 import type { HubNote, Machine } from "../types";
 import { about, other, unreadOf, type Failure, type HubData } from "../useHub";
 import { FilterChip, HostProblems, OfflineLines, hostsOf, type HostFilter } from "./HubViews";
-import { BellIcon, CheckAllIcon, CircleCheckIcon, CircleXIcon, MoreIcon, TriangleAlertIcon } from "./icons";
+import { BellIcon, CheckAllIcon, ChevronRightIcon, CircleCheckIcon, CircleXIcon, MoreIcon, TriangleAlertIcon } from "./icons";
 import Menu, { MenuItem } from "./Menu";
 import { useRoving } from "./useRoving";
 import { useSettled } from "./useSettled";
@@ -91,6 +91,8 @@ export function useNotes({ d, host, selected, onPlace, tell, untell, acts, onDro
   const [held, setHeld] = useState<string | null>(null);
   const [marking, setMarking] = useState(false);
   const [deleting, setDeleting] = useState<ReadonlySet<string>>(new Set());
+  /** Deleted from here: its own line says so, not "was deleted". */
+  const own = useRef(new Set<string>());
   /** The open "Delete read…" question: the notes it covers, fixed when it opened. */
   const [asking, setAsking] = useState<ReadonlySet<string> | null>(null);
   const [clearing, setClearing] = useState(false);
@@ -170,6 +172,7 @@ export function useNotes({ d, host, selected, onPlace, tell, untell, acts, onDro
     let gone = false;
     try {
       await api.hubDeleteNotes(x.m.name, [x.n.id]);
+      own.current.add(x.key);
       onDropped(hostKey(x.m.name), [x.n.id]);
       gone = true;
     } catch (e) {
@@ -202,6 +205,7 @@ export function useNotes({ d, host, selected, onPlace, tell, untell, acts, onDro
         for (let i = 0; i < ids.length; i += 2000) {
           const part = ids.slice(i, i + 2000);
           await api.hubDeleteNotes(m.name, part);
+          part.forEach((id) => own.current.add(`${hostKey(m.name)}/${id}`));
           onDropped(hostKey(m.name), part);
           done += part.length;
         }
@@ -218,13 +222,20 @@ export function useNotes({ d, host, selected, onPlace, tell, untell, acts, onDro
   };
 
   return {
-    all, hosts, covered, shown, filter, setFilter, clearFilter,
+    all, hosts, covered, shown, filter, setFilter, clearFilter, own,
     markRead, markAll, marking, remove, deleting,
     asking: asking !== null, askClear, closeClear: () => setAsking(null), clearRead, clearing,
     clear: { count: doable.length, names, skipped, hidden: doable.some((x) => !shown.some((y) => y.key === x.key)) },
   };
 }
 export type Notes = ReturnType<typeof useNotes>;
+
+export function noteReadErrors(d: HubData, hosts: Machine[]): string[] {
+  return hosts.filter((m) => m.state === "online" || m.state === "mismatch").flatMap((m) => {
+    const e = d.noteErrors[hostKey(m.name)];
+    return e ? [`Could not read notifications${d.view!.machines.length > 1 ? ` on ${hostLabel(m.name)}` : ""}: ${e}`] : [];
+  });
+}
 
 /** The toolbar's "Mark all read" and ⋯ with the machine filter and "Delete read…". */
 export function NotesTools({ box, wide, machines, host, onHost }: { box: Notes; wide: boolean; machines: Machine[]; host: HostFilter; onHost: (h: HostFilter) => void }) {
@@ -241,7 +252,7 @@ export function NotesTools({ box, wide, machines, host, onHost }: { box: Notes; 
   );
   return (
     <>
-      <button type="button" className={wide ? "btn" : "icon-btn"} aria-label={wide ? undefined : label} title={wide ? undefined : label} aria-disabled={off || undefined}
+      <button type="button" className={wide ? "btn" : "icon-btn"} aria-label={wide ? undefined : label} title={wide ? undefined : label} aria-disabled={off || undefined} data-busy={(wide && box.marking) || undefined}
         onClick={() => { if (!off) void box.markAll(); }}>
         {wide ? label : <CheckAllIcon />}
       </button>
@@ -277,7 +288,7 @@ function ClearBar({ box }: { box: Notes }) {
     box.closeClear();
   }, [count, box.clearing]);
   return (
-    <div className="clear-bar" ref={bar} role="group" aria-labelledby={id}>
+    <div className="clear-bar fade-in" ref={bar} role="group" aria-labelledby={id}>
       <p id={id}>
         Delete {count} read {count === 1 ? "notification" : "notifications"} on {names.join(" and ")}? This can't be undone.
         {hidden && " This includes ones the filter hides."}
@@ -285,7 +296,7 @@ function ClearBar({ box }: { box: Notes }) {
       </p>
       <div className="acts end">
         <button type="button" className="btn" data-cancel="confirm" autoFocus disabled={box.clearing} onClick={() => { back(); box.closeClear(); }}>Cancel</button>
-        <button type="button" className="btn danger" aria-disabled={box.clearing || !count || undefined}
+        <button type="button" className="btn danger" aria-disabled={box.clearing || !count || undefined} data-busy={box.clearing || undefined}
           onClick={(e: MouseEvent) => { if (!box.clearing && count && settled(e)) void box.clearRead().then((idle) => { if (idle) back(); }); }}>
           {box.clearing ? "Deleting…" : `Delete ${count}`}
         </button>
@@ -301,12 +312,13 @@ export function NotesTop({ box, host, onHost }: { box: Notes; host: HostFilter; 
   const base = filterNotes(box.covered, { ...box.filter, seg: "all", text: "" }, null);
   const counts: Record<Segment, number> = { all: base.length, unread: base.filter((x) => x.unread).length, failed: base.filter((x) => x.failed).length };
   const chip = (text: string, clear: () => void) => <FilterChip text={text} onRemove={() => { focusFilter(); clear(); }} />;
+  const segments = useRoving<HTMLDivElement>(true);
   return (
     <div className="list-top">
       {box.asking && <ClearBar box={box} />}
-      <div className="segments" role="group" aria-label="Show">
+      <div className="segments" role="group" aria-label="Show" ref={segments.ref} onFocus={segments.onFocus} onKeyDown={segments.onKeyDown}>
         {SEGMENTS.map(([id, text]) => (
-          <button key={id} type="button" aria-pressed={box.filter.seg === id}
+          <button key={id} type="button" data-row aria-pressed={box.filter.seg === id}
             // In one column the second click of a double click on Delete lands here.
             onClick={(e) => { if (e.detail <= 1) box.setFilter({ seg: id }); }}>
             {text} {id !== "all" && counts[id] > 0 && <span className="dim">{badgeText(counts[id])}</span>}
@@ -378,6 +390,7 @@ function Row({ x, on, onShow, onBlur }: { x: Note; on: boolean; onShow: (key: st
           )}
           {lost.length > 0 && <span className="lrow-sub warn-text">Not delivered to {lost.join(", ")}</span>}
         </span>
+        <span className="need-go" aria-hidden="true"><ChevronRightIcon /></span>
       </button>
     </li>
   );
@@ -492,7 +505,7 @@ export function NotesList({ box, d, host, selected, onSelect, onShow, onDelete, 
     cancel();
     timer.current = setTimeout(() => {
       const x = byKey(key);
-      if (x && document.visibilityState !== "hidden") void latest.current.markRead(x);
+      if (x && !isHidden()) void latest.current.markRead(x);
     }, 1000);
   };
   const show = (key: string, focus: boolean) => {
@@ -503,20 +516,19 @@ export function NotesList({ box, d, host, selected, onSelect, onShow, onDelete, 
   };
 
   const live = box.hosts.filter((m) => m.state === "online" || m.state === "mismatch");
-  const errors = live.flatMap((m) => {
-    const e = d.noteErrors[hostKey(m.name)];
-    return e ? [`Could not read notifications${d.view!.machines.length > 1 ? ` on ${hostLabel(m.name)}` : ""}: ${e}`] : [];
-  });
+  const errors = noteReadErrors(d, box.hosts);
+  // With rows on screen the footer says all of this (App), so no row moves.
+  const quiet = box.shown.length > 0;
   const loading = box.covered.length === 0 && (d.view ? box.hosts.some((m) => m.state === "checking") || live.some((m) => !d.notes[hostKey(m.name)] && !d.noteErrors[hostKey(m.name)]) : !d.error);
   const { seg, text, source } = box.filter;
   const find = text.trim() || source;
   let day = "";
   return (
     <>
-      <HostProblems d={d} filter={host} onOpenMachines={onOpenMachines} />
+      {!quiet && <HostProblems d={d} filter={host} onOpenMachines={onOpenMachines} />}
       {box.shown.length === 0 && <HubReadError d={d} onRetry={onRetry} />}
-      {errors.map((e) => <Failed key={e} retry={onRetry}>{e}</Failed>)}
-      <OfflineLines d={d} filter={host} />
+      {!quiet && errors.map((e) => <Failed key={e} retry={onRetry}>{e}</Failed>)}
+      {!quiet && <OfflineLines d={d} filter={host} />}
       {loading && <Loading label="Loading notifications" rows={6} rowHeight={72} />}
       {!loading && box.shown.length === 0 && (box.covered.length > 0 ? (
         <Empty title={find ? `Nothing matches “${find}”.` : seg === "unread" ? "No unread notifications" : "No failed notifications"}>
@@ -528,7 +540,7 @@ export function NotesList({ box, d, host, selected, onSelect, onShow, onDelete, 
         </Empty>
       ))}
       {box.shown.length > 0 && (
-        <ul className="note-list" aria-label="Notifications" ref={roving.ref} onKeyDown={onKeyDown}
+        <ul className="note-list" role="list" aria-label="Notifications" ref={roving.ref} onKeyDown={onKeyDown}
           onFocus={(e) => {
             roving.onFocus(e);
             const back = left.current === e.target;

@@ -13,7 +13,7 @@ describe("attention", () => {
 
   it("flags a used-up window with its reset", () => {
     const [x] = attentionFor(acct({ limits: [row({ pct: 100, alert: "hot", leftMs: 3_720_000 })] }));
-    expect(x).toMatchObject({ kind: "out", text: "5-hour used up · resets in 1h 2m" });
+    expect(x).toMatchObject({ kind: "out", text: "5-hour used up · resets in 1 h 2 min" });
   });
 
   it("flags a used-up window without a reset time (history source)", () => {
@@ -23,7 +23,7 @@ describe("attention", () => {
 
   it("flags a nearly used-up window at the hot alert (85%)", () => {
     const [x] = attentionFor(acct({ limits: [row({ pct: 90, alert: "hot", leftMs: 3_720_000 })] }));
-    expect(x).toMatchObject({ kind: "nearly", text: "5-hour at 90% · resets in 1h 2m" });
+    expect(x).toMatchObject({ kind: "nearly", text: "5-hour at 90% · resets in 1 h 2 min" });
   });
 
   it("says nothing for a warn-level window (60%): only out and nearly out count", () => {

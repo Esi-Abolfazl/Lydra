@@ -98,6 +98,12 @@ afterEach(() => vi.useRealTimers());
 /** The channel and source parts of the hub data, unread. */
 const noChannels = { sources: {}, sourceErrors: {}, channelErrors: {}, ops: {}, io: { readSources: async () => {}, dropKey: () => {} } };
 
+/** The question ignores presses for 700 ms after it appeared. */
+async function pressConfirm() {
+  await new Promise((r) => setTimeout(r, 750));
+  fireEvent.click(screen.getByRole("button", { name: "Remove account" }));
+}
+
 describe("App", () => {
   it("shows task warnings in the attention block", async () => {
     mocked(api.getStatus).mockResolvedValue(payload([WORK], { taskWarnings: ["Task Daily is on in Work and Home. It runs twice."] }));
@@ -136,7 +142,7 @@ describe("App", () => {
     const block = await screen.findByRole("region", { name: "Needs attention" });
     expect(within(block).getByText("Task A is on in Work and Home. It runs twice.")).toBeInTheDocument();
     expect(within(rowOf("Home")).getByText("Sign in to this account in Claude")).toBeInTheDocument();
-    expect(within(rowOf("Work")).getByText("5-hour at 90% · resets in 1h 29m")).toBeInTheDocument();
+    expect(within(rowOf("Work")).getByText("5-hour at 90% · resets in 1 h 29 min")).toBeInTheDocument();
   });
 
   it("an old reading raises no attention item, only its quiet age line", async () => {
@@ -152,7 +158,7 @@ describe("App", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Add account" }));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Client" } });
     const before = mocked(api.getStatus).mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByText("Add account", { selector: "button" }));
     await waitFor(() => expect(api.addAccount).toHaveBeenCalledWith("Client"));
     await waitFor(() => expect(screen.queryByLabelText("Name")).toBeNull());
     expect(mocked(api.getStatus).mock.calls.length).toBeGreaterThan(before);
@@ -163,7 +169,7 @@ describe("App", () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Add account" }));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Client" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByText("Add account", { selector: "button" }));
     expect(await screen.findByText("Disk is full.")).toBeInTheDocument();
     expect(screen.getByLabelText("Name")).toBeInTheDocument();
   });
@@ -195,24 +201,24 @@ describe("App", () => {
     expect(restartItem()).not.toHaveAttribute("aria-disabled", "true");
   });
 
-  it("Remove from Lydra goes through the api after the confirm, then refreshes", async () => {
+  it("Remove account goes through the api after the confirm, then refreshes", async () => {
     mocked(api.removeAccount).mockResolvedValue(undefined);
     render(<App />);
     const home = await expand("Home");
-    fireEvent.click(within(home).getByRole("button", { name: "Remove from Lydra…" }));
+    fireEvent.click(within(home).getByRole("button", { name: "Remove account…" }));
     expect(api.removeAccount).not.toHaveBeenCalled();
     const before = mocked(api.getStatus).mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await pressConfirm();
     await waitFor(() => expect(api.removeAccount).toHaveBeenCalledWith("home", false));
     await waitFor(() => expect(mocked(api.getStatus).mock.calls.length).toBeGreaterThan(before));
   });
 
-  it("a failed removal shows the reason on the card", async () => {
+  it("a failed removal shows the reason in the details", async () => {
     mocked(api.removeAccount).mockRejectedValue("A sync is running. Try again in a moment.");
     render(<App />);
     const home = await expand("Home");
-    fireEvent.click(within(home).getByRole("button", { name: "Remove from Lydra…" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(within(home).getByRole("button", { name: "Remove account…" }));
+    await pressConfirm();
     expect(await screen.findByText("A sync is running. Try again in a moment.")).toBeInTheDocument();
   });
 
@@ -255,7 +261,7 @@ describe("App", () => {
     expect(rowOf("Home")).toBeInTheDocument();
   });
 
-  it("keeps the cards and shows an error when a refresh fails", async () => {
+  it("keeps the rows and shows an error when a refresh fails", async () => {
     render(<App />);
     await account("Work");
     mocked(api.getStatus).mockRejectedValueOnce("boom");
@@ -285,7 +291,7 @@ describe("App", () => {
     expect(mocked(api.getStatus).mock.calls.length).toBeGreaterThan(calls);
   });
 
-  it("a failed Open shows its own error line on that card, and the next Open clears it", async () => {
+  it("a failed Open shows its own error line on that row, and the next Open clears it", async () => {
     mocked(api.openAccount).mockRejectedValueOnce("Claude did not quit in 30 s. Quit it to load new sessions.");
     render(<App />);
     fireEvent.click(await openIn("Work", "Open WORK, 2 new"));
@@ -472,7 +478,7 @@ describe("App", () => {
       change: { job: { ...job, state: "enabled" as const, cmd: [cmd] }, hash, created: "2026-12-24T10:00:00Z", addedBy: null },
     });
     const props = (type: "approval" | "change", j: object) => ({
-      item: { id: `${type}/./j`, type, place: "jobs" as const, host: null, name: "j", text: "j wants to run" },
+      item: { id: `${type}/./j`, type, place: "jobs" as const, host: null, name: "j", text: "j wants to run" , head: "j wants to run" },
       d: data(j), status: null, fmt: "day" as const, act: null, opening: new Set<string>(), openErrors: {}, otherRunning: () => false,
       onOpen: () => {}, onShow: () => {}, onMachines: () => {}, onDecide: (_: string, f: () => Promise<unknown>) => void f(),
     });

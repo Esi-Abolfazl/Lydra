@@ -241,7 +241,7 @@ pub fn log_tail(a: &Adopted, home: &Path, n: usize) -> Result<Vec<String>, Strin
             Ok(c) => c,
             // A job that has not logged yet: nothing to show, and nothing is opened.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => return Err("The log file cannot be read.".into()),
+            Err(_) => return Err("Could not read the log file.".into()),
         };
         if hub::jobs::is_protected(p, home) {
             return Err("The log is in a protected folder, so Lydra does not open it.".into());

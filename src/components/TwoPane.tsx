@@ -20,17 +20,31 @@ export function Pane({ children, action, note, arm, arming, version }: {
   if (look.arm !== arm) setLook({ arm, n: look.n + 1, on: true });
   const scroll = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { scroll.current!.scrollTop = 0; }, [version]);
+  /** The open form: the `arm` its bar came with, and whether somebody typed in it. */
+  const opened = useRef<{ arm?: string; typed: boolean } | null>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!bar.current?.querySelector('[data-cancel="form"]')) opened.current = null;
+    else opened.current ??= { arm, typed: false };
+  });
+  /** Return in a form somebody typed in submits it at once. A later `arm` is something new to read first. */
+  const submits = (e: MouseEvent) => {
+    const field = document.activeElement;
+    return e.detail === 0 && !!opened.current?.typed && opened.current.arm === arm && !!field?.matches("input, textarea")
+      && field.closest(".pane-form, .pane-details") === bar.current?.closest(".pane-form, .pane-details");
+  };
   const guard = (e: MouseEvent) => {
     // A Cancel changes nothing, and Escape presses it at once.
-    if (arm === undefined || (e.target as Element).closest("[data-cancel]") || settled(e)) return;
+    if (arm === undefined || (e.target as Element).closest("[data-cancel]") || settled(e) || submits(e)) return;
     e.preventDefault();
     e.stopPropagation();
   };
   return (
     <>
-      <div ref={scroll} className="pane-scroll" tabIndex={-1} role="region" aria-labelledby="pane-title" aria-label="Details">{children}</div>
+      <div ref={scroll} className="pane-scroll" tabIndex={-1} role="region" aria-labelledby="pane-title" aria-label="Details"
+        onInput={() => { if (opened.current) opened.current.typed = true; }}>{children}</div>
       {note && <div className="pane-note">{note}</div>}
-      {action && <div className="pin" data-arming={look.on ? (look.n % 2 ? "a" : "b") : undefined} onAnimationEnd={() => setLook((l) => ({ ...l, on: false }))} onClickCapture={guard}
+      {action && <div ref={bar} className="pin" data-arming={look.on && arm !== undefined ? (look.n % 2 ? "a" : "b") : undefined} onAnimationEnd={() => setLook((l) => ({ ...l, on: false }))} onClickCapture={guard}
         // An ignored press moves no focus either.
         onMouseDownCapture={guard}>{action}</div>}
     </>

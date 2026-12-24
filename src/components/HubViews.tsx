@@ -1,7 +1,9 @@
 // What the hub views share: the machines a filter covers, their problems, a job's log and owner block.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as api from "../api";
-import { hostKey, hostLabel, isStderrLine, logLineText, machineLine, timeText } from "../hub";
+import { isHidden } from "../format";
+import { hostKey, hostLabel, isStderrLine, logLineText, namedLine, timeText, versionText } from "../hub";
+import { PlaceLink } from "./Facts";
 import { type HubData } from "../useHub";
 import { Callout } from "./Views";
 import type { LogTimeFormat, Machine } from "../types";
@@ -49,15 +51,15 @@ export function useHubFix(d: HubData, onChanged: () => void) {
   switch (d.view.daemon) {
     case "notRegistered":
     case "notFound":
-      return fix("The background hub is not running. Scripts and agents send notifications and jobs through it.", busy ? "Starting…" : "Start background hub", () => void install(), { primary: true });
+      return fix("The background hub isn't running. Scripts and agents send notifications and jobs through it.", busy ? "Starting…" : "Start background hub", () => void install(), { primary: true });
     case "turnedOff":
-      return fix("lydrad is turned off in Login Items. Turn it on there to get notifications and run jobs.", "Open Login Items", () => void api.openLoginItems());
+      return fix("The background hub is turned off in Login Items. Turn on lydrad there to get notifications and run jobs.", "Open Login Items", () => void api.openLoginItems());
     case "translocated":
-      return fix("Move Lydra to Applications and open it again. lydrad cannot start from a download folder.");
+      return fix("Move Lydra to Applications and open it again. The background hub can't start from a download folder.");
     case "unsupported":
-      return fix("lydrad is not running on this Mac. Development builds do not install it.");
+      return fix("The background hub isn't running. Development builds don't install it.");
     default:
-      return fix("lydrad is not running on this Mac. macOS restarts it within a minute.");
+      return fix("The background hub isn't running. macOS restarts it within a minute.");
   }
 }
 
@@ -69,7 +71,7 @@ export function HubCallout({ d, onChanged, onOpen }: { d: HubData; onChanged: ()
   return (
     <Callout hot={fix.hot} acts={(
       <>
-        {fix.run && <button type="button" className={`btn${fix.primary ? " primary" : ""}`} aria-disabled={fix.busy || undefined} onClick={fix.run}>{fix.label}</button>}
+        {fix.run && <button type="button" className={`btn${fix.primary ? " primary" : ""}`} aria-disabled={fix.busy || undefined} data-busy={fix.busy || undefined} onClick={fix.run}>{fix.label}</button>}
         <button type="button" className="btn" onClick={onOpen}>Open This Mac</button>
       </>
     )}>{fix.text}</Callout>
@@ -84,6 +86,45 @@ export function hostsOf(d: HubData, filter: HostFilter): Machine[] {
 
 const troubled = (d: HubData, filter: HostFilter) => hostsOf(d, filter).filter((m) => m.name !== null && !["online", "mismatch", "checking"].includes(m.state));
 
+export interface Notice {
+  key: string;
+  text: string;
+  hot?: boolean;
+  /** Offers "Open machine". */
+  host?: string | null;
+  retry?: () => void;
+}
+
+const offlineText = (d: HubData, m: Machine) => {
+  const at = d.seen[hostKey(m.name)];
+  return `${hostLabel(m.name)} is offline.${at ? ` Showing what it sent up to ${timeText(new Date(at).toISOString())}.` : ""}`;
+};
+
+export const isHot = (m: Machine) => m.state === "pin" || m.state === "refused" || m.state === "error";
+
+/** What `HostProblems` and `OfflineLines` say, as lines for a list's footer. */
+export const machineNotices = (d: HubData, filter: HostFilter): Notice[] => [
+  ...troubled(d, filter).filter((m) => m.state !== "offline").map((m) => ({ key: hostKey(m.name), text: namedLine(m), hot: isHot(m), host: m.name })),
+  ...troubled(d, filter).filter((m) => m.state === "offline").map((m) => ({ key: hostKey(m.name), text: offlineText(d, m) })),
+];
+
+/** Notices under a list with rows: the list only gets shorter, so no row moves. */
+export function NoticeFoot({ list, onOpen, onAll }: { list: Notice[]; onOpen: (host: string | null) => void; onAll: () => void }) {
+  if (!list.length) return null;
+  return (
+    <div className="footer notices">
+      {list.slice(0, 2).map((n) => (
+        <div key={n.key} className="notice">
+          <span className={`line${n.hot ? " bad" : ""}`} role={n.hot ? "alert" : undefined}>{n.text}</span>
+          {n.host !== undefined && <button type="button" className="quiet nowrap" data-row-id={`problem/${n.key}`} onClick={() => onOpen(n.host!)}>Open machine</button>}
+          {n.retry && <button type="button" className="quiet nowrap" onClick={n.retry}>Try again</button>}
+        </div>
+      ))}
+      {list.length > 2 && <PlaceLink onClick={onAll}>and {list.length - 2} more</PlaceLink>}
+    </div>
+  );
+}
+
 /** One callout per covered host that cannot be read now. Offline hosts go under the list instead. */
 export function HostProblems({ d, filter, onOpenMachines }: { d: HubData; filter: HostFilter; onOpenMachines: (host: string | null) => void }) {
   return (
@@ -91,10 +132,9 @@ export function HostProblems({ d, filter, onOpenMachines }: { d: HubData; filter
       {troubled(d, filter)
         .filter((m) => m.state !== "offline")
         .map((m) => {
-          const hot = m.state === "pin" || m.state === "refused" || m.state === "error";
           return (
-            <Callout key={hostKey(m.name)} hot={hot} acts={<button type="button" className="btn" data-row-id={`problem/${hostKey(m.name)}`} onClick={() => onOpenMachines(m.name)}>Open machine</button>}>
-              {`${hostLabel(m.name)}: ${machineLine(m).text}`}
+            <Callout key={hostKey(m.name)} hot={isHot(m)} acts={<button type="button" className="btn" data-row-id={`problem/${hostKey(m.name)}`} onClick={() => onOpenMachines(m.name)}>Open machine</button>}>
+              {namedLine(m)}
             </Callout>
           );
         })}
@@ -107,12 +147,7 @@ export function OfflineLines({ d, filter }: { d: HubData; filter: HostFilter }) 
     <>
       {troubled(d, filter)
         .filter((m) => m.state === "offline")
-        .map((m) => {
-          const k = hostKey(m.name);
-          const at = d.seen[k];
-          const upTo = at ? ` Showing what it sent up to ${timeText(new Date(at).toISOString())}.` : "";
-          return <p key={k} className="empty">{`${hostLabel(m.name)} is offline.${upTo}`}</p>;
-        })}
+        .map((m) => <p key={hostKey(m.name)} className="empty">{offlineText(d, m)}</p>)}
     </>
   );
 }
@@ -124,7 +159,7 @@ export function ownerBlock(m: Machine, seen?: number): string | null {
   if (m.state === "checking") return `Checking ${hostLabel(m.name)}…`;
   if (m.state === "offline") return `${hostLabel(m.name)} is offline.${seen ? ` Last read ${timeText(new Date(seen).toISOString())}.` : ""}`;
   if (unreachable(m)) return `${hostLabel(m.name)} can't be reached, so its jobs are read only.`;
-  if (m.state === "mismatch") return `${hostLabel(m.name)} runs another API version, so its jobs are read only here.`;
+  if (m.state === "mismatch") return `${versionText(m)} Its jobs are read only.`;
   if (!m.owner) return `Approving and editing jobs on ${hostLabel(m.name)} needs its owner token. Add the machine again with it.`;
   return null;
 }
@@ -148,7 +183,7 @@ export function useLog(open: boolean, load: () => Promise<{ lines: string[] }>, 
       load().then((r) => on && setLines(r.lines), (e) => on && setLines(String(e))).finally(() => (busy = false));
     };
     read();
-    const t = live ? setInterval(() => document.visibilityState === "visible" && read(), every) : undefined;
+    const t = live ? setInterval(() => !isHidden() && read(), every) : undefined;
     return () => {
       on = false;
       clearInterval(t);
@@ -157,9 +192,11 @@ export function useLog(open: boolean, load: () => Promise<{ lines: string[] }>, 
   return { lines, retry: () => { setLines(null); setTries((n) => n + 1); } };
 }
 
-/** Opens at its end, and follows new lines only while it is at the end. */
-/** `takeFocus`: the button that asked for the log left, so the log takes the focus when its lines arrive. */
-export function LogBlock({ log: { lines, retry }, fmt, takeFocus }: { log: Log; fmt: LogTimeFormat; takeFocus?: boolean }) {
+/**
+ * Opens at its end, and follows new lines only while it is at the end.
+ * `takeFocus`: the button that asked for the log left, so the log takes the focus when its lines arrive.
+ */
+export function LogBlock({ log: { lines, retry }, fmt, takeFocus, none = "No output yet." }: { log: Log; fmt: LogTimeFormat; takeFocus?: boolean; none?: string }) {
   const box = useRef<HTMLPreElement>(null);
   const atEnd = useRef(true);
   useLayoutEffect(() => {
@@ -170,13 +207,17 @@ export function LogBlock({ log: { lines, retry }, fmt, takeFocus }: { log: Log; 
   useLayoutEffect(() => {
     if (takeFocus && filled) box.current?.focus();
   }, [takeFocus, filled]);
-  if (lines === null) return <p className="empty">Loading the log…</p>;
+  // One height from the first frame, so what stands under the log never moves.
+  if (lines === null) return <div className="log run-log"><p className="empty">Loading the log…</p></div>;
   if (typeof lines === "string")
-    return <><p className="error" role="alert">Could not read the log: {lines}</p><button type="button" className="btn" onClick={retry}>Try again</button></>;
-  if (lines.length === 0) return <p className="empty">No output yet.</p>;
+    return <div className="log run-log"><p className="error" role="alert">Could not read the log: {lines}</p><button type="button" className="btn" onClick={retry}>Try again</button></div>;
+  if (lines.length === 0) return <div className="log run-log"><p className="empty">{none}</p></div>;
   return (
-    <pre ref={box} className="log mono" tabIndex={0} aria-label="Log" onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 4; }}>
-      {lines.map((l, i) => <span key={i} className={isStderrLine(l) ? "err" : undefined}>{logLineText(l, fmt) + "\n"}</span>)}
+    <pre ref={box} className="log run-log mono" tabIndex={0} role="region" aria-label="Log" onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 4; }}>
+      {lines.map((l, i) => {
+        const err = isStderrLine(l);
+        return <span key={i} className={err ? "err" : undefined}>{err && !(i && isStderrLine(lines[i - 1])) && <span className="sr-only">Error output: </span>}{logLineText(l, fmt) + "\n"}</span>;
+      })}
     </pre>
   );
 }

@@ -22,7 +22,7 @@ The accounts run side by side in their own windows, with no sign-in, token or pr
 
 ## Operating Context
 
-It lives in the menu bar and sits next to the Claude windows it manages. The redesign's target (branch `redesign/app`): the window opens near 960 px wide with navigation, list and details side by side, and folds to one column at 400 px. Light and dark follow the system.
+It lives in the menu bar and sits next to the Claude windows it manages. The window opens at 960 by 720 px with a sidebar, a list and details side by side. Below 900 px the sidebar becomes a menu in the title, and below 680 px it is one column, down to 400 px. Light and dark follow the system.
 
 ## Capabilities and Constraints
 

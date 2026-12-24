@@ -6,6 +6,7 @@ import { opKey, sourceOf, type HubData } from "../useHub";
 import { blockText } from "./ChannelDetails";
 import { LEVEL_TEXT } from "./ChannelParts";
 import { Dotted } from "./Channels";
+import { PlaceLink } from "./Facts";
 import { Pane } from "./TwoPane";
 import { holdsFocus, Loading, useMounted, useShown } from "./Views";
 
@@ -57,7 +58,7 @@ export default function SourceDetails({ d, host, source, onJob, onNotes, onAdd, 
   if (!s) return (
     <Pane arm="">
       {d.sourceErrors[k]
-        ? <><p className="error" role="alert">Could not load sources: {d.sourceErrors[k]}</p><button type="button" className="btn" onClick={() => void d.io.readSources(host, source)}>Try again</button></>
+        ? <><p className="error" role="alert">Could not read sources: {d.sourceErrors[k]}</p><button type="button" className="btn" onClick={() => void d.io.readSources(host, source)}>Try again</button></>
         : <Loading label="Loading sources" />}
     </Pane>
   );
@@ -97,7 +98,7 @@ export default function SourceDetails({ d, host, source, onJob, onNotes, onAdd, 
   const action = !orphan ? undefined : asking ? (
     <>
       <button key="cancel" type="button" className="btn aside" data-cancel="confirm" autoFocus disabled={busy} onClick={(e) => { if (e.detail <= 1) setAsking(false); }}>Cancel</button>
-      <button key="remove" type="button" className="btn danger" disabled={offline} aria-disabled={busy || undefined} onClick={() => { if (!busy) void clear(); }}>{busy ? "Removing…" : "Remove settings"}</button>
+      <button key="remove" type="button" className="btn danger" disabled={offline} aria-disabled={busy || undefined} data-busy={busy || undefined} onClick={() => { if (!busy) void clear(); }}>{busy ? "Removing…" : "Remove settings"}</button>
     </>
   ) : (
     <button key="ask" type="button" className="btn danger" data-opener="clear" disabled={offline} onClick={(e) => { if (e.detail <= 1) { onEngaged(); setAsking(true); } }}>Remove settings…</button>
@@ -119,8 +120,8 @@ export default function SourceDetails({ d, host, source, onJob, onNotes, onAdd, 
           {orphan ? <p>No job with this name</p> : (
             <>
               <section aria-label="Links">
-                {hasJob && <button type="button" className="show-in" onClick={() => onJob(jobHost, job!)}>Show job</button>}
-                <button type="button" className="show-in" onClick={() => onNotes(jobHost, local)}>Show notifications</button>
+                {hasJob && <PlaceLink onClick={() => onJob(jobHost, job!)}>Show job</PlaceLink>}
+                <PlaceLink onClick={() => onNotes(jobHost, local)}>Show notifications</PlaceLink>
               </section>
               {job && !from && !s.job && <p className="dim">No job with this name</p>}
               {s.channels.length === 0 ? (
@@ -140,7 +141,7 @@ export default function SourceDetails({ d, host, source, onJob, onNotes, onAdd, 
                           <label className="fact">
                             <span className="lrow-main">
                               <b>{claimText(c.name)}</b>
-                              <span className="lrow-sub">{ex ? `${ex === "on" ? "On" : "Off"} for this source` : "Follows default"}{c.level !== "all" && ` · ${LEVEL_TEXT[c.level]}`}</span>
+                              <span className="lrow-sub">{ex ? `${ex === "on" ? "On" : "Off"} for this source` : "Follows the channel's default"}{c.level !== "all" && ` · ${LEVEL_TEXT[c.level]}`}</span>
                             </span>
                             <input type="checkbox" role="switch" aria-label={`Send ${claimText(source)} to ${claimText(c.name)}`} checked={c.sends} disabled={offline} aria-disabled={op?.busy || undefined}
                               // The second click of a double click would take the first one back. React calls this even after preventDefault.

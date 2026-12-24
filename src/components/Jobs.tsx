@@ -27,6 +27,16 @@ export function jobRows(d: HubData, filter: HostFilter): JobRow[] {
   return GROUPS.flatMap(([g]) => [...hub, ...adopted].filter((r) => r.group === g));
 }
 
+/** An unreachable machine already has its own line (HostProblems, OfflineLines). */
+export function jobReadErrors(d: HubData, filter: HostFilter): string[] {
+  const errors = hostsOf(d, filter).flatMap((m) => {
+    const e = d.jobErrors[hostKey(m.name)];
+    return e && !unreachable(m) ? [`${hostLabel(m.name)}: ${e}`] : [];
+  });
+  if (d.adoptedError && !filter) errors.push(`Could not read launchd jobs: ${d.adoptedError}`);
+  return errors;
+}
+
 export const rowName = (id: string) => id.slice(id.indexOf("/", id.startsWith("job/") ? 4 : 0) + 1);
 
 /** Where a decision is kept: approve, change and run share their ID with the Needs You item. */
@@ -54,7 +64,7 @@ export const decsOf = (decs: Record<string, Owned>, r: JobRow) => (r.a ? (decs[r
 function StopButton({ busy, name, onPress }: { busy: boolean; name: string; onPress: () => void }) {
   const [ref, settled] = useStill();
   return (
-    <button ref={ref} type="button" className="btn" tabIndex={-1} aria-disabled={busy || undefined} aria-label={`${busy ? "Stopping…" : "Stop"}, ${name}`}
+    <button ref={ref} type="button" className="btn" tabIndex={-1} aria-disabled={busy || undefined} data-busy={busy || undefined} aria-label={`${busy ? "Stopping…" : "Stop"}, ${name}`}
       onClick={(e: MouseEvent<HTMLButtonElement>) => {
         e.stopPropagation();
         if (!settled(e) || busy) return;
@@ -65,7 +75,8 @@ function StopButton({ busy, name, onPress }: { busy: boolean; name: string; onPr
   );
 }
 
-const VERB: Partial<Record<DecisionKind, string>> = { approve: "approve", approveChange: "approve the change", dismiss: "dismiss the change", run: "run", stop: "stop", enable: "enable", disable: "turn off", remove: "remove" };
+/** What failed, as "{job}: could not approve. {reason}". */
+export const VERB: Record<DecisionKind, string> = { approve: "approve", approveChange: "approve the change", dismiss: "dismiss the change", run: "run", stop: "stop", enable: "enable", disable: "turn off", remove: "remove", start: "start", sync: "sync" };
 
 /** Name, dot, the second line and the next run of a row. */
 function texts(r: JobRow, machine: string | null) {
@@ -111,17 +122,14 @@ export function Jobs({ d, filter, selected, decs, shown, onSelect, onShow, onSto
   const several = (d.view?.machines.length ?? 0) > 1 && filter === undefined;
   const read = !!d.view && hosts.every((m) => (m.state !== "checking" && unreachable(m)) || !!d.jobs[hostKey(m.name)] || !!d.jobErrors[hostKey(m.name)]);
   const keys = rows.map((r) => `${r.id} ${r.group}${r.j?.change ? " change" : ""}`);
-  useRowSlides(roving.ref, keys.join("\n"), read);
-  // An unreachable machine already has its own line (HostProblems, OfflineLines).
-  const errors = hosts.flatMap((m) => {
-    const e = d.jobErrors[hostKey(m.name)];
-    return e && !unreachable(m) ? [`${hostLabel(m.name)}: ${e}`] : [];
-  });
-  if (d.adoptedError && !filter) errors.push(`Could not read launchd jobs: ${d.adoptedError}`);
+  useRowSlides(roving.ref, keys.join("\n"), read, String(filter));
+  // With rows on screen the footer says all of this (App), so no row moves.
+  const quiet = rows.length > 0;
+  const errors = quiet ? [] : jobReadErrors(d, filter);
   return (
     <>
       {filter !== undefined && <div className="chips"><FilterChip text={hostLabel(filter)} onRemove={() => onHost(undefined)} /></div>}
-      <HostProblems d={d} filter={filter} onOpenMachines={onOpenMachines} />
+      {!quiet && <HostProblems d={d} filter={filter} onOpenMachines={onOpenMachines} />}
       {errors.map((e) => <Callout key={e} hot acts={<button type="button" className="btn" onClick={onRetry}>Try again</button>}>{e}</Callout>)}
       {!read && rows.length === 0 && !d.error && <Loading label="Loading jobs" rows={4} />}
       {read && rows.length === 0 && filter !== undefined && (
@@ -164,10 +172,10 @@ export function Jobs({ d, filter, selected, decs, shown, onSelect, onShow, onSto
           );
           if (rows[i - 1]?.group === r.group) return [row];
           const title = GROUPS.find(([g]) => g === r.group)![1];
-          return [<div key={r.group} role="row" data-slide={r.group}><h2 role="columnheader" className="group-h">{title}</h2></div>, row];
+          return [<div key={r.group} role="row" data-slide={r.group}><div role="gridcell"><h2 className="group-h">{title}</h2></div></div>, row];
         })}
       </div>
-      <OfflineLines d={d} filter={filter} />
+      {!quiet && <OfflineLines d={d} filter={filter} />}
     </>
   );
 }

@@ -9,23 +9,14 @@ import type { HubData } from "../useHub";
 import { OpenButton, SIGN_IN_NOTE } from "./Accounts";
 import { failOf } from "./ChannelParts";
 import { ownerBlock } from "./HubViews";
-import { Command, Fact } from "./Facts";
-import { ChevronRightIcon } from "./icons";
+import { Command, Fact, PlaceLink } from "./Facts";
 import { ApprovalBody, ChangeBody, Changed, RunOutput, Since, Stale, diffOf, reviewed, useReviewed } from "./JobDecision";
 import type { RowAct } from "./NeedsYou";
 import { placeLabel } from "./Frame";
 import { Pane } from "./TwoPane";
 
 /** The details' heading. A sentence that can run long stays in the body. */
-export function headOf(i: NeedsItem): string {
-  if (i.type === "channel" || i.type === "machine") return i.type === "machine" ? hostLabel(i.host) : i.name;
-  if (i.type === "file") return "Accounts file";
-  if (i.type === "task") return "Scheduled task";
-  if (i.type === "sync") return "Sync failed";
-  if (i.type === "change") return `Change to ${i.name}`;
-  if (i.type === "job") return i.name;
-  return i.text;
-}
+export const headOf = (i: NeedsItem): string => (i.type === "file" ? "Accounts file" : i.type === "sync" ? "Sync failed" : i.head);
 
 export interface DetailProps {
   item: NeedsItem;
@@ -65,7 +56,7 @@ export interface Owned extends Decision {
 
 /** `busy` keeps the focus on a button that cannot act for now. */
 const primary = (label: string, onClick: () => void, off = false, busy = false) => (
-  <button type="button" className="btn primary" disabled={off} aria-disabled={busy || undefined} onClick={() => { if (!busy) onClick(); }}>{label}</button>
+  <button type="button" className="btn primary" disabled={off} aria-disabled={busy || undefined} data-busy={(busy && (label.endsWith("…") || label === "Running")) || undefined} onClick={() => { if (!busy) onClick(); }}>{label}</button>
 );
 
 /** The item's late messages, above the pinned bar. Null when there is none. */
@@ -87,14 +78,7 @@ const showNew = (renew: () => void) => (button: HTMLElement) => {
   renew();
 };
 
-function ShowIn({ item, onShow }: { item: NeedsItem; onShow: () => void }) {
-  return (
-    <button type="button" className="show-in" onClick={onShow}>
-      Show in {placeLabel(item.place)}
-      <ChevronRightIcon />
-    </button>
-  );
-}
+const ShowIn = ({ item, onShow }: { item: NeedsItem; onShow: () => void }) => <PlaceLink onClick={onShow}>Show in {placeLabel(item.place)}</PlaceLink>;
 
 type JobProps = DetailProps & { m: Machine; j: HubJob };
 
@@ -134,7 +118,7 @@ function Change({ item, m, j, dec, arming, onShow, onMachines, onDecide }: JobPr
   const busy = running(dec);
   const act = (a: "approve" | "dismiss") => onDecide(a === "approve" ? "approveChange" : "dismiss", () => api.hubChangeAct(m.name, r.shown.job.name, a, c.hash));
   const dismiss = (
-    <button type="button" className={`btn ${lines.length ? "aside" : "primary"}`} disabled={!!block} aria-disabled={!!busy || r.stale || undefined}
+    <button type="button" className={`btn ${lines.length ? "aside" : "primary"}`} disabled={!!block} aria-disabled={!!busy || r.stale || undefined} data-busy={busy === "dismiss" || undefined}
       onClick={() => { if (!busy && !r.stale) act("dismiss"); }}>
       {busy === "dismiss" ? "Dismissing…" : "Dismiss"}
     </button>
@@ -192,10 +176,11 @@ export default function NeedsDetails(p: DetailProps) {
     const r = c && latest(c);
     const failed = failOf(r?.error ?? null, c?.kind);
     return (
-      <Body arming={p.arming} action={primary("Fix", onShow)}>
+      <Body arming={p.arming} action={primary("Open channel", onShow)}>
         <div className="box facts">
           <Fact name="Machine">{hostLabel(item.host)}</Fact>
-          <Fact name="Reason">{failed.text}</Fact>
+          {/* Not where the title already says all of it. */}
+          {item.head.toLowerCase() !== `${item.name}: ${failed.text}`.toLowerCase() && <Fact name="Reason">{failed.text}</Fact>}
           <Fact name="Time">{timeText(r?.at ?? null)}</Fact>
         </div>
         {failed.hint && <p>{failed.hint}</p>}
@@ -205,7 +190,8 @@ export default function NeedsDetails(p: DetailProps) {
   if (item.type === "machine") {
     return (
       <Body arming={p.arming} action={primary("Open machine", p.onMachines)}>
-        <p>{m && machineLine(m).text}</p>
+        {/* A changed certificate and a rejected token are the title. */}
+        {m && m.state !== "pin" && m.state !== "refused" && <p>{machineLine(m).text}</p>}
         {m?.url && <div className="box facts"><Fact name="Address" mono>{m.url}</Fact></div>}
       </Body>
     );
@@ -214,12 +200,13 @@ export default function NeedsDetails(p: DetailProps) {
     const daemon = d.view?.daemon;
     return (
       <Body arming={p.arming} action={main} note={failed}>
-        <p>
-          {daemon === "turnedOff" ? "lydrad is turned off in Login Items. Turn it on there."
-            : daemon === "translocated" ? "Move Lydra to Applications and open it again. lydrad cannot start from a download folder."
-            : "macOS does not run lydrad, the background hub."}
-        </p>
-        <p className="dim">Until it runs, scripts and agents cannot send notifications, and jobs do not run.</p>
+        {(daemon === "turnedOff" || daemon === "translocated") && (
+          <p>
+            {daemon === "turnedOff" ? "The background hub is turned off in Login Items. Turn on lydrad there."
+              : "Move Lydra to Applications and open it again. The background hub can't start from a download folder."}
+          </p>
+        )}
+        <p className="dim">Until it runs, scripts and agents can't send notifications, and jobs don't run.</p>
         <ShowIn item={item} onShow={onShow} />
       </Body>
     );
@@ -228,7 +215,7 @@ export default function NeedsDetails(p: DetailProps) {
     const a: AccountStatus | undefined = status?.accounts.find((x) => x.id === item.name);
     if (!a) return null;
     return (
-      <Body arming={p.arming} action={<OpenButton a={a} opening={p.opening.has(a.id)} onOpen={p.onOpen} className="primary" />}
+      <Body arming={p.arming} action={<OpenButton a={a} opening={p.opening.has(a.id)} onOpen={p.onOpen} long className="primary" />}
         note={p.openErrors[a.id] && <p className="open-error" role="alert">{p.openErrors[a.id]}</p>}>
         <p>Sign in to {shownName(a)} in Claude.</p>
         {p.otherRunning(a.id) && <p className="dim">{SIGN_IN_NOTE}</p>}
@@ -240,7 +227,7 @@ export default function NeedsDetails(p: DetailProps) {
     return (
       <Body arming={p.arming} action={main} note={failed}>
         <p className="hot-text">{status?.syncLine}</p>
-        <p className="dim">Accounts do not share their sessions until a sync works.</p>
+        <p className="dim">Accounts don't share their sessions until a sync works.</p>
         <ShowIn item={item} onShow={onShow} />
       </Body>
     );
@@ -256,7 +243,7 @@ export default function NeedsDetails(p: DetailProps) {
     );
   }
   return (
-    <Body arming={p.arming} action={primary("Show accounts", onShow)}>
+    <Body arming={p.arming} action={primary("Open Accounts", onShow)}>
       <p>{item.text}</p>
     </Body>
   );

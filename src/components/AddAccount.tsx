@@ -32,7 +32,9 @@ export default function AddAccount({ names, onAdd, onDone, onStray }: Props) {
   const [backendError, setBackendError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const root = useDirty<HTMLElement>(name.trim() !== "");
-  const problem = nameProblem(name, names);
+  const errorId = useId();
+  // While it saves, the new account is already on the list: its own name is no problem.
+  const problem = saving ? null : nameProblem(name, names);
   const canSave = name.trim() !== "" && !problem && !saving;
 
   const save = async () => {
@@ -44,9 +46,9 @@ export default function AddAccount({ names, onAdd, onDone, onStray }: Props) {
       if (err) onStray?.(name.trim(), `${name.trim()}: ${err}`);
       return;
     }
+    if (!err) return onDone();
     setSaving(false);
     setBackendError(err);
-    if (!err) onDone();
   };
 
   return (
@@ -55,7 +57,7 @@ export default function AddAccount({ names, onAdd, onDone, onStray }: Props) {
         action={
           <>
             <button type="button" className="btn" data-cancel="form" disabled={saving} onClick={onDone}>Cancel</button>
-            <button type="button" className="btn primary" disabled={!saving && !canSave} aria-disabled={saving || undefined} onClick={() => void save()}>{saving ? "Adding…" : "Add"}</button>
+            <button type="button" className="btn primary" disabled={!saving && !canSave} aria-disabled={saving || undefined} data-busy={saving || undefined} onClick={() => void save()}>{saving ? "Adding…" : "Add account"}</button>
           </>
         }
       >
@@ -68,7 +70,7 @@ export default function AddAccount({ names, onAdd, onDone, onStray }: Props) {
               readOnly={saving}
               value={name}
               aria-invalid={problem != null}
-              aria-describedby={hint}
+              aria-describedby={problem || backendError ? `${hint} ${errorId}` : hint}
               onChange={(e) => {
                 setName(e.target.value);
                 setBackendError(null);
@@ -79,7 +81,7 @@ export default function AddAccount({ names, onAdd, onDone, onStray }: Props) {
           </label>
           <p className="hint dim" id={hint}>Up to 32 characters. You sign in inside Claude.</p>
           {(problem || backendError) && (
-            <p className="hot-text" role="alert">
+            <p className="hot-text" id={errorId} role="alert">
               {problem ?? backendError}
             </p>
           )}

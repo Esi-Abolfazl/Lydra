@@ -176,7 +176,7 @@ pub fn remove_account(
         .position(|a| a.id == id)
         .ok_or_else(|| format!("Unknown account {id:?}."))?;
     if real_path(&list[at].data_dir) == real_path(default_root) {
-        return Err("The default account cannot be removed.".into());
+        return Err("You can't remove the default account.".into());
     }
     if trash_folder {
         let dir = &list[at].data_dir;

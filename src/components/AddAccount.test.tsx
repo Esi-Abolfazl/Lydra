@@ -10,7 +10,7 @@ function setup(onAdd = vi.fn().mockResolvedValue(null)) {
   return { onAdd, onDone, type };
 }
 
-const save = () => screen.getByRole("button", { name: "Add" });
+const save = () => screen.getByRole("button", { name: "Add account" });
 
 describe("AddAccount", () => {
   it("starts empty with Add disabled and no error shown yet", () => {

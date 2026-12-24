@@ -26,7 +26,7 @@ export interface RowAct {
 function RowButton({ act, at, onPress }: { act: RowAct; at: number; onPress: () => void }) {
   const settled = useSettled(String(at));
   return (
-    <button type="button" className="btn" tabIndex={-1} aria-disabled={act.busy || undefined} aria-label={act.about && `${act.label}, ${act.about}`}
+    <button type="button" className="btn" tabIndex={-1} aria-disabled={act.busy || undefined} data-busy={act.busy || undefined} aria-label={act.about && `${act.label}, ${act.about}`}
       onClick={(e: MouseEvent) => { e.stopPropagation(); if (settled(e)) onPress(); }}>{act.label}</button>
   );
 }
@@ -49,11 +49,11 @@ interface ListProps {
   onShow: (id: string, focus: boolean) => void;
 }
 
-/** The second line: who asked, else the place. */
+/** The second line: the place, then who asked. */
 function subOf(i: NeedsItem, d: HubData): string {
   const j = d.jobs[hostKey(i.host)]?.find((x) => x.job.name === i.name);
   const who = i.type === "approval" ? j?.job.addedBy?.appName : i.type === "change" ? j?.change?.addedBy?.appName : undefined;
-  return who ?? placeLabel(i.place);
+  return who ? `${placeLabel(i.place)} · ${who}` : placeLabel(i.place);
 }
 
 export function NeedsList({ items, d, failures, selected, actOf, onSelect, onShow }: ListProps) {
@@ -161,7 +161,7 @@ export function NeedsStates({ items, d, status, statusError, failures, onRetry }
       {failures.filter((f) => !items.some((i) => i.id === f.id)).map((f) => <p key={f.id} className="error" role={f.said ? undefined : "alert"}>{f.text}</p>)}
       {errors.map((e) => <Failed key={e} retry={onRetry}>{e}</Failed>)}
       {reading && items.length === 0 && (
-        <ul className="a-list" aria-busy="true" aria-label="Loading">
+        <ul className="a-list" role="list" aria-busy="true" aria-label="Loading">
           {[0, 1].map((i) => <li key={i} className="a-item skeleton" />)}
         </ul>
       )}

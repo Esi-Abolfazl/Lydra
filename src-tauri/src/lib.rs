@@ -141,7 +141,6 @@ pub fn run() {
             commands::log_message,
             commands::quit_app,
             commands::install_cli,
-            commands::daemon_status,
             commands::open_login_items,
             hub_view::hub,
         ])

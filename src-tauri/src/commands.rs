@@ -396,12 +396,6 @@ pub fn install_cli(app: AppHandle) -> Result<String, String> {
     crate::cli_install::install_cli(&home, &exe).map(|p| p.display().to_string())
 }
 
-/// Whether lydrad is registered and running as a login agent.
-#[tauri::command]
-pub fn daemon_status() -> crate::daemon::DaemonState {
-    crate::daemon::status()
-}
-
 /// Opens System Settings at Login Items, where the user can turn lydrad back on.
 #[tauri::command]
 pub fn open_login_items() {
@@ -426,7 +420,7 @@ pub fn save_frame(
     let path = frames::frame_path(&state.config_dir, &uuid);
     frames::set(&path, &color, Some(&label), now_ms()).map_err(|e| match e {
         FrameError::BadColor => "That color is not allowed.".to_string(),
-        FrameError::BadLabel => "Up to 16 characters, no : or ,".to_string(),
+        FrameError::BadLabel => "Use up to 16 characters, without : or ,".to_string(),
         FrameError::Io(m) => m,
     })?;
     crate::tray::refresh(&app);

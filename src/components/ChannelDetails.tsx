@@ -1,12 +1,13 @@
 // One channel: what is wrong and its fix, what was delivered, what it sends, its setup and Remove.
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { claimText, hostKey, hostLabel, timeText } from "../hub";
+import { claimText, hostKey, hostLabel, timeText, versionText } from "../hub";
 import { latest } from "../needsYou";
 import type { ChannelKind, ChannelLevel, ChannelReach, ChannelState, HubNote, HubSource, Machine } from "../types";
 import { channelsOf, opKey, sourcesOf, type HubData } from "../useHub";
 import { LEVEL_TEXT, MoreCue, REACH_TEXT, errorText, failOf, outcomeText, skipReason, useScrollCue, validSource } from "./ChannelParts";
 import { isDirty, useDirty } from "./Discard";
 import { Dotted } from "./Channels";
+import { PlaceLink } from "./Facts";
 import { ChevronRightIcon, CircleXIcon } from "./icons";
 import { Pane } from "./TwoPane";
 import { useStill } from "./useSettled";
@@ -76,7 +77,7 @@ export function blockText(m: Machine): string | null {
   const host = hostLabel(m.name);
   return m.state === "checking" ? `Checking ${host}…`
     : m.state === "offline" ? `${host} is offline. Reconnect it to change its channels.`
-    : m.state === "mismatch" ? `${host} runs another API version, so its channels can't be changed here.`
+    : m.state === "mismatch" ? `${versionText(m)} Its channels are read only.`
     : m.state !== "online" ? `${host} can't be reached, so its channels are read only.`
     : !m.owner ? `Changing channels on ${host} needs its owner token. Add the machine again with it.` : null;
 }
@@ -106,7 +107,7 @@ function Gone() {
     const at = document.activeElement;
     if (!at || at === document.body || at.closest(".pane-details, dialog")) ref.current?.focus();
   }, []);
-  return <p ref={ref} className="dim" role="status" tabIndex={-1}>That channel no longer exists.</p>;
+  return <p ref={ref} className="dim" role="status" tabIndex={-1}>This channel no longer exists.</p>;
 }
 
 /** A token or field form, or the source picker with the state it sets each pick to. `busy`: which button saves. */
@@ -290,7 +291,8 @@ function Channel({ d, host, name, added, onEngaged, onRemove, onSource, onNote, 
     }
     if (mounted.current) {
       done();
-      setDone(typed.what === "secret" ? "Token saved." : "Saved.");
+      // With a test to follow, its result is the one line.
+      if (!test) setDone(typed.what === "secret" ? "Token saved." : "Saved.");
       if (typed.what === "field") {
         setOwn({ value, saved: true });
         setRev((r) => r + 1);
@@ -306,7 +308,7 @@ function Channel({ d, host, name, added, onEngaged, onRemove, onSource, onNote, 
     <button key={key} type="button" className={`btn ${cls}`} disabled={off} onClick={(e) => { if (e.detail <= 1) onClick(e.currentTarget); }} {...more}>{label}</button>
   );
   const testButton = (cls: string) => (
-    <button key="test" type="button" className={`btn ${cls}`} data-send-test disabled={off} aria-disabled={testing || undefined} onClick={send}>{testing ? "Sending…" : "Send test"}</button>
+    <button key="test" type="button" className={`btn ${cls}`} data-send-test disabled={off} aria-disabled={testing || undefined} data-busy={testing || undefined} onClick={send}>{testing ? "Sending…" : "Send test"}</button>
   );
   const fixButton = (cls: string) => fix && btn(`fix-${fix.what}`, fix.label, cls, (el) => openForm(fix.what, el), { "data-opener": fix.what, "aria-disabled": saving || undefined });
   const formId = `setup-${k}-${name}`;
@@ -317,7 +319,7 @@ function Channel({ d, host, name, added, onEngaged, onRemove, onSource, onNote, 
     <>
       <button key="cancel" type="button" className="btn aside" data-cancel="confirm" autoFocus aria-disabled={removing || dropping || undefined} onClick={(e) => { if (e.detail <= 1 && !removing && !dropping) close(); }}>Cancel</button>
       {confirm === "remove"
-        ? btn("remove", removing ? "Removing…" : "Remove channel", "danger", () => { if (!removing) onRemove(host, name, onScreen); }, { "aria-disabled": removing || undefined })
+        ? btn("remove", removing ? "Removing…" : "Remove channel", "danger", () => { if (!removing) onRemove(host, name, onScreen); }, { "aria-disabled": removing || undefined, "data-busy": removing || undefined })
         : btn("drop", dropping ? "Removing…" : "Remove token", "danger", () => {
             if (dropping) return;
             void d.io.put(host, name, { kind: c.kind, secret: "" }, "drop", onScreen).then(() => {
@@ -325,13 +327,13 @@ function Channel({ d, host, name, added, onEngaged, onRemove, onSource, onNote, 
               close();
               setDone("Token removed.");
             }, () => {});
-          }, { "aria-disabled": dropping || undefined })}
+          }, { "aria-disabled": dropping || undefined, "data-busy": dropping || undefined })}
     </>
   ) : picker.action ? picker.action : typed ? (
     <>
       <button key="cancel" type="button" className="btn aside" data-cancel="form" aria-disabled={!!typed.busy || undefined} onClick={(e) => { if (e.detail <= 1 && !typed.busy) close(); }}>Cancel</button>
       {/* aria-disabled: a disabled button would drop the focus. */}
-      <button key="save-test" type="submit" form={formId} className="btn primary" disabled={off} aria-disabled={waits || undefined}>{typed.busy === "test" ? "Saving…" : "Save and send test"}</button>
+      <button key="save-test" type="submit" form={formId} className="btn primary" disabled={off} aria-disabled={waits || undefined} data-busy={typed.busy === "test" || undefined}>{typed.busy === "test" ? "Saving…" : "Save and send test"}</button>
     </>
   ) : failed?.hint ? (
     <>
@@ -412,10 +414,10 @@ function Channel({ d, host, name, added, onEngaged, onRemove, onSource, onNote, 
                   <input ref={input} className="mono" autoComplete="off" autoFocus readOnly={!!typed.busy || reading} aria-busy={reading || undefined} placeholder={reading ? "Loading…" : info.field!.placeholder} aria-invalid={!!typed.error} aria-describedby={typed.error ? "setup-err" : unread ? "setup-hint" : undefined} onChange={typing} />
                 </label>
               )}
-              {typed.what === "secret" && <p id="setup-hint" className="dim hint">The machine stores it in secrets.json and never shows it again.</p>}
+              {typed.what === "secret" && <p id="setup-hint" className="dim hint">The machine keeps the token. Lydra never shows it again.</p>}
               {typed.what === "field" && unread && <p id="setup-hint" className="dim hint">The saved {word} could not be read. What you enter replaces it.</p>}
               {typed.error && <p id="setup-err" className="result bad" role="alert">{typed.error}</p>}
-              <button type="button" className="btn" disabled={off} aria-disabled={waits || undefined} onClick={(e) => { if (e.detail <= 1 && !waits) void save(false); }}>{typed.busy === "save" ? "Saving…" : "Save without a test"}</button>
+              <button type="button" className="btn" disabled={off} aria-disabled={waits || undefined} data-busy={typed.busy === "save" || undefined} onClick={(e) => { if (e.detail <= 1 && !waits) void save(false); }}>{typed.busy === "save" ? "Saving…" : "Save without a test"}</button>
             </form>
           )}
 
@@ -423,7 +425,7 @@ function Channel({ d, host, name, added, onEngaged, onRemove, onSource, onNote, 
 
           <section aria-label="What it sends">
             <h3>What it sends</h3>
-            <Seg<ChannelReach> label="From" value={c.default} options={REACH_TEXT} disabled={off}
+            <Seg<ChannelReach> label="Sources"value={c.default} options={REACH_TEXT} disabled={off}
               // It changes what an open picker would do, so that form closes first.
               onChange={(v, el) => {
                 if (saving) return;
@@ -435,7 +437,7 @@ function Channel({ d, host, name, added, onEngaged, onRemove, onSource, onNote, 
                   void d.io.put(host, name, { kind: c.kind, default: v }, "from", onScreen, v).catch(() => {});
                 });
               }} />
-            <label className="field level">Level
+            <label className="field level">Which messages
               <select value={c.level} disabled={off} onChange={(e) => { const v = e.target.value as ChannelLevel; void d.io.put(host, name, { kind: c.kind, level: v }, "level", onScreen, v).catch(() => {}); }}>
                 {(Object.keys(LEVEL_TEXT) as ChannelLevel[]).map((v) => <option key={v} value={v}>{LEVEL_TEXT[v]}</option>)}
               </select>
@@ -450,7 +452,7 @@ function Channel({ d, host, name, added, onEngaged, onRemove, onSource, onNote, 
               )}
             </Exceptions>
           ) : d.sourceErrors[k] ? (
-            <section><p className="error">Could not load sources: {d.sourceErrors[k]}</p><button type="button" className="btn" onClick={() => void d.io.readSources(host)}>Try again</button></section>
+            <section><p className="error">Could not read sources: {d.sourceErrors[k]}</p><button type="button" className="btn" onClick={() => void d.io.readSources(host)}>Try again</button></section>
           ) : <p className="empty">Loading…</p>}
 
           {(info.field || info.secret) && (
@@ -574,7 +576,7 @@ function Exceptions({ d, host, channel, mode, listed, off, reported, here, onSou
         <div className="box facts">
           {vis.map((s) => (
             <div key={s.source} className="fact">
-              <button type="button" className="show-in mono" onClick={() => onSource(host, s.source)}><span><Dotted id={s.source} /></span></button>
+              <PlaceLink className="mono" onClick={() => onSource(host, s.source)}><span><Dotted id={s.source} /></span></PlaceLink>
               <RowButton label={mode === "off" ? "Turn back on" : "Turn off"} about={claimText(s.source)} off={off}
                 onPress={() => void d.io.setSource(host, s.source, channel, mode === "off" ? "on" : "off", here).catch(() => {})} />
             </div>
@@ -582,7 +584,7 @@ function Exceptions({ d, host, channel, mode, listed, off, reported, here, onSou
         </div>
       )}
       {listed.length === 0 && <p className="empty">{mode === "off" ? "Every source sends here." : "No source sends here yet."}</p>}
-      {listed.length > 0 && hit.length === 0 && <p className="empty">No source matches {q.trim()}.</p>}
+      {listed.length > 0 && hit.length === 0 && <p className="empty">No source matches “{q.trim()}”.</p>}
       {errors.filter(([id]) => !reported?.has(id.split("/")[2])).map(([id, o]) => <p key={id} className="result bad" role="alert">Could not change {claimText(id.split("/")[2])}: {o.error}</p>)}
       {!needle && listed.length > EXC_PREVIEW && <button type="button" className="show-in" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show less" : `Show all ${listed.length}`}</button>}
       {children}
@@ -671,7 +673,7 @@ function usePicker({ d, host, channel, mode, now, sources, off, onDone, onCancel
         {shown.map((s) => (
           <label key={s.source} className="ck"><input type="checkbox" checked={picked.has(s.source)} disabled={busy} onChange={() => toggle(s.source)} /> <span className="mono"><Dotted id={s.source} /></span></label>
         ))}
-        {shown.length === 0 && <p className="empty">{frozen.current.length === 0 ? "No other sources have sent yet." : `No source matches ${q.trim()}.`}</p>}
+        {shown.length === 0 && <p className="empty">{frozen.current.length === 0 ? "No other sources have sent yet." : `No source matches “${q.trim()}”.`}</p>}
       </div>
       <MoreCue n={more} />
       <label className="field">Source not listed?
@@ -683,7 +685,7 @@ function usePicker({ d, host, channel, mode, now, sources, off, onDone, onCancel
   const action = mode && (
     <>
       <button key="cancel" type="button" className="btn aside" data-cancel="form" aria-disabled={busy || undefined} onClick={(e) => { if (e.detail <= 1 && !busy) onCancel(); }}>Cancel</button>
-      <button key="apply" type="button" className="btn primary" aria-disabled={busy || none || undefined} onClick={() => void apply()}>
+      <button key="apply" type="button" className="btn primary" aria-disabled={busy || none || undefined} data-busy={busy || undefined} onClick={() => void apply()}>
         {busy ? "Saving…" : all.size === 0 ? "Pick sources" : `Turn ${mode} for ${all.size}`}
       </button>
     </>

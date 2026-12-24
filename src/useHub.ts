@@ -3,6 +3,7 @@
 // whole history is read again, which catches what was deleted elsewhere or stored out of ID order.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
+import { isHidden } from "./format";
 import { claimText, hostKey } from "./hub";
 import type { AdoptedJob, ChannelBody, ChannelKind, ChannelLevel, ChannelReach, ChannelResult, ChannelState, HubJob, HubNote, HubSource, LiveSession, Machine, MachinesView } from "./types";
 
@@ -108,7 +109,7 @@ const asSent = (c: ChannelState & { chatId?: string; url?: string }, b: ChannelB
 
 function failure(what: Exclude<Failure["what"], "other">, host: string | null, channel: string, error: unknown, source?: string): Failure {
   const to: Record<Exclude<Failure["what"], "other">, string> = {
-    add: "add the channel", save: "save the setup", from: "save From", level: "save the level", drop: "remove the token",
+    add: "add the channel", save: "save the setup", from: "save the sources", level: "save which messages", drop: "remove the token",
     remove: "remove the channel", test: "send the test", src: `change it for ${claimText(source ?? "")}`,
   };
   return { what, host, channel, source, text: `${claimText(channel)}: could not ${to[what]}.${error ? ` ${error}` : ""}` };
@@ -222,8 +223,9 @@ export function useHub(enabled: boolean, wantSources = false) {
   const untell = useCallback((gone: (f: Failure) => boolean) => setFails((l) => (l.some(gone) ? l.filter((f) => !gone(f)) : l)), []);
   const dismiss = useCallback((n: number) => setFails((l) => l.filter((f) => f.n !== n)), []);
   const notesRef = useRef<Record<string, HubNote[]>>({});
-  /** When each host's whole history was last asked for. */
+  /** When each host's whole history was last read, and when such a read last failed. */
   const fullAt = useRef<Record<string, number>>({});
+  const failedAt = useRef<Record<string, number>>({});
   /** IDs deleted here: a read that started before a delete must not put them back. */
   const dropped = useRef<Record<string, Set<string>>>({});
   // One per source, so a sleeping machine holds back only its own reads. The value is the one read asked for meanwhile.
@@ -264,17 +266,20 @@ export function useHub(enabled: boolean, wantSources = false) {
       const g = gen.current[k];
       const gone = () => gen.current[k] !== g;
       const have = notesRef.current[k];
-      const after = have?.length && Date.now() - (fullAt.current[k] ?? 0) < FULL_READ_MS ? have[have.length - 1].id : null;
-      if (after === null) fullAt.current[k] = Date.now();
+      // A hidden window reads only newer entries: the whole history waits until it shows.
+      const after = have?.length && (isHidden() || Date.now() - Math.max(fullAt.current[k] ?? 0, failedAt.current[k] ?? 0) < FULL_READ_MS) ? have[have.length - 1].id : null;
       const notes = async () => {
         try {
           const add = await api.hubHistory(host, after);
           if (gone()) return;
+          if (after === null) fullAt.current[k] = Date.now();
           // A whole read replaces the list; a newer one is added to the list as it is now.
           const next = [...(after === null ? [] : notesRef.current[k] ?? []), ...add];
           notesRef.current = { ...notesRef.current, [k]: next.filter((n) => !dropped.current[k]?.has(n.id)) };
           setD((o) => ({ ...o, ...split(notesRef.current), noteErrors: without(o.noteErrors, k) }));
         } catch (e) {
+          // A machine too slow for the whole history still sends what is new until the next try.
+          if (after === null && !gone()) failedAt.current[k] = Date.now();
           if (!gone()) setD((o) => ({ ...o, noteErrors: { ...o.noteErrors, [k]: String(e) } }));
         }
       };
@@ -391,7 +396,7 @@ export function useHub(enabled: boolean, wantSources = false) {
       }), failure("src", host, channel, "", source), here),
     setup: async (host, name) => {
       const c = (await api.hubChannels(host)).channels.find((x) => x.name === name);
-      if (!c) throw "That channel no longer exists.";
+      if (!c) throw "This channel no longer exists.";
       return { chatId: c.chatId, url: c.url };
     },
     put: async (host, name, body, what, here, value) => {
@@ -423,7 +428,7 @@ export function useHub(enabled: boolean, wantSources = false) {
             }
             message = why = `The machine did not answer, and a channel named ${name} is there with other settings. Choose another name.`;
           }
-        } else if (why.startsWith("The machine answered 500 ")) {
+        } else if (why.startsWith("The machine answered with an error (500")) {
           message = why = `The machine could not finish this. Check whether ${name} is there before you add it again.`;
         }
         tell(here, failure("add", host, name, why));
@@ -503,6 +508,7 @@ export function useHub(enabled: boolean, wantSources = false) {
   const purge = useCallback((key: string) => {
     notesRef.current = without(notesRef.current, key);
     delete fullAt.current[key];
+    delete failedAt.current[key];
     delete dropped.current[key];
     untell((f) => hostKey(f.host) === key);
     delete keys.current[key];
@@ -535,8 +541,10 @@ export function useHub(enabled: boolean, wantSources = false) {
   const refresh = useCallback(async () => {
     if (!enabled) return;
     const here = Promise.allSettled([readHost(null), readChannels(null)]);
-    const adopted = readAdopted();
-    const sessions = once("sessions", async () => {
+    // The menu bar needs neither of these.
+    const hidden = isHidden();
+    const adopted = hidden ? undefined : readAdopted();
+    const sessions = hidden ? undefined : once("sessions", async () => {
       let s: HubData["sessions"];
       try {
         s = await api.hubSessions();
@@ -588,11 +596,22 @@ export function useHub(enabled: boolean, wantSources = false) {
     if (!enabled) return;
     void refresh();
     const t = setInterval(() => void refresh(), REFRESH_MS);
-    const onFocus = () => void refresh();
-    window.addEventListener("focus", onFocus);
+    // One opening can raise both events: the second one is skipped.
+    let woke = { type: "", at: -Infinity };
+    const wake = (e: Event) => {
+      if (e.type === "visibilitychange" && isHidden()) return;
+      const at = performance.now();
+      if (e.type !== woke.type && at - woke.at < 500) return;
+      // A focus that comes before the page counts as visible read only the hidden part: the next event reads the rest.
+      if (!isHidden()) woke = { type: e.type, at };
+      void refresh();
+    };
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wake);
     return () => {
       clearInterval(t);
-      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", wake);
     };
   }, [enabled, refresh]);
 

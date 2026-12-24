@@ -1,6 +1,7 @@
 // What the channel views, job details and notifications share: texts and a job's notifications block.
 import { useDirty } from "./Discard";
 import { useShown } from "./Views";
+import { PlaceLink } from "./Facts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { sourceOf, type HubData } from "../useHub";
 import type { DependencyList, ReactNode } from "react";
@@ -156,7 +157,7 @@ export function NotifyBlock({ s, host, io, title = "Notifications", readOnly, on
     return (
       <div className="sec">
         <h3>{title}</h3>
-        <p className="empty">No channels yet. <button type="button" className="lnk" onClick={onAdd}>Add a channel</button></p>
+        <p className="empty">No channels yet. <PlaceLink onClick={onAdd}>Add channel</PlaceLink></p>
       </div>
     );
 
@@ -236,7 +237,7 @@ export function NotifyBlock({ s, host, io, title = "Notifications", readOnly, on
           {chs.length > 8 && (
             <label className="field"><input type="text" placeholder="Filter channels" aria-label="Filter channels" value={filter} onChange={(e) => setFilter(e.target.value)} /></label>
           )}
-          <ul className="pick-list" data-more={more > 0 || undefined} ref={list} onScroll={measure}>
+          <ul className="pick-list" role="list" aria-label="Channels" data-more={more > 0 || undefined} ref={list} onScroll={measure}>
             {shown.map((c) => (
               <li key={c.name}>
                 <label className="ck">
@@ -248,11 +249,11 @@ export function NotifyBlock({ s, host, io, title = "Notifications", readOnly, on
             ))}
           </ul>
           <MoreCue n={more} />
-          {shown.length === 0 && <p className="empty">No channel matches {filter.trim()}.</p>}
+          {shown.length === 0 && <p className="empty">No channel matches “{filter.trim()}”.</p>}
           {err && <p className="result bad lines" role="alert">{err}</p>}
           <div className="nb-acts end">
             <button type="button" className="btn" data-cancel="form" disabled={busy} onClick={() => { refocus.current = true; setOpen(false); }}>Cancel</button>
-            <button type="button" className="btn" disabled={readOnly} aria-disabled={busy || undefined} onClick={() => { if (!busy) void save(); }}>{busy ? "Saving…" : "Save"}</button>
+            <button type="button" className="btn" disabled={readOnly} aria-disabled={busy || undefined} data-busy={busy || undefined} onClick={() => { if (!busy) void save(); }}>{busy ? "Saving…" : "Save"}</button>
           </div>
         </div>
       )}
@@ -291,5 +292,12 @@ export function JobNotifications({ d, host, name, from, title = "Notifications",
   if (s && optional && s.channels.length === 0) return null;
   return s ? <NotifyBlock s={s} host={host} io={io} title={title} readOnly={!online} onAdd={onAdd} onOpen={onOpen} />
     : error ? <div className="sec"><h3>{title}</h3><p className="error">{error}</p><button type="button" className="btn" onClick={() => void io.readSources(host, key)}>Try again</button></div>
-    : <div className="sec"><h3>{title}</h3><p className="empty">Loading…</p></div>;
+    : (
+      <div className="sec">
+        <h3>{title}</h3>
+        {/* The room of the summary, its levels line (known from the channels) and the button. */}
+        <div className="nb-lines"><p className="dim">Loading…</p>{d.channels[k]?.some((c) => c.default === "all" && c.level !== "all") && <p>&nbsp;</p>}</div>
+        <div className="nb-acts nb-wait" />
+      </div>
+    );
 }

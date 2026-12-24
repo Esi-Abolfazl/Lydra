@@ -1,12 +1,12 @@
 // The Machines place: every machine with its state, and one machine's problem, facts and Remove.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { claimText, groupFp, hostKey, hostLabel, machineLine, newerApi, timeText, uptimeText } from "../hub";
+import { claimText, groupFp, hostKey, hostLabel, machineLine, timeText, uptimeText, versionText } from "../hub";
 import type { Machine } from "../types";
 import type { HubData } from "../useHub";
-import { Fact } from "./Facts";
+import { Fact, PlaceLink } from "./Facts";
 import { useHubFix } from "./HubViews";
 import { useRowSlides } from "./motion";
-import { CircleXIcon, WarnIcon } from "./icons";
+import { ChevronRightIcon, CircleXIcon, WarnIcon } from "./icons";
 import { Pane } from "./TwoPane";
 import { useRoving } from "./useRoving";
 import { Failed, holdsFocus, Loading, useMounted, useShown } from "./Views";
@@ -27,7 +27,7 @@ export function MachineList({ d, selected, onSelect, onShow, onRetry }: {
   if (!d.view) return d.error ? <Failed retry={onRetry}>Could not read the machines: {d.error}</Failed> : <Loading label="Loading machines" />;
   return (
     <div ref={roving.ref} className="chan-list" onFocus={roving.onFocus} onKeyDown={roving.onKeyDown}>
-      <ul className="note-list">
+      <ul className="note-list" role="list" aria-label="Machines">
         {d.view.machines.map((m) => {
           const id = machineRowId(m.name);
           const starting = m.name === null && m.state === "down" && d.view!.daemon === "starting";
@@ -43,8 +43,9 @@ export function MachineList({ d, selected, onSelect, onShow, onRetry }: {
                   {bad
                     ? <span className={`lrow-sub chan-bad ${bad}-text`}>{bad === "hot" ? <CircleXIcon /> : <WarnIcon />}<span>{claimText(line.text)}</span></span>
                     : <span className="lrow-sub">{line.text}</span>}
-                  {m.state === "offline" && m.error && <span className="lrow-sub">{claimText(m.error)}</span>}
+                  {m.state === "offline" && m.error && m.error !== "Could not reach the machine." && <span className="lrow-sub">{claimText(m.error)}</span>}
                 </span>
+                <span className="need-go" aria-hidden="true"><ChevronRightIcon /></span>
               </button>
             </li>
           );
@@ -118,11 +119,11 @@ export function MachineDetails({ d, host, onRemove, onAgain, onShow, onRefresh }
   const action = confirm ? (
     <>
       <button key="cancel" type="button" className="btn aside" data-cancel="confirm" autoFocus aria-disabled={busy || undefined} onClick={() => { if (!busy) { opener.current = true; setConfirm(false); setError(null); } }}>Cancel</button>
-      <button key="remove" type="button" className="btn danger" aria-disabled={busy || undefined} onClick={(e) => { if (e.detail <= 1) void remove(); }}>{busy ? "Removing…" : "Remove machine"}</button>
+      <button key="remove" type="button" className="btn danger" aria-disabled={busy || undefined} data-busy={busy || undefined} onClick={(e) => { if (e.detail <= 1) void remove(); }}>{busy ? "Removing…" : "Remove machine"}</button>
     </>
   ) : broken ? <button type="button" className="btn" onClick={onRefresh}>Try again</button>
   : m.name === null ? (
-    fix?.run && <button type="button" className={`btn${fix.hot ? "" : " primary"}`} aria-disabled={fix.busy || undefined} onClick={fix.run}>{fix.label}</button>
+    fix?.run && <button type="button" className={`btn${fix.hot ? "" : " primary"}`} aria-disabled={fix.busy || undefined} data-busy={fix.busy || undefined} onClick={fix.run}>{fix.label}</button>
   ) : m.state === "refused" ? again("primary")
     // Never the primary: the safe answer to a changed certificate is often to do nothing.
     : m.state === "pin" ? again("")
@@ -145,11 +146,11 @@ export function MachineDetails({ d, host, onRemove, onAgain, onShow, onRefresh }
       <p>{text}</p>
     </div>
   );
-  const status = m.name === null && fix ? (fix.starting ? <p className="warn-text" role="status">{fix.text}</p> : bad("lydrad is not running", fix.text))
+  const status = m.name === null && fix ? (fix.starting ? <p className="warn-text" role="status">{fix.text}</p> : bad("The background hub isn't running", fix.text.replace("The background hub isn't running. ", "")))
     : broken ? <p className="chan-bad hot-text"><CircleXIcon /><span>Could not read this Mac: {claimText(m.error ?? "no reason was given")}</span></p>
     : m.state === "pin" ? bad("Certificate changed", `Lydra stopped talking to ${name}. If you did not reinstall it, do not trust it.`)
-    : m.state === "refused" ? bad("The token was refused", `${name} no longer accepts it. Add it again with a new token.`)
-    : m.state === "mismatch" ? <p className="chan-bad warn-text"><WarnIcon /><span>{newerApi(m) ? `${name} uses a newer API. Update Lydra.` : `Update lydrad on ${name}.`} Its data is read only.</span></p>
+    : m.state === "refused" ? bad("Token rejected", `${name} no longer accepts it. Add it again with a new token.`)
+    : m.state === "mismatch" ? <p className="chan-bad warn-text"><WarnIcon /><span>{versionText(m)} Its jobs are read only.</span></p>
     : m.state === "error" || m.state === "down" ? <p className="hot-text">Could not read this machine: {claimText(m.error ?? "no reason was given")}</p>
     : m.state === "offline" ? (
       <div>
@@ -168,7 +169,7 @@ export function MachineDetails({ d, host, onRemove, onAgain, onShow, onRefresh }
           <div className="nb-acts">
             <span className="dim">Show</span>
             {([["jobs", "Jobs"], ["notifications", "Notifications"], ["channels", "Channels"]] as const).map(([p, label]) => (
-              <button key={p} type="button" className="show-in" onClick={() => onShow(p)}>{label}</button>
+              <PlaceLink key={p} onClick={() => onShow(p)}>{label}</PlaceLink>
             ))}
           </div>
           <div className="box facts">
@@ -185,7 +186,7 @@ export function MachineDetails({ d, host, onRemove, onAgain, onShow, onRefresh }
               <div className="fact">
                 <span className="fact-name">Token</span>
                 <span className="fact-value stack">
-                  <span>{m.owner ? "Owner. Can approve, edit and configure." : "Agent. Can read and notify, not approve jobs or change channels."}</span>
+                  <span>{m.owner ? "Owner: you can approve jobs and change channels." : "Agent: you can read and send notifications. You can't approve jobs or change channels."}</span>
                   {!m.owner && m.name !== null && <button type="button" className="btn fact-btn" data-again="owner" onClick={(e) => { if (e.detail <= 1) onAgain(m, '[data-again="owner"]'); }}>Use owner token…</button>}
                 </span>
               </div>

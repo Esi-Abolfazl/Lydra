@@ -1,10 +1,19 @@
 // Parts the details views share: fact rows in one box, an agent's claims, a command and a run's output.
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { ChevronRightIcon } from "./icons";
 import { claimText } from "../hub";
 import type { Origin } from "../types";
 import { CmdText } from "./CmdText";
 
-export const Fact = ({ name, children, mono }: { name: string; children: ReactNode; mono?: boolean }) => (
+/** A link that leaves the place it stands in: it has the chevron. A toggle that stays has none. */
+export const PlaceLink = ({ children, className = "", ...rest }: ComponentProps<"button">) => (
+  <button type="button" className={`show-in ${className}`} {...rest}>
+    {children}
+    <ChevronRightIcon />
+  </button>
+);
+
+export const Fact =({ name, children, mono }: { name: string; children: ReactNode; mono?: boolean }) => (
   <div className="fact">
     <span className="fact-name">{name}</span>
     <span className={`fact-value${mono ? " mono" : ""}`}><span>{children}</span></span>
@@ -59,5 +68,7 @@ export const Command = ({ text, fold }: { text: string; fold?: boolean }) => {
 };
 
 export const OutputBox = ({ lines }: { lines: { text: string; err: boolean }[] }) => (
-  <div className="run-box mono">{lines.map((l, i) => <span key={i} dir="auto" className={l.err ? "hot-text" : undefined}>{l.text}</span>)}</div>
+  <div className="run-box mono">
+    {lines.map((l, i) => <span key={i} dir="auto" className={l.err ? "err" : undefined}>{l.err && !lines[i - 1]?.err && <span className="sr-only">Error output: </span>}{l.text}</span>)}
+  </div>
 );

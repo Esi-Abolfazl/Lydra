@@ -5,7 +5,8 @@ import { ageText, shownName } from "../format";
 import { showOverrides } from "../hub";
 import type { AccountStatus, LiveSession } from "../types";
 import type { HubData } from "../useHub";
-import { ChevronRightIcon } from "./icons";
+import { PlaceLink } from "./Facts";
+import { useRoving } from "./useRoving";
 import { useSettled } from "./useSettled";
 import { useRowSlides } from "./motion";
 import { Empty, Failed, Loading } from "./Views";
@@ -115,27 +116,26 @@ function Row({ s, account, box, onAccount }: { s: LiveSession; account?: Account
     asked.current = asking;
   });
   return (
-    <li className="session" data-slide={key}>
+    <li className="session" data-row aria-label={title} data-slide={key}>
       <div className="session-top">
         <b className={s.title ? "" : "dim"} dir="auto">{title}</b>
         {!asking && (
-          <button type="button" className="btn danger" ref={stopButton} data-stop aria-label={busy ? `Stopping ${title}` : `Stop ${title}`} aria-disabled={busy || undefined}
+          <button type="button" className="btn danger" ref={stopButton} data-stop aria-label={busy ? `Stopping ${title}` : `Stop ${title}`} aria-disabled={busy || undefined} data-busy={busy || undefined}
             onClick={(e: MouseEvent) => { if (!busy && settled(e)) box.ask(key); }}>{busy ? "Stopping…" : "Stop"}</button>
         )}
       </div>
       <p className="session-sub">
         {account ? (
-          <button type="button" className="show-in" data-row-id={from} onClick={() => onAccount(account.id, from)}>
+          <PlaceLink data-row-id={from} onClick={() => onAccount(account.id, from)}>
             <span dir="auto">{shownName(account)}</span>
-            <ChevronRightIcon />
-          </button>
+          </PlaceLink>
         ) : <span>unknown account</span>}
         {s.cwd && <Folder path={s.cwd} />}
         <span className="nowrap">started {ageText(s.start * 1000, Date.now())}</span>
       </p>
       {box.still.has(key) && <p className="dim small">{STILL}</p>}
       {asking && (
-        <div className="session-ask" role="group" aria-labelledby={questionId}>
+        <div className="session-ask fade-in" role="group" aria-labelledby={questionId}>
           <p id={questionId}>Stop “<span dir="auto">{title}</span>”? Claude gets a stop signal. Work it has not saved may be lost.</p>
           <div className="acts end">
             <button type="button" className="btn" data-cancel="confirm" autoFocus onClick={() => box.ask(null)}>Cancel</button>
@@ -149,10 +149,12 @@ function Row({ s, account, box, onAccount }: { s: LiveSession; account?: Account
 }
 
 export default function Sessions({ d, box, accounts, onAccount, onRetry }: { d: HubData; box: Stops; accounts: AccountStatus[]; onAccount: (id: string, from: string) => void; onRetry: () => void }) {
-  const list = useRef<HTMLUListElement>(null);
+  // The arrows move from session to session; each row's own buttons stay Tab stops.
+  const roving = useRoving<HTMLUListElement>();
+  const list = roving.ref;
   useRowSlides(list, Array.isArray(d.sessions) ? d.sessions.map(keyOf).join("\n") : "", Array.isArray(d.sessions));
   if (d.sessions === null) return <Loading label="Loading sessions" />;
-  if (d.sessions === "unknown") return <Failed retry={onRetry}>Lydra could not read running processes, so it cannot list sessions.</Failed>;
+  if (d.sessions === "unknown") return <Failed retry={onRetry}>Lydra could not read running processes, so it can't list sessions.</Failed>;
   return (
     <>
       {box.ended && <p className="empty">{box.ended}</p>}
@@ -163,7 +165,7 @@ export default function Sessions({ d, box, accounts, onAccount, onRetry }: { d: 
       ) : (
         <>
           <p className="empty">Claude Code sessions running on this Mac</p>
-          <ul className="sessions" ref={list}>
+          <ul className="sessions" role="list" aria-label="Claude Code sessions" ref={list} onFocus={roving.onFocus} onKeyDown={roving.onKeyDown}>
             {d.sessions.map((s) => <Row key={keyOf(s)} s={s} account={accounts.find((a) => a.id === s.account)} box={box} onAccount={onAccount} />)}
           </ul>
         </>

@@ -69,7 +69,8 @@ function BrandMark() {
 }
 
 export function Sidebar({ place, marks, onPlace, foot }: { place: Place; marks: Marks; onPlace: (p: Place) => void; foot: ReactNode }) {
-  const roving = useRoving<HTMLElement>();
+  // A nav is no grid: the grid handler must not reach the DOM.
+  const { onGridKeyDown: _grid, ...roving } = useRoving<HTMLElement>();
   const item = (id: Place, label: string, Icon: () => ReactNode) => (
     <button key={id} type="button" className="place" data-row aria-current={place === id ? "page" : undefined} onClick={() => onPlace(id)}>
       <Icon />

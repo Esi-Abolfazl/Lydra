@@ -5,7 +5,7 @@ import type { LogTimeFormat, Settings as S, SettingsPatch } from "../types";
 import { ChevronRightIcon } from "./icons";
 import TrayIconPicker from "./TrayIconPicker";
 import { about, other, type Failure } from "../useHub";
-import { useStill } from "./useSettled";
+import { useSettled, useStill } from "./useSettled";
 import { useShown } from "./Views";
 
 /** The update state App owns; Settings only renders it. */
@@ -68,12 +68,20 @@ const Group = ({ title, children }: { title: string; children: ReactNode }) => (
   </section>
 );
 
-/** It can appear where "Check for updates" stood, so a press meant for that one is ignored. */
-function Install({ restarting, onPress }: { restarting?: boolean; onPress: () => void }) {
-  const [ref, settled] = useStill();
+/**
+ * The one button of the Updates row: it stays mounted, so it keeps the focus. Once it installs, a press meant for
+ * "Check for updates" is ignored for a moment.
+ */
+function UpdateButton({ label, busy, install, onPress }: { label: string; busy: boolean; install: boolean; onPress: () => void }) {
+  const [ref, still] = useStill();
+  const settled = useSettled(String(install));
   return (
-    <button ref={ref} type="button" className="btn primary" aria-disabled={restarting || undefined} onClick={(e) => { if (!restarting && settled(e)) onPress(); }}>
-      {restarting ? "Restarting…" : "Install and restart"}
+    <button ref={ref} type="button" className={`btn${install ? " primary" : ""}`} aria-disabled={busy || undefined} data-busy={busy || undefined}
+      onClick={(e) => {
+        const ok = [still(e), settled(e)].every(Boolean);
+        if (!busy && (!install || ok)) onPress();
+      }}>
+      {label}
     </button>
   );
 }
@@ -139,7 +147,12 @@ export default function Settings({ settings, os, syncEnabled, syncActive, loginA
 
   const known = INTERVALS.some(([n]) => n === s.syncIntervalSecs);
   const options = known ? INTERVALS : [...INTERVALS, [s.syncIntervalSecs, `${s.syncIntervalSecs} seconds`] as const];
-  const found = updater.phase !== null && updater.version;
+  const found = updater.phase !== null && !!updater.version;
+  const downloading = updater.phase === "downloading";
+  const ready = updater.phase === "ready";
+  const updateLabel = downloading ? `Downloading… ${updater.progress}%`
+    : found ? (updater.restarting ? "Restarting…" : ready ? "Restart to update" : "Install and restart")
+    : checkResult === "checking" ? "Checking…" : checkResult === "error" ? "Try again" : "Check for updates";
 
   return (
     <div className="settings">
@@ -148,7 +161,7 @@ export default function Settings({ settings, os, syncEnabled, syncActive, loginA
         {toggle(
           "login",
           "Open at login",
-          loginAvailable ? "Lydra starts hidden in the tray." : "Works in the installed app, not in a development build.",
+          loginAvailable ? `Lydra starts hidden in the ${os === "macos" ? "menu bar" : "tray"}.` :"Works in the installed app, not in a development build.",
           "openAtLogin",
           !loginAvailable,
         )}
@@ -188,20 +201,14 @@ export default function Settings({ settings, os, syncEnabled, syncActive, loginA
           <span>Lydra{appVersion && ` v${appVersion}`}</span>
           <span className="update-actions">
             {updater.phase === null && checkResult === "up-to-date" && <span className="hint" role="status">Up to date</span>}
-            {updater.phase === null && checkResult === "error" && <span className="error" role="alert">Check failed</span>}
-            {updater.phase === "downloading" ? (
-              <span className="hint">Downloading… {updater.progress}%</span>
-            ) : found ? (
-              <>
-                <span className="hint">v{updater.version} {updater.phase === "ready" ? "ready" : "available"}</span>
-                <Install key="install" restarting={updater.restarting} onPress={updater.installNow} />
-              </>
-            ) : (
-              <button key="check" type="button" className="btn" aria-disabled={checkResult === "checking" || undefined} onClick={() => void checkUpdate()}>
-                {checkResult === "checking" ? "Checking…" : checkResult === "error" ? "Try again" : "Check for updates"}
-              </button>
-            )}
+            {found && !downloading && <span className="hint">v{updater.version} {ready ? "ready" : "available"}</span>}
+            <UpdateButton key="update" label={updateLabel} install={found || downloading}
+              busy={downloading || (found ? !!updater.restarting : checkResult === "checking")}
+              onPress={found ? updater.installNow : () => void checkUpdate()} />
           </span>
+          {/* Said once at each end, never the percent. */}
+          <span className="sr-only" role="status">{downloading ? `Downloading v${updater.version}.` : ready ? `v${updater.version} is ready.` : ""}</span>
+          {updater.phase === null && checkResult === "error" && <p className="result bad" role="alert">Couldn't check for updates. Check your connection, then try again.</p>}
           {updater.failed && <p className="result bad" role={updater.failed.quiet ? undefined : "alert"}>{updater.failed.text}</p>}
         </div>
         {toggle("updates", "Install updates automatically", "Updates download in the background.", "autoUpdate")}

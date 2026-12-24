@@ -5,7 +5,10 @@ import { claimText } from "../hub";
 import type { HubData } from "../useHub";
 
 /** It stays mounted while closed: a save that still runs keeps its queue, and a later tick builds on it. */
-export default function LaunchdSheet({ open, d, onRead, onClose }: { open: boolean; d: HubData; onRead: () => Promise<void>; onClose: () => void }) {
+export default function LaunchdSheet({ open, d, onRead, onClose }: { open: boolean; d: HubData; onRead: () => Promise<void>; /** `added`: the labels this opening added to Jobs, in the order they were ticked. */ onClose: (added: string[]) => void }) {
+  const added = useRef<string[]>([]);
+  /** What Jobs held before this opening's first tick. */
+  const before = useRef<Set<string>>(new Set());
   const ref = useRef<HTMLDialogElement>(null);
   /** Ticks on screen that are not yet what was read. */
   const [local, setLocal] = useState<Record<string, boolean>>({});
@@ -27,6 +30,8 @@ export default function LaunchdSheet({ open, d, onRead, onClose }: { open: boole
       saved.current = null;
       setLocal({});
     }
+    added.current = [];
+    before.current = new Set(d.adopted?.items.map((a) => a.label));
     ref.current?.showModal?.();
     let on = true;
     void onRead().then(() => { if (on) setFresh(true); });
@@ -43,7 +48,7 @@ export default function LaunchdSheet({ open, d, onRead, onClose }: { open: boole
   const closed = () => {
     setError(null);
     setFilter("");
-    onClose();
+    onClose(added.current);
   };
 
   const read = d.adopted?.items.map((a) => a.label) ?? [];
@@ -69,6 +74,8 @@ export default function LaunchdSheet({ open, d, onRead, onClose }: { open: boole
       try {
         await api.hubSetAdopted([...next].sort());
         saved.current = next;
+        added.current = added.current.filter((l) => l !== label);
+        if (on && !before.current.has(label)) added.current.push(label);
       } catch (e) {
         setError(`Could not save ${claimText(label)}: ${e}`);
         if (newest.current[label] === n) setLocal((o) => ({ ...o, [label]: saved.current!.has(label) }));
@@ -102,14 +109,14 @@ export default function LaunchdSheet({ open, d, onRead, onClose }: { open: boole
               <input type="checkbox" checked={ticked(l)} disabled={!ready} onChange={(e) => toggle(l, e.target.checked)} />
               <span>
                 <span className="mono">{claimText(l)}</span>
-                {!usable.has(l) && <span className="warn-text small-line">No valid plist. Untick to remove it from Jobs.</span>}
+                {!usable.has(l) && <span className="warn-text small-line">Its launchd file is missing or broken. Clear the box to remove it from Jobs.</span>}
               </span>
             </label>
           ))}
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="acts end">
-        <button type="button" className="btn primary" aria-disabled={pending > 0 || undefined} onClick={() => { if (pending) return; if (ref.current?.close) ref.current.close(); else closed(); }}>
+        <button type="button" className="btn primary" aria-disabled={pending > 0 || undefined} data-busy={pending > 0 || undefined} onClick={() => { if (pending) return; if (ref.current?.close) ref.current.close(); else closed(); }}>
           {pending ? "Saving…" : "Done"}
         </button>
       </div>

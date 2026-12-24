@@ -1,7 +1,7 @@
 // The selected account beside the list: limits, facts, label and color, remove, and the pinned Open.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isolate, shownName, updatedText } from "../format";
-import { cronText } from "../hub";
+import { cronText, dateText } from "../hub";
 import type { AccountStatus, Task } from "../types";
 import { Chip, displayOrder, OpenButton, problemOf, SIGN_IN_NOTE, signInNote } from "./Accounts";
 import FrameEditor from "./FrameEditor";
@@ -13,11 +13,11 @@ import { ChevronRightIcon } from "./icons";
 import { holdsFocus, useMounted } from "./Views";
 
 /** The details side of the toolbar line: color chip, name and plan. */
-export function AccountHead({ a }: { a: AccountStatus }) {
+export function AccountHead({ a, as: Title = "h2" }: { a: AccountStatus; as?: "h1" | "h2" }) {
   return (
     <>
       <Chip a={a} />
-      <h2 id="pane-title" className="ellipsis" title={shownName(a)}>{shownName(a)}</h2>
+      <Title id="pane-title" className="ellipsis" title={shownName(a)}>{shownName(a)}</Title>
       {a.plan && <span className="dim nowrap">{a.plan}</span>}
     </>
   );
@@ -49,8 +49,8 @@ interface Props {
   removing?: boolean;
   /** This account is moving to another group. */
   moving?: boolean;
-  /** An error that ended after these details left the screen. */
-  onStray?: (text: string) => void;
+  /** An error that ended after these details left the screen, and the action it came from. */
+  onStray?: (act: "label" | "move" | "remove", text: string) => void;
   /** A form, menu or confirm opened: in one column the details must show. */
   onEngaged?: () => void;
   /** The label and color form opened or closed. */
@@ -65,40 +65,35 @@ interface RemoveProps {
   setAsking: (on: boolean) => void;
   removing?: boolean;
   onRemove: Props["onRemove"];
-  onStray?: Props["onStray"];
+  onStray?: (text: string) => void;
 }
 
-/** The remove step, behind a confirm. The Claude folder stays on disk unless the owner also asks for the Trash. */
-function RemoveBlock({ a, off, asking, setAsking, removing, onRemove, onStray }: RemoveProps) {
+/**
+ * Removing, as every place does it: the button last in the details, the question in the pane's note and its answers in the
+ * pinned bar. The Claude folder stays on disk unless the owner also asks for the Trash.
+ */
+function useRemove({ a, off, asking, setAsking, removing, onRemove, onStray }: RemoveProps) {
   const [running, setRunning] = useState(false);
   const [ticked, setTicked] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const root = useRef<HTMLDivElement>(null);
-  const keepBtn = useRef<HTMLButtonElement>(null);
-  const removeBtn = useRef<HTMLButtonElement>(null);
-  const wasAsking = useRef(false);
+  const opener = useRef<HTMLButtonElement>(null);
   const refocus = useRef(false);
   const mounted = useMounted();
   const busy = running || removing != null;
   const trash = removing ?? ticked;
   const shown = asking || removing != null;
+  const name = isolate(shownName(a));
 
-  // Opening the confirm unmounts "Remove from Lydra", closing it unmounts Keep: focus follows the swap.
+  // What closed the question gets the focus back, unless the owner is somewhere else.
   useEffect(() => {
-    if (asking) {
-      keepBtn.current?.focus();
-      keepBtn.current?.scrollIntoView?.({ block: "nearest" });
-    } else if (wasAsking.current) {
-      if (refocus.current) removeBtn.current?.focus();
-      // Also when another question closed this one.
-      refocus.current = false;
-      setTicked(false);
-    }
-    wasAsking.current = asking;
+    if (asking) return;
+    if (refocus.current) opener.current?.focus();
+    refocus.current = false;
+    setTicked(false);
   }, [asking]);
 
   const back = () => {
-    refocus.current = holdsFocus(root.current);
+    refocus.current = holdsFocus(opener.current?.closest(".pane-details") ?? null);
     setAsking(false);
   };
   const remove = async () => {
@@ -115,41 +110,44 @@ function RemoveBlock({ a, off, asking, setAsking, removing, onRemove, onStray }:
     if (err) back();
   };
 
-  return (
-    <div ref={root} className="remove">
-      {shown ? (
-        <>
-          <p>{`Remove ${isolate(shownName(a))} from Lydra?`}</p>
-          {a.canTrashFolder && (
-            <>
+  // Only a folder Lydra made can be added back.
+  const stays = `Its Claude folder stays on disk${a.canTrashFolder ? ", so you can add it back" : ""}.`;
+  return {
+    shown,
+    button: (
+      <section className="apart" aria-label="Remove">
+        <button ref={opener} type="button" className="btn danger" aria-disabled={off || shown || undefined} onClick={(e) => { if (e.detail <= 1 && !off) setAsking(true); }}>Remove account…</button>
+      </section>
+    ),
+    note: (shown || error) && (
+      <>
+        {shown && (
+          <div role="group" aria-label="Remove account">
+            <p>{`Remove ${name} from Lydra?`}</p>
+            {a.canTrashFolder && (
               <label className="check-row">
                 <input type="checkbox" checked={trash} disabled={busy || a.running} onChange={(e) => setTicked(e.target.checked)} />
                 <span>Also move its folder to the Trash</span>
               </label>
-              <p className="dim">
-                {a.running
-                  ? `Quit ${isolate(shownName(a))}'s Claude window to also move its folder to the Trash.`
-                  : trash
-                  ? "Its sign-in, sessions and settings go to the Trash. Close its Claude window first."
-                  : "Its Claude folder stays on disk, so you can add it back."}
-              </p>
-            </>
-          )}
-          <div className="acts end">
-            <button ref={keepBtn} type="button" className="btn" data-cancel="confirm" aria-disabled={busy || undefined} onClick={() => { if (!busy) back(); }}>Keep</button>
-            <button type="button" className="btn danger" aria-disabled={busy || off || undefined} onClick={() => void remove()}>{busy ? "Removing…" : "Remove"}</button>
+            )}
+            <p className="dim">{a.canTrashFolder && trash && !a.running ? "Its sign-in, sessions and settings go to the Trash. Close its Claude window first." : stays}</p>
+            {a.canTrashFolder && a.running && <p className="dim">{`Quit ${name}'s Claude window to also move its folder to the Trash.`}</p>}
           </div>
-        </>
-      ) : (
-        <button ref={removeBtn} type="button" className="btn danger remove-btn" aria-disabled={off || undefined} onClick={() => { if (!off) setAsking(true); }}>Remove from Lydra…</button>
-      )}
-      {error && <p className="hot-text" role="alert">{error}</p>}
-    </div>
-  );
+        )}
+        {error && <p className="hot-text" role="alert">{error}</p>}
+      </>
+    ),
+    actions: (
+      <>
+        <button key="cancel" type="button" className="btn aside" data-cancel="confirm" autoFocus aria-disabled={busy || undefined} onClick={() => { if (!busy) back(); }}>Cancel</button>
+        <button key="remove" type="button" className="btn danger" aria-disabled={busy || off || undefined} data-busy={busy || undefined} onClick={(e) => { if (e.detail <= 1) void remove(); }}>{busy ? "Removing…" : "Remove account"}</button>
+      </>
+    ),
+  };
 }
 
 const schedule = (t: Task) =>
-  t.cron ? cronText(t.cron) : (t.fireAt != null ? `Once ${new Date(t.fireAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "No schedule");
+  t.cron ? cronText(t.cron) : (t.fireAt != null ? `Once ${dateText(new Date(t.fireAt))} ${new Date(t.fireAt).toTimeString().slice(0, 5)}` : "No schedule");
 
 /** The closed row's value: a single task's name and time, else the count. */
 const summary = (tasks: Task[]) => {
@@ -173,7 +171,7 @@ function TaskList({ tasks, nowMs }: { tasks: Task[]; nowMs: number }) {
         </span>
       </button>
       {open && (
-        <ul>
+        <ul role="list" aria-label="Scheduled tasks">
           {tasks.map((t, i) => (
             <li key={`${t.kind}:${t.id}:${t.stale}:${i}`}>
               <span className="task-name">{t.name}</span>
@@ -224,13 +222,16 @@ export default function AccountDetails({ a, nowMs, opening, openError, alone, ot
   const s = problemOf(a);
   const note = signInNote(a, otherRunning);
   const busy = removing != null || moving === true;
-  const named = (text: string) => onStray?.(`${shownName(a)}: ${text}`);
+  const named = (act: "label" | "move" | "remove") => (text: string) => onStray?.(act, `${shownName(a)}: ${text}`);
+  const remove = useRemove({ a, off: moving === true, asking: askRemove, setAsking: setAskRemove, removing, onRemove, onStray: named("remove") });
+  const asking = a.removable && remove.shown;
 
-  if (editing) return <FrameEditor a={a} onSave={(c, l) => onSaveFrame(a.id, c, l)} onDone={() => { setEditing(false); nudge(-1, ".pane-details"); }} onStray={named} />;
+  if (editing) return <FrameEditor a={a} onSave={(c, l) => onSaveFrame(a.id, c, l)} onDone={() => { setEditing(false); nudge(-1, ".pane-details"); }} onStray={named("label")} />;
 
   return (
     // While naming the bar keeps its height, so the Move to menu's button does not move.
-    <Pane action={!askRemove && removing == null && !move.confirm && <OpenButton a={a} opening={opening} onOpen={onOpen} className={`primary${move.naming ? " unseen" : ""}`} />}>
+    // Only the question's buttons are guarded: Open answers at once.
+    <Pane arm={asking ? "remove" : undefined} note={a.removable && remove.note} action={asking ? remove.actions : !move.confirm && <OpenButton a={a} opening={opening} onOpen={onOpen} long className={`primary${move.naming ? " unseen" : ""}`} />}>
       <div className="details">
         {/* The row's copy is the alert, except in one column, where the row is hidden. */}
         {openError && <p ref={openErr} className="open-error" role={alone ? "alert" : undefined}>{openError}</p>}
@@ -270,7 +271,7 @@ export default function AccountDetails({ a, nowMs, opening, openError, alone, ot
           )}
           {a.tasks.length > 0 && <TaskList tasks={a.tasks} nowMs={nowMs} />}
           {canMove && (
-            <MoveTo a={a} groups={groups} onSetGroup={onSetGroup} moving={moving} off={removing != null} onStray={named}
+            <MoveTo a={a} groups={groups} onSetGroup={onSetGroup} moving={moving} off={removing != null} onStray={named("move")}
               dropQuestion={askRemove} onLayer={(layer) => { setMove(layer); if (layer.confirm) setAskRemove(false); }} />
           )}
           <div className="fact">
@@ -278,7 +279,7 @@ export default function AccountDetails({ a, nowMs, opening, openError, alone, ot
             <button ref={editBtn} type="button" className="btn fact-btn" aria-label="Edit label and color" aria-disabled={busy || undefined} onClick={() => { if (!busy) { setEditing(true); nudge(1, ".pane-form"); } }}>Edit</button>
           </div>
         </div>
-        {a.removable && <RemoveBlock a={a} off={moving === true} asking={askRemove} setAsking={setAskRemove} removing={removing} onRemove={onRemove} onStray={named} />}
+        {a.removable && remove.button}
       </div>
     </Pane>
   );

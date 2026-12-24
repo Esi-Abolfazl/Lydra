@@ -123,6 +123,9 @@ Flat. Surfaces and hairlines separate things. Only menus and the question dialog
 Controls have a 6px radius, rows 8px, boxes 10px. A list inside details sits in one box with hairlines
 between its rows.
 
+Small radii: 4px for tags, inline code and focus rings around text; half the height for tracks and switches; 1 to
+3px for ticks and the day strip.
+
 ## Motion
 
 1. Motion answers a mouse click or a rare event. After a key press there is none.
@@ -132,13 +135,14 @@ between its rows.
 5. One entrance per container: its content is already there.
 6. Numbers, commands and logs never move or fade.
 7. Reduced motion keeps fades and drops movement.
-8. A button that ignores presses must look off.
+8. A button that ignores presses must look off. Its Cancel still works and does not.
+9. A filtered list shows its new rows at once: another filter or search never animates.
 
 Times and distances are tokens in `tokens.css`. `data-keys` on the root (the last input was a key) and reduced
 motion set them to zero there, so new motion that uses the tokens follows rules 1 and 7 by itself.
 
 - A late message or inline question: class `fade-in` (`.pane-note` has it already).
-- A list whose rows leave and join: `useRowSlides(listRef, keys, ready)` and `data-slide="<key>"` on rows and group headings. Not Notifications.
+- A list whose rows leave and join: `useRowSlides(listRef, keys, ready, view)` (`view` names the filter) and `data-slide="<key>"` on rows and group headings. Not Notifications.
 - One level deeper or back: `nudge(1 | -1, selector)` in the click's handler (`motion.ts`).
 - Pinned buttons that ignore presses: `Pane`'s `arm`, and `arming` after a decision.
 - A question: `ConfirmDialog`. A popover with fields: `Menu` with `dialog`.
@@ -166,12 +170,19 @@ The parts live in `src/App.css` and `src/components/`. Use them before you write
 - **Decisions** (`JobDecision.tsx`): the reviewed version stays on screen and is what gets sent. A newer one turns Approve and Dismiss off. After "Show new version" the notice names the changed fields and the details show was and now, until the decision or the next version. Needs You and Jobs share these bodies, and `decide` in `App.tsx` runs every job action, so both know what runs and what failed.
 - **Long text** (`Fold` in `Facts.tsx`): a command or a list of names folds with "Show all", never where it is being decided on.
 - **Sheet** (`LaunchdSheet.tsx`): a dialog for a choice list. Each tick saves at once. Ticks are off until this opening has read the list.
-- **Pinned buttons** (`useSettled.ts`): in Needs You, Jobs, Channels and Machines they ignore presses for 700 ms after what they decide appeared and ignore the second click of a double click. An ignored press moves no focus, so a button that waits uses `aria-disabled`, not `disabled`. `useStill` does the same for a button in a list that can move. Nothing changes on screen. The bar wraps to two rows when larger text does not fit.
+- **Pinned buttons** (`useSettled.ts`): in Needs You, Jobs, Channels, Machines and the account's remove question they ignore presses for 700 ms after what they decide appeared and ignore the second click of a double click. A press counts from where the button went down. One exception: Return in a form somebody typed in submits at once. An ignored press moves no focus, so a button that waits uses `aria-disabled`, not `disabled`. `useStill` does the same for a button in a list that can move. The bar looks faded while it waits, where `Pane`'s `arming` or a later `arm` says so; a first opening looks as usual. It wraps to two rows when larger text does not fit.
 - **Settings** (`Settings.tsx`, `Agents.tsx`): one page with no list. One box per group with hairlines between its rows. A control saves at once; a failure keeps the old value and says why in its row. A result stands where the press was: in the row, or under it.
 - **Machines** (`Machines.tsx`, `AddMachine.tsx`): list and details. The problem stands at the top, its fix in the bar, and a changed certificate never gets the saffron button. Adding shows the steps in the details; the token stays in its input, and the old fingerprint shows beside the pasted one.
 - **Machine status** (`useHub.ts`): the saved list comes at once, then each machine answers by itself; until then it is "Checking…", never "none".
 - **Keys** (`App.tsx`): Command (Control on Windows and Linux) with the number of a place, `[` and `]` (back, forward), `,` (Settings), F (filter), N (add in Accounts, Channels and Machines), R (refresh), O (Accounts), Control-Command-S (sidebar), Backspace (delete the open notification) and Enter (the main button of the open form, when it stands in the pinned bar). Escape cancels a question, closes a form or goes back.
 - **Held keys and double clicks** (`App.tsx`, the whole window): a repeated Enter does nothing (a new line in a text area still repeats), nor does a repeated Space outside a text field. The second click of a double click that lands on something else does nothing.
+- **Removing** an account, a job, a channel or a machine has one form: "Remove <thing>…" stands last in the
+  details, never in the pinned bar. The question stands in `Pane`'s `note`, "Cancel" and "Remove <thing>" in the
+  pinned bar. A source, a notification, an agent app and a session ask inline.
+- **Notices about other machines** (`NoticeFoot`): with rows on screen in Notifications, Jobs and Channels they
+  stand in the list's footer, at most two, then "and N more". Callouts stand above only a list with no rows.
+- **Footers**: a list's footer shows only with something to say. It is as high as the pinned bar, so their top
+  lines meet. It takes its room from the list, so no row and no pinned button moves.
 - **Late messages** (`Pane`'s `note`): an error or a changed request sits between the scroll area and the pinned bar, so no button moves.
   An error about a list's row or a whole list goes to the footer under the list, outside its scroll (`ErrorLine`), so no row moves. `Failed` in a list is for a list with no rows yet.
 - **Focus and scroll**: a focus move in Notifications, by key or script, ends with the row fully in view. The list holds what you read only when its rows change. Each list keeps its own scroll offset.

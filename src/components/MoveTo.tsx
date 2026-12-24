@@ -30,7 +30,7 @@ interface Props {
   dropQuestion?: boolean;
 }
 
-const DEFAULT_HINT = "Enter creates · Esc goes back";
+const DEFAULT_HINT = `Press ${/Mac/.test(navigator.userAgent) ? "Return" : "Enter"} to create it.`;
 
 /** The "Sync group" fact: the group or "Not synced", and a Move to menu: any group, a new one, or none. Moving into a group that has other accounts asks first. */
 export default function MoveTo({ a, groups, onSetGroup, moving = false, off = false, onStray, onLayer, dropQuestion = false }: Props) {
@@ -179,7 +179,7 @@ export default function MoveTo({ a, groups, onSetGroup, moving = false, off = fa
         <span className="nowrap">Sync group</span>
         <span className="fact-value">
           <span><bdi>{a.group ?? "Not synced"}</bdi></span>
-          <button ref={btn} type="button" className="btn fact-btn" data-move-for={a.id} aria-haspopup="menu" aria-expanded={open} aria-disabled={busy || off || confirm != null || undefined}
+          <button ref={btn} type="button" className="btn fact-btn" data-move-for={a.id} aria-haspopup="menu" aria-expanded={open} aria-disabled={busy || off || confirm != null || undefined} data-busy={(busy && confirm == null) || undefined}
             onClick={() => { if (!busy && !off && confirm == null) open ? close(false) : setOpen(true); }}>
             {/* The confirm says "Moving…" itself. */}
             {busy && confirm == null ? <span className="as-move">Moving…</span> : "Move to…"}
@@ -218,7 +218,7 @@ export default function MoveTo({ a, groups, onSetGroup, moving = false, off = fa
           <p>{`Move ${isolate(me)} to ${isolate(target.name)}? ${joinNames([me, ...others(target).map((m) => m.name)].map(isolate))} will share sessions${target.environments ? " and environments" : ""}.`}</p>
           <div className="acts end">
             <button ref={cancelBtn} type="button" className="btn" data-cancel="confirm" aria-disabled={busy || undefined} onClick={cancel}>Cancel</button>
-            <button type="button" className="btn primary" aria-disabled={busy || undefined} onClick={() => void doConfirm()}>{busy ? "Moving…" : "Move"}</button>
+            <button type="button" className="btn primary" aria-disabled={busy || undefined} data-busy={busy || undefined} onClick={() => void doConfirm()}>{busy ? "Moving…" : "Move"}</button>
           </div>
         </div>
       )}

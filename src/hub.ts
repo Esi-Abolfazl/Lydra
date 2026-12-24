@@ -9,14 +9,20 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 
-/** "14:02" today, "3 Dec 14:02" on another day. */
+/** "14:02" today, "3 Dec 14:02" on another day. It never breaks across lines. */
 export function timeText(iso: string | null, now = new Date()): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  return sameDay(d, now) ? hm : `${d.getDate()} ${MONTHS[d.getMonth()]} ${hm}`;
+  return sameDay(d, now) ? hm : `${d.getDate()}\u00a0${MONTHS[d.getMonth()]}\u00a0${hm}`;
 }
+
+/** "3 Dec 2026". */
+export const dateText = (d: Date) => `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+
+/** A job's timeout: "20 min", "90 s". */
+export const timeoutText = (s: number) => (s % 60 === 0 ? `${s / 60} min` : `${s} s`);
 
 const PLAIN_ARG = /^[A-Za-z0-9_@%+=:,./-]+$/;
 // Characters that would hide or reorder text on screen: controls, bidi and other format marks, line separators, odd spaces,
@@ -101,9 +107,9 @@ export function dayText(iso: string, now = new Date()): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() === now.getFullYear() ? "" : ` ${d.getFullYear()}`}`;
 }
 
-/** "up 3 days", "up 2 h", "up 5 min". */
+/** "up 3 d", "up 2 h", "up 5 min". */
 export function uptimeText(secs: number): string {
-  if (secs >= 86_400) return `up ${Math.floor(secs / 86_400)} day${secs >= 172_800 ? "s" : ""}`;
+  if (secs >= 86_400) return `up ${Math.floor(secs / 86_400)} d`;
   if (secs >= 3_600) return `up ${Math.floor(secs / 3_600)} h`;
   return `up ${Math.max(1, Math.floor(secs / 60))} min`;
 }
@@ -191,18 +197,18 @@ export function lastResultShort(j: HubJob, now = new Date()): { text: string; st
   const { lastRunAt, lastExit } = j.run;
   if (!lastRunAt || lastExit == null) return null;
   const t = timeText(lastRunAt, now);
-  if (lastExit === "0") return { text: `ok ${t}`, state: "ok" };
-  if (lastExit === "stopped") return { text: `stopped ${t}`, state: "other" };
-  if (lastExit === "interrupted") return { text: `interrupted ${t}`, state: "other" };
-  return { text: `failed ${t} (${exitText(lastExit)})`, state: "failed" };
+  if (lastExit === "0") return { text: `ok\u00a0${t}`, state: "ok" };
+  if (lastExit === "stopped") return { text: `stopped\u00a0${t}`, state: "other" };
+  if (lastExit === "interrupted") return { text: `interrupted\u00a0${t}`, state: "other" };
+  return { text: `failed\u00a0${t} (${exitText(lastExit)})`, state: "failed" };
 }
 
 /** A failed run's exit value in words: `exit 3`, `timeout`, `signal 9`, `could not start`. A notice adds the spawn error kind. */
 export function exitText(exit: string, withKind = false): string {
   if (exit === "timeout") return "timeout";
   if (exit.startsWith("spawn:")) return withKind ? `could not start (${exit.slice(6)})` : "could not start";
-  if (exit.startsWith("signal:")) return `signal ${exit.slice(7)}`;
-  return `exit ${exit}`;
+  if (exit.startsWith("signal:")) return `signal\u00a0${exit.slice(7)}`;
+  return `exit\u00a0${exit}`;
 }
 
 export type StripMark = { at: number; kind: "plan" | "unknown" | "ok" | "failed" | "other"; manual: boolean };
@@ -255,13 +261,12 @@ export function lastRunText(j: HubJob, now = new Date()): { text: string; failed
   const { lastRunAt, lastExit } = j.run;
   if (!lastRunAt || lastExit == null) return null;
   const t = timeText(lastRunAt, now);
-  if (lastExit === "0") return { text: `last ran ${t}, exit 0`, failed: false };
-  if (lastExit === "stopped") return { text: `stopped by you ${t}`, failed: false };
-  if (lastExit === "interrupted") return { text: `interrupted ${t} when lydrad stopped`, failed: false };
-  if (lastExit === "timeout") return { text: `Stopped after the ${Math.round(j.job.timeoutSecs / 60)} min timeout ${t}`, failed: true };
-  if (lastExit.startsWith("spawn:")) return { text: `Could not start ${t} (${lastExit.slice(6)})`, failed: true };
-  if (lastExit.startsWith("signal:")) return { text: `Last run failed ${t}, signal ${lastExit.slice(7)}`, failed: true };
-  return { text: `Last run failed ${t}, exit ${lastExit}`, failed: true };
+  if (lastExit === "0") return { text: `last ran\u00a0${t}, exit\u00a00`, failed: false };
+  if (lastExit === "stopped") return { text: `stopped by you\u00a0${t}`, failed: false };
+  if (lastExit === "interrupted") return { text: `interrupted\u00a0${t} when the background hub stopped`, failed: false };
+  if (lastExit === "timeout") return { text: `Stopped after the ${timeoutText(j.job.timeoutSecs)} timeout\u00a0${t}`, failed: true };
+  if (lastExit.startsWith("spawn:")) return { text: `Could not start\u00a0${t} (${lastExit.slice(6)})`, failed: true };
+  return { text: `Last run failed\u00a0${t}, ${exitText(lastExit)}`, failed: true };
 }
 
 export type JobGroup = "pending" | "running" | "scheduled" | "off";
@@ -279,13 +284,13 @@ export function machineLine(m: Machine, seen?: number): { text: string; bad?: "w
     case "online":
       return { text: ["Online", m.uptime != null && uptimeText(m.uptime)].filter(Boolean).join(", ") };
     case "mismatch":
-      return { text: newerApi(m) ? "Uses a newer API. Update Lydra." : `Update lydrad on ${hostLabel(m.name)}.`, bad: "warn" };
+      return { text: newerApi(m) ? "Runs a newer version. Update Lydra." : "Runs an older version. Update lydrad there.", bad: "warn" };
     case "pin":
       return { text: "Certificate changed", bad: "hot" };
     case "refused":
-      return { text: "The token was refused", bad: "hot" };
+      return { text: "Token rejected", bad: "hot" };
     case "down":
-      return { text: "lydrad is not running." };
+      return { text: m.name === null ? "The background hub isn't running." : "lydrad isn't running." };
     case "offline":
       return { text: `Offline, ${seen ? `last reached ${timeText(new Date(seen).toISOString())}` : "not reached since Lydra started"}` };
     default:
@@ -295,6 +300,13 @@ export function machineLine(m: Machine, seen?: number): { text: string; bad?: "w
 
 /** The API version this window speaks (hub_view.rs `API`). */
 export const newerApi = (m: Machine) => (m.apiVersion ?? 0) > 1;
+
+/** What a machine with another API version needs. It names the machine. */
+export const versionText = (m: Machine) =>
+  newerApi(m) ? `${hostLabel(m.name)} runs a newer version. Update Lydra.` : `${hostLabel(m.name)} runs an older version. Update lydrad there.`;
+
+/** A machine's line with its name in front, where no heading names it. */
+export const namedLine = (m: Machine) => (m.state === "mismatch" ? versionText(m) : `${hostLabel(m.name)}: ${machineLine(m).text}`);
 
 /** "3", or "99+" past 99. */
 export const badgeText = (n: number) => (n > 99 ? "99+" : String(n));

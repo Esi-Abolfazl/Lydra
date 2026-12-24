@@ -7,8 +7,8 @@ import type { ChannelSummary, HubNote, Machine } from "../types";
 import type { HubData } from "../useHub";
 import { REACH_TEXT, lcFirst, outcomeText, skipReason } from "./ChannelParts";
 import { CmdText } from "./CmdText";
-import { Claims, Command, Fact, OutputBox } from "./Facts";
-import { CheckIcon, ChevronRightIcon, TrashIcon } from "./icons";
+import { Claims, Command, Fact, OutputBox, PlaceLink } from "./Facts";
+import { CheckIcon, TrashIcon } from "./icons";
 import { CLAIMS_NOTE, cap, hasClaims, whoName } from "./JobDecision";
 import { awayNote, levelOf, noteTitle, type Note, type Notes } from "./Notifications";
 import { Pane } from "./TwoPane";
@@ -16,14 +16,14 @@ import { Pane } from "./TwoPane";
 /** A title past this can be cut in the head's two lines, so the details repeat it. */
 const LONG_TITLE = 48;
 
-export function NoteHead({ x, box, onDelete }: { x: Note; box: Notes; onDelete: (x: Note) => void }) {
+export function NoteHead({ x, box, onDelete, as: Title = "h2" }: { x: Note; box: Notes; onDelete: (x: Note) => void; as?: "h1" | "h2" }) {
   const { Icon, cls, label } = levelOf(x);
   const away = awayNote(x.m);
   const busy = box.deleting.has(x.key);
   return (
     <>
       <span className={`note-ico ${cls}`} role="img" aria-label={label}><Icon /></span>
-      <h2 id="pane-title" className="need-head" dir="auto">{noteTitle(x.n)}</h2>
+      <Title id="pane-title" className="need-head" dir="auto">{noteTitle(x.n)}</Title>
       <span className="sp-grow" />
       <button type="button" className="icon-btn" aria-label="Mark as read" title={x.unread ? "Mark as read" : "Read"} aria-disabled={!x.unread || undefined}
         onClick={() => void box.markRead(x)}><CheckIcon /></button>
@@ -43,7 +43,7 @@ function DeliveredTo({ n, m, chans, mine, onChangeWhere }: { n: HubNote; m: Mach
       const kind = (where === hostLabel(null) ? mine : chans)?.find((x) => x.name === k)?.kind;
       const why = v.startsWith("skipped:level") ? skipReason(v) : by.routed?.[k] === "on" ? "on for this source" : by.routed?.[k] === "default" ? (c ? lcFirst(REACH_TEXT[c.default]) : "default") : null;
       return { id: `${where}/${k}`, name: chans && !c ? `${k} (removed)` : k, v, kind, why, where };
-    }).concat(by.delivered.fallback ? [by.delivered.fallback].map((fb) => ({ id: `${where}/fallback`, name: fb.slice(0, fb.indexOf(":")), v: fb.slice(fb.indexOf(":") + 1), kind: chans?.find((x) => x.name === fb.slice(0, fb.indexOf(":")))?.kind, why: "fallback", where })) : []));
+    }).concat(by.delivered.fallback ? [by.delivered.fallback].map((fb) => ({ id: `${where}/fallback`, name: fb.slice(0, fb.indexOf(":")), v: fb.slice(fb.indexOf(":") + 1), kind: chans?.find((x) => x.name === fb.slice(0, fb.indexOf(":")))?.kind, why: "used because every other channel failed", where })) : []));
   const rule = n.relayed?.rule ?? n.rule ?? n.source;
   return (
     <section aria-label="Delivered to">
@@ -60,7 +60,7 @@ function DeliveredTo({ n, m, chans, mine, onChangeWhere }: { n: HubNote; m: Mach
         </div>
       )}
       {(n.relayed || (m.owner && m.state === "online")) && (
-        <button type="button" className="show-in" onClick={() => onChangeWhere(rule, n.relayed ? null : m.name)}>Change where {rule} goes <ChevronRightIcon /></button>
+        <PlaceLink onClick={() => onChangeWhere(rule, n.relayed ? null : m.name)}>Change where {rule} sends</PlaceLink>
       )}
     </section>
   );

@@ -1,20 +1,21 @@
 // The details of one job: what there is to know, the pinned actions, the edit form and the remove question.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as api from "../api";
-import { cmdText, dayStrip, envName, hostKey, hostLabel, lastResultShort, lastRunText, launchdScheduleText, nextRunText, scheduleText, timeText } from "../hub";
+import { cmdText, dayStrip, envName, hostKey, hostLabel, lastResultShort, lastRunText, launchdScheduleText, nextRunText, scheduleText, timeText, timeoutText } from "../hub";
 import type { AdoptedJob, HubJob, LogTimeFormat, Machine } from "../types";
 import type { HubData } from "../useHub";
 import { JobNotifications } from "./ChannelParts";
 import { CmdText } from "./CmdText";
-import { Claims, Command, Fact, Fold } from "./Facts";
+import { Claims, Command, Fact, Fold, PlaceLink } from "./Facts";
 import { LogBlock, ownerBlock, unreachable, useLog } from "./HubViews";
 import { MoreIcon } from "./icons";
 import { EditForm } from "./JobChange";
-import { ApprovalBody, CLAIMS_NOTE, ChangeBody, Changed, RunOutput, Since, Stale, cap, diffOf, hasClaims, reviewed, timeoutText, useReviewed, whoName } from "./JobDecision";
+import { ApprovalBody, CLAIMS_NOTE, ChangeBody, Changed, RunOutput, Since, Stale, cap, diffOf, hasClaims, reviewed, useReviewed, whoName } from "./JobDecision";
 import { decsOf, jobDecs, jobRows, jobTarget, launchdTarget, rowName, type JobRow } from "./Jobs";
 import Menu, { MenuItem } from "./Menu";
 import type { DecisionKind, Owned } from "./NeedsDetails";
 import { Pane } from "./TwoPane";
+import { nudge } from "./motion";
 import { useSettled } from "./useSettled";
 
 interface Props {
@@ -43,13 +44,13 @@ interface Props {
 
 /** A button of the pinned bar. `wait` keeps the focus on one that cannot act for now. */
 const bar = (key: string, label: string, onClick: () => void, cls = "aside", off = false, wait = false, more?: Record<string, unknown>) => (
-  <button key={key} type="button" className={`btn ${cls}`} disabled={off} aria-disabled={wait || undefined} onClick={() => { if (!wait) onClick(); }} {...more}>{label}</button>
+  <button key={key} type="button" className={`btn ${cls}`} disabled={off} aria-disabled={wait || undefined} data-busy={(wait && label.endsWith("…")) || undefined} onClick={() => { if (!wait) onClick(); }} {...more}>{label}</button>
 );
 
 /** A button in the text whose meaning changes with the run: a press meant for the one before is ignored. */
 function Guarded({ state, label, off, wait, onPress }: { state: string; label: string; off?: boolean; wait?: boolean; onPress: () => void }) {
   const settled = useSettled(state);
-  return <button type="button" className="btn" disabled={off} aria-disabled={wait || undefined} onClick={(e) => { if (!wait && settled(e)) onPress(); }}>{label}</button>;
+  return <button type="button" className="btn" disabled={off} aria-disabled={wait || undefined} data-busy={(wait && label.endsWith("…")) || undefined} onClick={(e) => { if (!wait && settled(e)) onPress(); }}>{label}</button>;
 }
 
 /** Today as a bar: runs that happened, colored by result (dots are manual runs), earlier planned runs with no record in gray, the planned runs still to come, and now. */
@@ -69,6 +70,8 @@ function DayStrip({ j }: { j: HubJob }) {
         </div>
         <div className="strip-ax" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
       </div>
+      {/* The count in words, only when a color in the strip says something went wrong. The strip's name has it already. */}
+      {failed > 0 && <p className="dim small" aria-hidden="true">{ran} run{ran === 1 ? "" : "s"}, {failed} failed</p>}
     </section>
   );
 }
@@ -85,8 +88,9 @@ function HubDetails({ row, m, j, d, fmt, multi, decs, said, onDecide, onEditing,
   const wasEditing = useRef(false);
   useEffect(() => {
     onEditing(editing);
-    // A form that opens or closes gives the focus to its heading, whatever opened it: a button, the menu or a question.
-    if (editing || wasEditing.current) document.querySelector<HTMLElement>(".pane-details .pane-scroll")?.focus();
+    // The form starts in its first field, whatever opened it: a button, the menu or a question. Closing returns to the heading.
+    if (editing) document.querySelector<HTMLElement>(".pane-details form input:checked")?.focus();
+    else if (wasEditing.current) document.querySelector<HTMLElement>(".pane-details .pane-scroll")?.focus();
     wasEditing.current = editing;
     return () => onEditing(false);
   }, [editing]);
@@ -117,11 +121,12 @@ function HubDetails({ row, m, j, d, fmt, multi, decs, said, onDecide, onEditing,
   const decide = (kind: DecisionKind, run: () => Promise<unknown>) => onDecide(jobTarget(kind, m.name, name), kind, run);
   const jobAct = (act: api.JobAct, specHash?: string | null) => decide(act, () => specHash === undefined ? api.hubJobAct(m.name, name, act) : api.hubJobAct(m.name, name, act, specHash));
   const changeAct = (act: "approve" | "dismiss") => decide(act === "approve" ? "approveChange" : "dismiss", () => api.hubChangeAct(m.name, name, act, change!.hash));
-  const edit = () => leave(() => { onEngaged(); setEditing(true); });
+  const edit = () => leave(() => { onEngaged(); setEditing(true); nudge(1, ".pane-details"); });
+  const closeEdit = () => { setEditing(false); nudge(-1, ".pane-details"); };
   const ask = () => { onEngaged(); setConfirm(true); };
 
   if (editing)
-    return <EditForm m={m} j={j} gone={gone} onCancel={() => setEditing(false)} onDone={(text, saved) => { r.saved(saved, onSaved(text)); setEditing(false); }} />;
+    return <EditForm m={m} j={j} gone={gone} onCancel={closeEdit} onDone={(text, saved) => { r.saved(saved, onSaved(text)); closeEdit(); }} />;
 
   const runLabel = j.running ? (busy === "stop" ? "Stopping…" : "Stop") : off ? (busy === "enable" ? "Enabling…" : "Enable") : starting || busy === "run" ? "Starting…" : failed ? "Run again" : "Run now";
   const runPress = () => jobAct(j.running ? "stop" : off ? "enable" : "run");
@@ -132,7 +137,6 @@ function HubDetails({ row, m, j, d, fmt, multi, decs, said, onDecide, onEditing,
   const addOwner = block && m.state === "online" && !m.owner;
   const turnOff = !off && !pending && bar("off", busy === "disable" ? "Turning off…" : "Turn off", () => jobAct("disable"), "aside", owner, !!busy);
   const editBtn = bar("edit", "Edit", edit, "aside", owner, !!busy || r.saving);
-  const remove = bar("remove", "Remove", ask, "aside danger", owner, !!busy, { "data-remove": true });
 
   const open = addOwner ? bar("machines", "Open machine", onOpenMachines, "primary") : null;
   const lines = change ? diffOf(spec, change.job) : [];
@@ -146,7 +150,6 @@ function HubDetails({ row, m, j, d, fmt, multi, decs, said, onDecide, onEditing,
     <>
       {open ?? bar("approve", busy === "approve" ? "Approving…" : "Approve and enable", () => jobAct("approve", r.shown.specHash), "primary", owner, !!busy || r.stale || r.saving)}
       {!addOwner && editBtn}
-      {!addOwner && remove}
     </>
   ) : change ? (
     <>
@@ -154,14 +157,13 @@ function HubDetails({ row, m, j, d, fmt, multi, decs, said, onDecide, onEditing,
         <>
           {bar("dismiss", busy === "dismiss" ? "Dismissing…" : "Dismiss", () => changeAct("dismiss"), lines.length ? "aside" : "primary", owner, !!busy || r.stale || r.saving)}
           {lines.length > 0 && bar("approve-change", busy === "approveChange" ? "Approving…" : "Approve change", () => changeAct("approve"), "primary", owner, !!busy || r.stale || r.saving)}
-          <button key="more" ref={more} type="button" className="icon-btn" data-remove aria-label="More actions" title="More actions" aria-haspopup="menu" aria-expanded={menu} disabled={owner}
+          <button key="more" ref={more} type="button" className="icon-btn" aria-label="More actions" title="More actions" aria-haspopup="menu" aria-expanded={menu} disabled={owner}
             onClick={() => setMenu(!menu)}><MoreIcon /></button>
           {menu && (
             <Menu anchor={more} label="More actions" onClose={(back) => { setMenu(false); if (back) more.current?.focus(); }}>
               {!off && <MenuItem text="Turn off" disabled={!!busy || r.saving} onPick={() => { setMenu(false); more.current?.focus(); jobAct("disable"); }} />}
               {/* The button takes the focus first: the menu item leaves, and the focus would go to the page. */}
               <MenuItem text="Edit" disabled={r.saving} onPick={() => { setMenu(false); more.current?.focus(); edit(); }} />
-              <MenuItem text="Remove…" disabled={r.saving} onPick={() => { setMenu(false); ask(); }} />
             </Menu>
           )}
         </>
@@ -172,7 +174,6 @@ function HubDetails({ row, m, j, d, fmt, multi, decs, said, onDecide, onEditing,
       {bar("run", runLabel, runPress, "primary", runOff, !!busy || starting)}
       {turnOff}
       {editBtn}
-      {remove}
     </>
   );
 
@@ -185,7 +186,7 @@ function HubDetails({ row, m, j, d, fmt, multi, decs, said, onDecide, onEditing,
     : off ? `Off${result ? ` · last run ${result.text}` : ""}`
     : `${result ? `Last run ${result.text}` : "Not run yet"}${next}`;
   const env = Object.keys(spec.env);
-  const folder = spec.cwd ? <CmdText text={cmdText([spec.cwd])} /> : "Its own folder in the hub store";
+  const folder = spec.cwd ? <CmdText text={cmdText([spec.cwd])} /> : "Its own folder";
   const channels = (
     <div className="job-channels">
       {m.name && <JobNotifications d={d} host={null} from={m.name} name={name} online onOpen={onEngaged} onAdd={() => onAddChannel(null)} />}
@@ -239,7 +240,7 @@ function HubDetails({ row, m, j, d, fmt, multi, decs, said, onDecide, onEditing,
         {channels}
         {!pending && (
           <>
-            <button type="button" className="show-in" onClick={() => onNotifications(m.name, name)}>Show notifications</button>
+            <PlaceLink onClick={() => onNotifications(m.name, name)}>Show notifications</PlaceLink>
             <div className="box facts">
               <Fact name="Added by">{cap(whoName(spec.addedBy, spec.createdBy))}</Fact>
               {spec.changedBy && <Fact name="Last changed by">{cap(whoName(spec.changedBy, "agent"))}</Fact>}
@@ -248,17 +249,25 @@ function HubDetails({ row, m, j, d, fmt, multi, decs, said, onDecide, onEditing,
             {hasClaims(spec.addedBy) && <p className="dim small">{CLAIMS_NOTE}</p>}
           </>
         )}
+        {!addOwner && (
+          <section className="apart" aria-label="Remove">
+            <button type="button" className="btn danger" data-remove disabled={owner} aria-disabled={!!busy || r.saving || confirm || undefined}
+              onClick={(e) => { if (e.detail <= 1 && !busy && !r.saving) ask(); }}>Remove job…</button>
+          </section>
+        )}
       </div>
     </Pane>
   );
 }
 
 function JobOutput({ m, j, fmt }: { m: Machine; j: HubJob; fmt: LogTimeFormat }) {
-  const log = useLog(true, () => api.hubJobLog(m.name, j.job.name), `${hostKey(m.name)}/${j.job.name}/${j.run.lastRunAt}/${j.running}`, j.running);
+  // A job that never ran has no log to read, so no block waits for one.
+  const ran = !!j.run.lastRunAt || j.running;
+  const log = useLog(ran, () => api.hubJobLog(m.name, j.job.name), `${hostKey(m.name)}/${j.job.name}/${j.run.lastRunAt}/${j.running}`, j.running);
   return (
     <section aria-label="Output">
       <h3>Output</h3>
-      <LogBlock log={log} fmt={fmt} />
+      {ran ? <LogBlock log={log} fmt={fmt} /> : <p className="empty">No output yet.</p>}
     </section>
   );
 }
@@ -275,8 +284,7 @@ function LaunchdDetails({ row, a, fmt, decs, onDecide }: Props & { row: JobRow; 
       action={bar("run", running ? (busy ? "Stopping…" : "Stop") : busy ? "Starting…" : "Run now", () => onDecide(launchdTarget(a.label), act, () => api.hubAdoptedAct(a.label, act)), "primary", cant, busy)}>
       <div className="details">
         {a.error ? <p className="hot-text">Could not read this launchd job: {a.error}</p>
-          : <p className={a.loaded ? "" : "warn-text"}>{!a.loaded ? "Not loaded in launchd" : [running ? "Running" : "Not running", a.runs != null && `${a.runs} runs`, a.lastExit != null && `last exit ${a.lastExit}`].filter(Boolean).join(" · ")}</p>}
-        {!a.loaded && !a.error && <p className="dim small">Load it with launchctl first.</p>}
+          : <p className={a.loaded ? "" : "warn-text"}>{!a.loaded ? "launchd hasn't loaded this job. Load it with launchctl, then start it here." : [running ? "Running" : "Not running", a.runs != null && `${a.runs} runs`, a.lastExit != null && `last exit\u00a0${a.lastExit}`].filter(Boolean).join(" · ")}</p>}
         <section aria-label="Output">
           <h3>Output</h3>
           <LogBlock log={log} fmt={fmt} />
@@ -285,7 +293,7 @@ function LaunchdDetails({ row, a, fmt, decs, onDecide }: Props & { row: JobRow; 
         <div className="box facts">
           <Fact name="Schedule">{a.schedule ? launchdScheduleText(a.schedule) : "None"}</Fact>
         </div>
-        <p className="dim small">Lydra does not edit, load or remove this launchd job. A job that launchd keeps alive starts again after Stop.</p>
+        <p className="dim small">Lydra doesn't edit, load or remove this launchd job. A job that launchd keeps alive starts again after Stop.</p>
       </div>
     </Pane>
   );

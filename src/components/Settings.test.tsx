@@ -113,10 +113,10 @@ describe("Settings", () => {
       expect(screen.getByRole("button", { name: "Check for updates" })).not.toHaveAttribute("aria-disabled");
     });
 
-    it("a failed check shows Check failed", async () => {
+    it("a failed check says what to do", async () => {
       setup({ updater: { ...IDLE, check: vi.fn().mockRejectedValue(new Error("x")) } });
       fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
-      expect(await screen.findByText("Check failed")).toBeInTheDocument();
+      expect(await screen.findByText("Couldn't check for updates. Check your connection, then try again.")).toBeInTheDocument();
     });
 
     it("shows download progress", () => {
@@ -125,13 +125,13 @@ describe("Settings", () => {
       expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
     });
 
-    it.each([["available"], ["ready"]] as const)("%s shows the version and Install and restart", async (phase) => {
+    it.each([["available", "Install and restart"], ["ready", "Restart to update"]] as const)("%s shows the version and %s", async (phase, button) => {
       const installNow = vi.fn();
       setup({ updater: { ...IDLE, phase, version: "2.0.0", installNow } });
       expect(screen.getByText(`v2.0.0 ${phase}`)).toBeInTheDocument();
       // It can appear under the pointer, so it ignores presses at first (useStill).
       await new Promise((r) => setTimeout(r, 750));
-      fireEvent.click(screen.getByRole("button", { name: "Install and restart" }));
+      fireEvent.click(screen.getByRole("button", { name: button }));
       expect(installNow).toHaveBeenCalledTimes(1);
     });
   });

@@ -7,6 +7,12 @@ import type { GroupInfo } from "./MoveTo";
 import { HOME, NOW, payload, WORK } from "../test/fixtures";
 import type { AccountStatus } from "../types";
 
+/** The question ignores presses for 700 ms after it appeared. */
+async function pressConfirm() {
+  await new Promise((r) => setTimeout(r, 750));
+  fireEvent.click(screen.getByRole("button", { name: "Remove account" }));
+}
+
 describe("displayOrder", () => {
   it("puts 5-hour, then 7-day, then per-model rows, keeping their order", () => {
     const rows = [{ kind: "five_hour" }, { kind: "seven_day_fable" }, { kind: "seven_day_opus" }, { kind: "seven_day" }];
@@ -69,11 +75,11 @@ describe("Account row and details", () => {
     const five = screen.getByTestId("limit-five_hour");
     expect(within(five).getByText("5-hour")).toBeInTheDocument();
     expect(within(five).getByText("22%")).toBeInTheDocument();
-    expect(within(five).getByText("Resets in 1h 29m")).toBeInTheDocument();
-    expect(within(five).getByRole("meter", { name: "5-hour" })).toHaveAttribute("aria-valuetext", "22% used, resets in 1h 29m");
+    expect(within(five).getByText("Resets in 1 h 29 min")).toBeInTheDocument();
+    expect(within(five).getByRole("meter", { name: "5-hour" })).toHaveAttribute("aria-valuetext", "22% used, resets in 1 h 29 min");
     const week = screen.getByTestId("limit-seven_day");
     expect(within(week).getByText("41%")).toHaveClass("warn");
-    expect(screen.getByText("Full in ~2h, before the reset.")).toBeInTheDocument();
+    expect(screen.getByText("Full in ~2 h, before the reset.")).toBeInTheDocument();
   });
 
   it("splits the 7-day bar: every share, then other models, with a hatched part", () => {
@@ -125,36 +131,36 @@ describe("Account row and details", () => {
   });
 
   describe("remove from Lydra", () => {
-    it("asks first, with the folder-stays line, and Keep backs out", () => {
+    it("asks first, with the folder-stays line, and Cancel backs out", () => {
       const onRemove = vi.fn().mockResolvedValue(null);
       render(<Card a={WORK} onRemove={onRemove} />);
-      fireEvent.click(screen.getByRole("button", { name: "Remove from Lydra…" }));
+      fireEvent.click(screen.getByRole("button", { name: "Remove account…" }));
       expect(screen.getByText("Remove WORK from Lydra?")).toBeInTheDocument();
       expect(onRemove).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       expect(screen.queryByText(/Remove WORK from Lydra\?/)).toBeNull();
-      expect(screen.getByRole("button", { name: "Remove from Lydra…" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Remove account…" })).toBeInTheDocument();
     });
 
     it("removes only after the confirm", async () => {
       const onRemove = vi.fn().mockResolvedValue(null);
       render(<Card a={WORK} onRemove={onRemove} />);
-      fireEvent.click(screen.getByRole("button", { name: "Remove from Lydra…" }));
-      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+      fireEvent.click(screen.getByRole("button", { name: "Remove account…" }));
+      await pressConfirm();
       await waitFor(() => expect(onRemove).toHaveBeenCalledWith("work", false));
     });
 
     it("shows the backend's reason when the removal fails", async () => {
       const onRemove = vi.fn().mockResolvedValue("A sync is running. Try again in a moment.");
       render(<Card a={WORK} onRemove={onRemove} />);
-      fireEvent.click(screen.getByRole("button", { name: "Remove from Lydra…" }));
-      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+      fireEvent.click(screen.getByRole("button", { name: "Remove account…" }));
+      await pressConfirm();
       expect(await screen.findByText("A sync is running. Try again in a moment.")).toBeInTheDocument();
     });
 
     it("is not offered for the default account", () => {
       render(<Card a={{ ...WORK, removable: false }} />);
-      expect(screen.queryByRole("button", { name: "Remove from Lydra…" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Remove account…" })).toBeNull();
     });
   });
 
@@ -189,8 +195,8 @@ describe("Account row and details", () => {
       expect(screen.queryByLabelText("Label")).toBeNull();
       edit();
       expect(screen.getByLabelText("Label")).toHaveValue("WORK");
-      expect(screen.getByRole("button", { name: "purple" })).toHaveAttribute("aria-pressed", "true");
-      expect(screen.getAllByRole("button", { pressed: false })).toHaveLength(8);
+      expect(screen.getByRole("radio", { name: "Purple" })).toBeChecked();
+      expect(screen.getAllByRole("radio", { checked: false })).toHaveLength(8);
     });
 
     it("blocks a label with a colon or comma, or over 16 characters", () => {
@@ -200,7 +206,7 @@ describe("Account row and details", () => {
       for (const bad of ["a:b", "a,b", "x".repeat(17)]) {
         fireEvent.change(input, { target: { value: bad } });
         expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-        expect(screen.getByText("Up to 16 characters, no : or ,")).toBeInTheDocument();
+        expect(screen.getByText("Use up to 16 characters, without : or ,")).toBeInTheDocument();
       }
       fireEvent.change(input, { target: { value: "ok" } });
       expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
@@ -220,7 +226,7 @@ describe("Account row and details", () => {
       render(<Card a={WORK} onSaveFrame={onSaveFrame} />);
       edit();
       fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Client" } });
-      fireEvent.click(screen.getByRole("button", { name: "teal" }));
+      fireEvent.click(screen.getByRole("radio", { name: "Teal" }));
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
       await waitFor(() => expect(onSaveFrame).toHaveBeenCalledWith("work", "#0d9488", "Client"));
       await waitFor(() => expect(screen.queryByLabelText("Label")).toBeNull());

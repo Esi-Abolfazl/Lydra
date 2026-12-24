@@ -118,7 +118,7 @@ export function EditForm({ m, j, gone, onDone, onCancel }: { m: Machine; j: HubJ
       <Pane arm={j.change?.hash} note={(gone || err) && <p className="hot-text" role="alert">{gone ? "This job no longer exists. Your changes can't be saved." : err}</p>} action={
         <>
           <button type="button" className="btn aside" data-cancel="form" disabled={busy} onClick={onCancel}>Cancel</button>
-          <button type="submit" className="btn primary" disabled={!busy && (!dirty || problem || gone)} aria-disabled={busy || undefined}>{busy ? "Saving…" : who ? "Save and drop change" : "Save"}</button>
+          <button type="submit" className="btn primary" disabled={!busy && (!dirty || problem || gone)} aria-disabled={busy || undefined} data-busy={busy || undefined}>{busy ? "Saving…" : who ? "Save and dismiss change" : "Save"}</button>
         </>
       }>
         <div className="details">
@@ -154,7 +154,7 @@ export function EditForm({ m, j, gone, onDone, onCancel }: { m: Machine; j: HubJ
             <label className="field">
               <span>Working folder</span>
               <input type="text" className="mono" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="/Users/you/project" />
-              <span className="dim">Leave empty to use the job's own folder in the hub store.</span>
+              <span className="dim">Leave empty to use the job's own folder.</span>
             </label>
             <div className="field">
               <span>Environment</span>
@@ -182,7 +182,7 @@ export function EditForm({ m, j, gone, onDone, onCancel }: { m: Machine; j: HubJ
             </div>
           </fieldset>
           {j.job.state === "pending" && <p className="dim small">Saving updates what you approve. Check the job again before approving.</p>}
-          {who && <p className="warn-text small">Saving drops the change {who} asked for.</p>}
+          {who && <p className="warn-text small">Saving dismisses the change {who} asked for.</p>}
         </div>
       </Pane>
     </form>

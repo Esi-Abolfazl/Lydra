@@ -3,6 +3,10 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type MouseEve
 /** How long after something appeared or moved a press is taken as meant for what stood there before. */
 export const ARM_MS = 700;
 
+/** When the pointer, pen or finger last went down: a press counts from there, not from its release. */
+let pressed = 0;
+window.addEventListener("pointerdown", () => { pressed = performance.now(); }, true);
+
 /**
  * Says whether a press was meant for what stands here now: not within 700 ms of `key` appearing, and never a later
  * click of a series that began on what stood here before.
@@ -14,8 +18,10 @@ export function useSettled(key: string) {
   if (at.current.key !== key) at.current = { key, t: performance.now() };
   return (e: MouseEvent) => {
     const now = performance.now();
-    if (e.detail <= 1) began.current = now;
-    return began.current >= at.current.t && now - at.current.t >= ARM_MS;
+    // A key press (detail 0) has no pointer of its own.
+    const t = e.detail ? pressed || now : now;
+    if (e.detail <= 1) began.current = t;
+    return began.current >= at.current.t && t - at.current.t >= ARM_MS;
   };
 }
 

@@ -11,7 +11,7 @@ export const updateSettings = (patch: SettingsPatch) =>
 /** The tray icon styles, drawn by the code that draws the tray. */
 export const trayIcons = () => invoke<TrayPictures>("tray_icons");
 export const syncNow = () => invoke<void>("sync_now");
-/** Resolves when the account's window is up. Rejects with a line to show on the card. */
+/** Resolves when the account's window is up. Rejects with a line to show on the row. */
 export const openAccount = (id: string) => invoke<void>("open_account", { id });
 export const saveFrame = (id: string, color: string, label: string) =>
   invoke<void>("save_frame", { id, color, label });
@@ -42,7 +42,6 @@ export const quitApp = () => invoke<void>("quit_app");
 /** Links `~/.local/bin/lydra` to the bundled command line tool. Resolves with the link path. */
 export const installCli = () => invoke<string>("install_cli");
 export type { DaemonState } from "./types";
-export const daemonStatus = () => invoke<DaemonState>("daemon_status");
 export const openLoginItems = () => invoke<void>("open_login_items");
 /** The tray's Quit asks the window to install a downloaded update first (Windows). */
 export const onRequestQuit = (cb: () => void): Promise<UnlistenFn> =>

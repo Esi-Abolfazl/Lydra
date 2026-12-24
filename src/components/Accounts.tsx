@@ -57,15 +57,16 @@ export function Chip({ a }: { a: AccountStatus }) {
 }
 
 /** An account's Open: in its row, and pinned under its details. A busy button keeps the focus. */
-export function OpenButton({ a, opening, off = false, onOpen, className = "", tabIndex }: { a: AccountStatus; opening: boolean; off?: boolean; onOpen: (id: string) => void; className?: string; tabIndex?: number }) {
+export function OpenButton({ a, opening, off = false, onOpen, className = "", tabIndex, long }: { a: AccountStatus; opening: boolean; off?: boolean; onOpen: (id: string) => void; className?: string; tabIndex?: number; /** Pinned: it has room to say what the number counts. */ long?: boolean }) {
   const count = a.newCount > 999 ? "999+" : a.newCount;
   const name = shownName(a);
   return (
-    <button type="button" className={`btn open-btn ${className}`} data-open-for={a.id} tabIndex={tabIndex} aria-disabled={opening || off || undefined}
+    <button type="button" className={`btn open-btn ${className}`} data-open-for={a.id} tabIndex={tabIndex} aria-disabled={opening || off || undefined} data-busy={opening || undefined}
       aria-label={opening ? `Opening ${name}` : a.newCount > 0 ? `Open ${name}, ${count} new` : `Open ${name}`}
+      title={!long && a.newCount > 0 ? `${count} new session${a.newCount === 1 ? "" : "s"}` : undefined}
       onClick={(e) => { e.stopPropagation(); if (!opening && !off) onOpen(a.id); }}>
-      {opening ? "Opening…" : "Open"}
-      {!opening && a.newCount > 0 && <em>{count}</em>}
+      {opening ? "Opening…" : long && a.newCount > 0 ? `Open · ${count} new` : "Open"}
+      {!opening && !long && a.newCount > 0 && <em>{count}</em>}
     </button>
   );
 }
@@ -118,7 +119,7 @@ export function AccountRow({ a, selected, nowMs, opening, leaving, openError, ot
         <Chip a={a} />
         <span className="acct-name">
           <span><bdi>{shownName(a)}</bdi></span>
-          {a.useNext && <span className="use-next">Use next</span>}
+          {a.useNext && <span className="tag use-next">Use next</span>}
         </span>
         {openError ? (
           // The status stays unseen under the one line, so the row keeps its height. The details have the full text.
@@ -168,7 +169,7 @@ interface ListProps {
   onOpen: RowProps["onOpen"];
   onEnvironments: (group: string, on: boolean) => Promise<string | null>;
   onRename: (from: string, to: string) => Promise<string | null>;
-  onStray?: (group: string, text: string) => void;
+  onStray?: (group: string, act: "rename" | "environments", text: string) => void;
 }
 
 export function AccountList({ p, selected, opening, removing = {}, openErrors, onSelect, onShow, onOpen, onEnvironments, onRename, onStray }: ListProps) {
@@ -193,7 +194,7 @@ export function AccountList({ p, selected, opening, removing = {}, openErrors, o
         {sections.map((sec, i) => (
           <div key={sec.group ? `g:${sec.group.name}` : `none-${!!sec.flat}`} role="rowgroup" aria-labelledby={sec.flat ? undefined : `${uid}-${i}`}>
             {sec.group ? (
-              <GroupHeader id={`${uid}-${i}`} group={sec.group} names={p.groups} syncEnabled={p.syncEnabled} onStray={onStray && ((text) => onStray(sec.group!.name, text))}
+              <GroupHeader id={`${uid}-${i}`} group={sec.group} names={p.groups} syncEnabled={p.syncEnabled} onStray={onStray && ((act, text) => onStray(sec.group!.name, act, text))}
                 onEnvironments={(on) => onEnvironments(sec.group!.name, on)} onRename={(to) => onRename(sec.group!.name, to)} />
             ) : (
               !sec.flat && (
@@ -272,22 +273,24 @@ interface SyncProps {
   error: string | null;
   /** A status read that failed after an earlier one worked. It takes the line: the rows on screen may be old. */
   readError?: string | null;
-  reasonAbove: boolean;
+  /** "Home removed.": shown in place of the sync state. */
+  plain?: string | null;
   onSync: () => void;
   onRetry?: () => void;
 }
 
 /** The line under the list: sync, or an error. A failure shows its start; "Show" opens the whole reason. An action error shows whole. */
-export function SyncLine({ p, stray, onDismiss, error, readError, reasonAbove, onSync, onRetry }: SyncProps) {
+export function SyncLine({ p, stray, onDismiss, error, readError, plain, onSync, onRetry }: SyncProps) {
   const [full, setFull] = useState(false);
   const bad = stray != null || readError != null || error != null || (p?.sync != null && !p.sync.ok);
-  const line = stray?.text ?? readError ?? error ?? p?.syncLine ?? "";
+  // A plain line stands in for the sync line, never for a failure.
+  const line = stray?.text ?? readError ?? error ?? (bad ? null : plain) ?? p?.syncLine ?? "";
   const short = bad && !stray ? line.split(/ · |: /)[0] : line;
   return (
     <div className="footer">
       <span key={stray?.id} className={`line${bad ? " bad" : ""}${stray || (full && short !== line) ? " full" : ""}`} role={(stray && !stray.quiet) || readError ? "alert" : undefined}>{full ? line : short}</span>
       {stray && <button type="button" className="quiet nowrap" onClick={onDismiss}>Dismiss</button>}
-      {short !== line && (readError || !reasonAbove) && (
+      {short !== line && (
         <button type="button" className="quiet nowrap" aria-expanded={full} onClick={() => setFull(!full)}>{full ? "Hide" : "Show"}</button>
       )}
       {readError ? (

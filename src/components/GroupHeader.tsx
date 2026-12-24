@@ -20,7 +20,7 @@ interface Props {
   /** Resolves to an error line, or null. */
   onRename: (to: string) => Promise<string | null>;
   /** An error that ended after the popover closed. */
-  onStray?: (text: string) => void;
+  onStray?: (act: "rename" | "environments", text: string) => void;
 }
 
 /** A sync group's heading row in the account grid, and its options in a popover from ⋯. */
@@ -61,16 +61,16 @@ export default function GroupHeader({ id, group, names, syncEnabled, onEnvironme
   };
   const shown = useRef(open);
   shown.current = open;
-  const report = (err: string | null, show: (e: string | null) => void) => {
+  const report = (act: "rename" | "environments", err: string | null, show: (e: string | null) => void) => {
     if (mounted.current && shown.current) show(err);
-    else if (err) onStray?.(`${name}: ${err}`);
+    else if (err) onStray?.(act, `${name}: ${err}`);
   };
   const save = async () => {
     if (off) return;
     setBusy(true);
     const err = await onRename(to);
     if (mounted.current) setBusy(false);
-    report(err, setError);
+    report("rename", err, setError);
   };
 
   return (
@@ -105,14 +105,14 @@ export default function GroupHeader({ id, group, names, syncEnabled, onEnvironme
                 </span>
               </div>
               <input id={`${uid}-env`} type="checkbox" role="switch" aria-describedby={`${uid}-env-hint`} disabled={!syncEnabled || !active} checked={environments ?? false}
-                onChange={(e) => { setSwitchError(null); void onEnvironments(e.target.checked).then((err) => report(err, setSwitchError)); }} />
+                onChange={(e) => { setSwitchError(null); void onEnvironments(e.target.checked).then((err) => report("environments", err, setSwitchError)); }} />
               {switchError && <p className="hot-text" role="alert">{switchError}</p>}
             </div>
             <form className="group-opt" onSubmit={(e) => { e.preventDefault(); void save(); }}>
               <label htmlFor={`${uid}-name`}>Name</label>
               <input id={`${uid}-name`} type="text" className="mm-input" aria-invalid={problem != null} aria-describedby={problem ? `${uid}-problem` : undefined}
                 maxLength={32} readOnly={busy} value={draft} onChange={(e) => { setDraft(e.target.value); setError(null); }} />
-              <button type="submit" className="btn" disabled={!busy && off} aria-disabled={busy || undefined}>{busy ? "Renaming…" : "Rename"}</button>
+              <button type="submit" className="btn" disabled={!busy && off} aria-disabled={busy || undefined} data-busy={busy || undefined}>{busy ? "Renaming…" : "Rename"}</button>
               {problem && <p className="hot-text" id={`${uid}-problem`} role="alert">{problem}</p>}
             </form>
           </div>

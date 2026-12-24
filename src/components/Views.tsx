@@ -37,7 +37,7 @@ export function Loading({ label, rows = 3, rowHeight }: { label: string; rows?: 
   }, []);
   return (
     <>
-      <ul className="a-list" aria-busy="true" aria-label={label}>
+      <ul className="a-list" role="list" aria-busy="true" aria-label={label}>
         {Array.from({ length: rows }, (_, i) => <li key={i} className="a-item skeleton" style={{ height: rowHeight }} />)}
       </ul>
       {slow && <p className="empty" role="status">{label}…</p>}

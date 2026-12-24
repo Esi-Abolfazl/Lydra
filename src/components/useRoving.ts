@@ -1,14 +1,14 @@
 import { useLayoutEffect, useRef } from "react";
 
 /** One Tab stop for a list: its `[data-row]` elements move with Up, Down, Home and End. */
-export function useRoving<T extends HTMLElement>() {
+export function useRoving<T extends HTMLElement>(/** A row of segments: Left and Right move too. */ across = false) {
   const ref = useRef<T>(null);
   const all = () => Array.from(ref.current?.querySelectorAll<HTMLElement>("[data-row]") ?? []);
   const rows = () => all().filter((r) => !r.matches(":disabled"));
   const stop = (on?: HTMLElement) => all().forEach((r) => (r.tabIndex = r === on ? 0 : -1));
   useLayoutEffect(() => {
     const list = rows();
-    stop(list.find((r) => r === document.activeElement) ?? list.find((r) => r.matches("[aria-current]")) ?? list[0]);
+    stop(list.find((r) => r === document.activeElement) ?? list.find((r) => r.matches('[aria-current], [aria-pressed="true"]')) ?? list[0]);
   });
   const onKeyDown = (e: React.KeyboardEvent) => {
     const list = rows();
@@ -16,7 +16,8 @@ export function useRoving<T extends HTMLElement>() {
     if (at < 0) return;
     // In a grid, Home goes to the first row, past the header's button.
     const first = Math.max(0, list.findIndex((r) => r.matches('[role="row"]')));
-    const to = { ArrowDown: Math.min(at + 1, list.length - 1), ArrowUp: Math.max(at - 1, 0), Home: first, End: list.length - 1 }[e.key];
+    const next = Math.min(at + 1, list.length - 1), prev = Math.max(at - 1, 0);
+    const to = { ArrowDown: next, ArrowUp: prev, ...(across && { ArrowRight: next, ArrowLeft: prev }), Home: first, End: list.length - 1 }[e.key];
     if (to === undefined) return;
     e.preventDefault();
     stop(list[to]);

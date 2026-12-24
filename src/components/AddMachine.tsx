@@ -6,6 +6,7 @@ import { claimText, groupFp, hexOf, sameFp } from "../hub";
 import type { Failure } from "../useHub";
 import { useDirty } from "./Discard";
 import { Pane } from "./TwoPane";
+import { nudge } from "./motion";
 import { useMounted, useShown } from "./Views";
 
 const hostName = (url: string) => {
@@ -107,6 +108,7 @@ export default function AddMachine({ names, again, tell, onCancel, onDone }: {
       const { fingerprint } = await api.hubProbeHost(u);
       if (mounted.current) {
         setSeen({ name: n, url: u, fp: fingerprint });
+        nudge(1, ".pane-details");
         setPasted("");
         setLeft(false);
       }
@@ -152,13 +154,13 @@ export default function AddMachine({ names, again, tell, onCancel, onDone }: {
 
   const action = seen ? (
     <>
-      <button key="back" type="button" className="btn aside" data-cancel="confirm" aria-disabled={busy || undefined} onClick={() => { if (!busy) { setSeen(null); setFails([]); } }}>Back</button>
-      <button key="add" type="submit" form="machine-step-2" className="btn primary" data-add disabled={!match} aria-disabled={busy || undefined}>{busy ? "Adding…" : "Add machine"}</button>
+      <button key="back" type="button" className="btn aside" data-cancel="confirm" aria-disabled={busy || undefined} onClick={() => { if (!busy) { setSeen(null); setFails([]); nudge(-1, ".pane-details"); } }}>Back</button>
+      <button key="add" type="submit" form="machine-step-2" className="btn primary" data-add disabled={!match} aria-disabled={busy || undefined} data-busy={busy || undefined}>{busy ? "Adding…" : "Add machine"}</button>
     </>
   ) : (
     <>
       <button key="cancel" type="button" className="btn aside" data-cancel="form" aria-disabled={busy || undefined} onClick={() => { if (!busy) onCancel(); }}>Cancel</button>
-      <button key="connect" type="submit" form="machine-step-1" className="btn primary" aria-disabled={busy || undefined}>{busy ? "Connecting…" : "Connect"}</button>
+      <button key="connect" type="submit" form="machine-step-1" className="btn primary" aria-disabled={busy || undefined} data-busy={busy || undefined}>{busy ? "Connecting…" : "Connect"}</button>
     </>
   );
 

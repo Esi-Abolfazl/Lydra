@@ -130,7 +130,7 @@ export default function AddChannel({ d, start, onCancel, onDone, onOpenMachines 
   if (noOwner) {
     return (
       <Pane arm="add" action={<button type="button" className="btn aside" data-cancel="form" onClick={onCancel}>Cancel</button>}>
-        <Callout acts={<button type="button" className="btn" onClick={onOpenMachines}>Open machines</button>}>{NO_OWNER}</Callout>
+        <Callout acts={<button type="button" className="btn" onClick={onOpenMachines}>Open Machines</button>}>{NO_OWNER}</Callout>
       </Pane>
     );
   }
@@ -140,7 +140,7 @@ export default function AddChannel({ d, start, onCancel, onDone, onOpenMachines 
       <Pane arm="add" note={msg("form").length ? <>{msg("form")}</> : undefined} action={(
         <>
           <button type="button" className="btn aside" data-cancel="form" aria-disabled={busy || undefined} onClick={() => { if (!busy) onCancel(); }}>Cancel</button>
-          <button type="submit" form={formId} className="btn primary" disabled={offline || !picked} aria-disabled={busy || undefined}>{busy ? "Adding…" : "Add channel"}</button>
+          <button type="submit" form={formId} className="btn primary" disabled={offline || !picked} aria-disabled={busy || undefined} data-busy={busy || undefined}>{busy ? "Adding…" : "Add channel"}</button>
         </>
       )}>
         <form id={formId} className="form add-form" onSubmit={(e) => void submit(e)} noValidate>
@@ -153,7 +153,7 @@ export default function AddChannel({ d, start, onCancel, onDone, onOpenMachines 
             </label>
           )}
           {!ready && !picked ? (offline ? null : d.channelErrors[k]
-            ? <><p className="error" role="alert">Could not load channels: {d.channelErrors[k]}</p><button type="button" className="btn" onClick={() => void d.io.readSources(host)}>Try again</button></>
+            ? <><p className="error" role="alert">Could not read channels: {d.channelErrors[k]}</p><button type="button" className="btn" onClick={() => void d.io.readSources(host)}>Try again</button></>
             : <Loading label="Loading channels" />) : (
             <>
               <fieldset className="field radios">
@@ -168,7 +168,7 @@ export default function AddChannel({ d, start, onCancel, onDone, onOpenMachines 
                   );
                 })}
               </fieldset>
-              {!picked || !info ? <p className="empty">This machine cannot send any new kind of channel.</p> : (
+              {!picked || !info ? <p className="empty">This machine can't send any new kind of channel.</p> : (
                 <>
                   <label className="field">Name<input {...invalid("name")} readOnly={busy} autoComplete="off" value={nameText} onChange={(e) => { setName(e.target.value); unfail("name"); }} /></label>
                   {msg("name")}
@@ -185,13 +185,13 @@ export default function AddChannel({ d, start, onCancel, onDone, onOpenMachines 
                       </div>
                     );
                   })}
-                  <Seg label="From" value={reach} options={REACH_TEXT} disabled={busy} onChange={setReach} />
-                  <label className="field level">Level
+                  <Seg label="Sources" value={reach} options={REACH_TEXT} disabled={busy} onChange={setReach} />
+                  <label className="field level">Which messages
                     <select value={level} disabled={busy} onChange={(e) => setLevel(e.target.value as ChannelLevel)}>
                       {(Object.keys(LEVEL_TEXT) as ChannelLevel[]).map((v) => <option key={v} value={v}>{LEVEL_TEXT[v]}</option>)}
                     </select>
                   </label>
-                  {info.secret && <p className="dim hint">The token is stored on the machine in secrets.json and never shown again.</p>}
+                  {info.secret && <p className="dim hint">The machine keeps the token. Lydra never shows it again.</p>}
                 </>
               )}
             </>
