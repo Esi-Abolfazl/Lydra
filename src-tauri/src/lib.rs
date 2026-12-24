@@ -70,6 +70,7 @@ pub fn run() {
                 load_warning: Mutex::new(load_warning),
                 accounts_lock: Mutex::new(()),
                 opening: Default::default(),
+                needs_you: Mutex::new(Vec::new()),
                 last_tray: Mutex::new(None),
             });
             let state = handle.state::<AppState>();
@@ -130,6 +131,7 @@ pub fn run() {
             commands::sync_now,
             commands::open_account,
             commands::restart_all_claude,
+            commands::set_needs_you,
             commands::save_frame,
             commands::add_account,
             commands::remove_account,

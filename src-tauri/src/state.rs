@@ -30,6 +30,8 @@ pub struct AppState {
     pub accounts_lock: Mutex<()>,
     /// Accounts with an Open in progress.
     pub opening: crate::open::InFlight,
+    /// The window's Needs You list, in menu order.
+    pub needs_you: Mutex<Vec<crate::tray_menu::NeedsItem>>,
     pub last_tray: Mutex<Option<(crate::tray_icon::Style, crate::tray_icon::IconChoice, Vec<crate::tray_menu::Entry>)>>,
 }
 

@@ -223,7 +223,7 @@ pub fn open_blocking(app: &AppHandle, id: &str) -> Result<(), String> {
 const RESTART_LOCK_WAIT: Duration = Duration::from_secs(120);
 
 /// "Restart all Claude windows". Blocks up to `QUIT_WAIT_SECS`: call it off the main thread.
-pub fn restart_all_blocking(app: &AppHandle) -> Result<(), String> {
+fn restart_all_blocking(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     let accounts = state.accounts()?;
     let notify = notifier(app);
@@ -254,6 +254,22 @@ pub async fn restart_all_claude(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || restart_all_blocking(&app))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// The window's Needs You list, for the menu bar. The hidden window keeps sending it because its config turns
+/// background throttling off; before macOS 14 that setting has no effect, so the number can go stale there.
+#[tauri::command]
+pub fn set_needs_you(app: AppHandle, items: Vec<crate::tray_menu::NeedsItem>) {
+    {
+        let state = app.state::<AppState>();
+        let mut held = state.needs_you.lock().unwrap();
+        if *held == items {
+            return;
+        }
+        *held = items;
+    }
+    // The redraw reads files and processes: keep it off the main thread.
+    std::thread::spawn(move || crate::tray::refresh(&app));
 }
 
 #[tauri::command]

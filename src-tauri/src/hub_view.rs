@@ -81,20 +81,6 @@ pub async fn hub(app: AppHandle, op: Op) -> Result<Value, String> {
     }
 }
 
-/// Total unread notifications across hosts, for the menu bar. Called from the scheduler tick.
-pub fn refresh_unread(app: &AppHandle) {
-    #[cfg(target_os = "macos")]
-    {
-        // Serialises the scheduler tick and the refresh after Mark read, so a stale count never lands last.
-        static REFRESH: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _g = REFRESH.lock().unwrap_or_else(|e| e.into_inner());
-        let n = tauri::async_runtime::block_on(imp::unread_total(app));
-        crate::tray::set_unread(app, n);
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = app;
-}
-
 #[cfg(target_os = "macos")]
 fn settings_key(host: &Option<String>) -> String {
     host.clone().unwrap_or_else(|| LOCAL.into())
@@ -107,8 +93,6 @@ mod imp {
     use hub::hosts;
     use hub::store::{self, Store};
     use serde_json::json;
-    use std::collections::HashMap;
-    use std::sync::Mutex;
     use std::time::Duration;
 
     /// The window waits this long for one host; the client's own timeout is longer, for the CLI.
@@ -204,48 +188,6 @@ mod imp {
 
     fn agents_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
         Ok(app.path().home_dir().map_err(|_| "no home folder")?.join("Library/LaunchAgents"))
-    }
-
-    /// Per host: (watermark the count is for, newest id seen, unread count). Lets the 30 s tick fetch only
-    /// what is new. A new watermark (mark read) resets it. Lost on restart, which just refetches once.
-    type UnreadCache = HashMap<String, (Option<String>, Option<String>, usize)>;
-    static UNREAD: Mutex<Option<UnreadCache>> = Mutex::new(None);
-
-    async fn unread_one(h: Option<String>, mark: Option<String>, read: Vec<String>) -> usize {
-        let key = settings_key(&h);
-        let (seen, base) = {
-            let g = UNREAD.lock().unwrap();
-            match g.as_ref().and_then(|m| m.get(&key)) {
-                Some((w, newest, n)) if *w == mark => (newest.clone().or_else(|| mark.clone()), *n),
-                _ => (mark.clone(), 0),
-            }
-        };
-        let Ok(c) = client(&h) else { return base };
-        let Ok(Ok(v)) = tokio::time::timeout(STATUS_WAIT, c.history_after(seen.as_deref())).await else { return base };
-        // The bool marks a relayed copy: it is counted on its own machine.
-        let ids: Vec<(&str, bool)> = v.as_array().map(|a| a.iter().filter_map(|e| Some((e["id"].as_str()?, !e["via"].is_null()))).collect()).unwrap_or_default();
-        let n = base + ids.iter().filter(|(i, copy)| !copy && !read.contains(&i.to_string())).count();
-        // Ids sort by time, so the largest is the newest.
-        let newest = ids.iter().map(|(i, _)| i).max().map(|s| s.to_string()).or(seen);
-        UNREAD.lock().unwrap().get_or_insert_default().insert(key, (mark, newest, n));
-        n
-    }
-
-    pub async fn unread_total(app: &AppHandle) -> usize {
-        let (last, read) = {
-            let state = app.state::<AppState>();
-            let s = state.settings.lock().unwrap();
-            (s.last_read.clone(), s.read_ids.clone())
-        };
-        let mut hosts: Vec<Option<String>> = vec![None];
-        hosts.extend(hosts::load().unwrap_or_default().into_iter().map(|h| Some(h.name)));
-        let tasks: Vec<_> =
-            hosts.into_iter().map(|h| tokio::spawn(unread_one(h.clone(), last.get(&settings_key(&h)).cloned(), read.get(&settings_key(&h)).cloned().unwrap_or_default()))).collect();
-        let mut n = 0;
-        for t in tasks {
-            n += t.await.unwrap_or(0);
-        }
-        n
     }
 
     pub async fn run(app: &AppHandle, op: Op) -> Result<Value, String> {
@@ -399,12 +341,10 @@ mod imp {
                     Err(x) => return Err(msg(&x)),
                 }
                 hosts::add(h)?;
-                if let Some(m) = UNREAD.lock().unwrap().as_mut() { m.remove(&name); }
                 Ok(json!({ "added": name }))
             }
             Op::RemoveHost { name } => {
                 hosts::remove(&name)?;
-                if let Some(m) = UNREAD.lock().unwrap().as_mut() { m.remove(&name); }
                 let state = app.state::<AppState>();
                 state.edit_settings(|s| {
                     s.last_read.remove(&name);
@@ -431,7 +371,6 @@ mod imp {
                         }
                     }
                 })?;
-                super::refresh_unread_async(app.clone());
                 Ok(json!({}))
             }
             Op::MarkNoteRead { host, id } => {
@@ -450,8 +389,6 @@ mod imp {
                         s.read_ids.remove(&k);
                     }
                 })?;
-                if let Some(m) = UNREAD.lock().unwrap().as_mut() { m.remove(&k); }
-                super::refresh_unread_async(app.clone());
                 Ok(json!({}))
             }
             Op::DeleteNotes { host, ids } => {
@@ -480,8 +417,6 @@ mod imp {
                         }
                     }
                 })?;
-                if let Some(m) = UNREAD.lock().unwrap().as_mut() { m.remove(&k); }
-                super::refresh_unread_async(app.clone());
                 Ok(r)
             }
             Op::Adopted => {
@@ -560,10 +495,4 @@ mod imp {
             }
         }
     }
-}
-
-/// Recounts unread off the calling thread (a command must not block on the network).
-#[cfg(target_os = "macos")]
-fn refresh_unread_async(app: AppHandle) {
-    std::thread::spawn(move || refresh_unread(&app));
 }

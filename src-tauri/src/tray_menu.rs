@@ -1,5 +1,5 @@
 //! The tray menu as data, so tests can check it without a window. `tray.rs` turns it into native items.
-//! Order: accounts, Open and Settings, the last sync line with its actions, Quit.
+//! Order: Needs You, accounts, Open and Settings, the last sync line with its actions, Quit.
 use crate::claude::limits::{worst_alert, Alert};
 use crate::claude::status::AccountStatus;
 use crate::scheduler::LastSync;
@@ -11,6 +11,36 @@ pub const ID_SYNC_LINE: &str = "sync_line";
 pub const ID_SETTINGS: &str = "settings";
 pub const ID_RESTART_ALL: &str = "restart_all";
 pub const ID_QUIT: &str = "quit";
+pub const ID_NEED_PREFIX: &str = "need:";
+pub const ID_NEEDS_HEAD: &str = "needs_head";
+pub const ID_NEEDS_MORE: &str = "needs_more";
+
+const NEED_ROWS: usize = 5;
+const NEED_CHARS: usize = 60;
+
+/// One thing that needs a person. The window computes the list (`src/needsYou.ts`) and sends it.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct NeedsItem {
+    pub id: String,
+    pub text: String,
+}
+
+fn need_line(text: &str) -> String {
+    let line = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
+    if line.chars().count() <= NEED_CHARS {
+        return line;
+    }
+    line.chars().take(NEED_CHARS - 1).chain(['…']).collect()
+}
+
+/// The number next to the icon; blank at 0.
+pub fn badge(n: usize) -> Option<String> {
+    match n {
+        0 => None,
+        1..=99 => Some(n.to_string()),
+        _ => Some("99+".to_string()),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dot {
@@ -89,6 +119,7 @@ pub fn sync_line(last: &Option<LastSync>, syncing: bool, sync_active: bool, time
 }
 
 pub fn model(
+    needs: &[NeedsItem],
     accounts: &[AccountStatus],
     last: &Option<LastSync>,
     syncing: bool,
@@ -102,6 +133,16 @@ pub fn model(
         ring,
     };
     let mut m = vec![];
+    if !needs.is_empty() {
+        m.push(item(ID_NEEDS_HEAD, format!("Needs You: {}", needs.len()), false, None));
+        for n in needs.iter().take(NEED_ROWS) {
+            m.push(item(&format!("{ID_NEED_PREFIX}{}", n.id), need_line(&n.text), true, None));
+        }
+        if needs.len() > NEED_ROWS {
+            m.push(item(ID_NEEDS_MORE, format!("Show {} More…", needs.len() - NEED_ROWS), true, None));
+        }
+        m.push(Entry::Separator);
+    }
     for a in accounts {
         let (label, ring) = account_line(a);
         m.push(item(
@@ -130,7 +171,7 @@ pub fn model(
     if cfg!(target_os = "macos") {
         m.push(item(
             ID_RESTART_ALL,
-            "Restart All Claude Windows".into(),
+            "Restart All Claude Windows…".into(),
             !accounts.is_empty(),
             None,
         ));
@@ -256,12 +297,21 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_order_is_accounts_open_settings_sync_quit() {
+    fn the_menu_order_is_needs_you_accounts_open_settings_sync_quit() {
         let accts = [acct("a", true, vec![]), acct("b", true, vec![])];
-        let m = model(&accts, &last(false), false, true, &t);
+        let needs: Vec<NeedsItem> = (0..6).map(|i| NeedsItem { id: format!("job/{i}"), text: String::new() }).collect();
+        let m = model(&needs, &accts, &last(false), false, true, &t);
         assert_eq!(
             ids(&m),
             [
+                "needs_head",
+                "need:job/0",
+                "need:job/1",
+                "need:job/2",
+                "need:job/3",
+                "need:job/4",
+                "needs_more",
+                "-",
                 "account:a",
                 "account:b",
                 "-",
@@ -278,7 +328,7 @@ mod tests {
 
     #[test]
     fn restart_is_a_macos_only_row() {
-        let m = model(&[acct("a", true, vec![])], &last(false), false, true, &t);
+        let m = model(&[], &[acct("a", true, vec![])], &last(false), false, true, &t);
         let has = m
             .iter()
             .any(|e| matches!(e, Entry::Item { id, .. } if id == ID_RESTART_ALL));
@@ -287,7 +337,7 @@ mod tests {
 
     #[test]
     fn no_accounts_means_no_account_rows_or_leading_separator() {
-        let m = model(&[], &None, false, true, &t);
+        let m = model(&[], &[], &None, false, true, &t);
         let restart = m
             .iter()
             .find(|e| matches!(e, Entry::Item { id, .. } if id == ID_RESTART_ALL));
@@ -312,7 +362,7 @@ mod tests {
 
     #[test]
     fn the_sync_line_item_is_disabled_and_sync_now_waits_while_syncing() {
-        let m = model(&[], &None, true, true, &t);
+        let m = model(&[], &[], &None, true, true, &t);
         let item = |want: &str| {
             m.iter()
                 .find_map(|e| match e {
@@ -326,7 +376,7 @@ mod tests {
         assert_eq!(item("sync_line"), (false, "Syncing…".into()));
         assert!(!item("sync_now").0);
         assert!(item("open").0 && item("settings").0 && item("quit").0);
-        let idle = model(&[], &None, false, true, &t);
+        let idle = model(&[], &[], &None, false, true, &t);
         assert!(idle
             .iter()
             .any(|e| matches!(e, Entry::Item { id, enabled: true, .. } if id == "sync_now")));
@@ -345,7 +395,7 @@ mod tests {
         );
         assert_eq!(sync_line(&last(false), true, true, &t), "Syncing…");
         assert_eq!(sync_line(&last(false), false, false, &t), "No accounts sync");
-        let off = model(&[], &None, false, false, &t);
+        let off = model(&[], &[], &None, false, false, &t);
         assert!(!off.iter().any(|e| matches!(e, Entry::Item { id, .. } if id == "sync_now")));
     }
 }

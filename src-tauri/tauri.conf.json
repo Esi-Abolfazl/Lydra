@@ -18,7 +18,8 @@
         "height": 720,
         "minWidth": 400,
         "minHeight": 500,
-        "visible": false
+        "visible": false,
+        "backgroundThrottling": "disabled"
       }
     ],
     "security": {
