@@ -86,8 +86,17 @@ pub async fn list(State(hub): State<Arc<Hub>>) -> Res {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+enum Expect {
+    New,
+    There,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PutChannel {
     kind: Kind,
+    /// `new` refuses a channel that exists, `there` one that is gone. Absent allows both.
+    expect: Option<Expect>,
     default: Option<Reach>,
     level: Option<MinLevel>,
     /// An empty string clears the field; absent keeps it.
@@ -115,6 +124,8 @@ pub async fn put(State(hub): State<Arc<Hub>>, Path(name): Path<String>, body: By
     // Config first, then secrets, always in this order.
     write_config(&hub, |c| {
         match c.channels.get_mut(&name) {
+            Some(_) if matches!(b.expect, Some(Expect::New)) => return Err(ApiErr::new(StatusCode::CONFLICT, "channel-exists")),
+            None if matches!(b.expect, Some(Expect::There)) => return Err(ApiErr::new(StatusCode::NOT_FOUND, "no-such-channel")),
             Some(ch) => {
                 if ch.kind != b.kind {
                     return Err(bad("kind-fixed"));

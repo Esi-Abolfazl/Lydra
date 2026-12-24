@@ -968,4 +968,27 @@ mod tests {
         call("POST", "/v1/jobs", false, json!({ "name": "p", "schedule": { "every": "1h" }, "cmd": ["/bin/true"] })).await;
         assert_eq!(call("POST", "/v1/jobs/p/disable", true, json!({})).await.0, StatusCode::CONFLICT);
     }
+
+    #[tokio::test]
+    async fn a_channel_write_never_replaces_or_revives_another() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::new(d.path().to_path_buf()).unwrap();
+        let mut sec = Secrets::default();
+        auth::ensure(&store, &mut sec).unwrap();
+        let owner = std::fs::read_to_string(d.path().join("owner.token")).unwrap();
+        let hub = Hub::new(store, "t".into(), Config::default(), sec);
+        let app = router(hub.clone(), true);
+        let put = |body: Value| {
+            let req = Request::put("/v1/channels/phone").header(AUTHORIZATION, format!("Bearer {owner}")).body(Body::from(body.to_string())).unwrap();
+            let app = app.clone();
+            async move { app.oneshot(req).await.unwrap().status() }
+        };
+        assert_eq!(put(json!({ "kind": "telegram", "expect": "there", "level": "error" })).await, StatusCode::NOT_FOUND);
+        assert!(hub.config.read().unwrap().channels.is_empty());
+        assert_eq!(put(json!({ "kind": "telegram", "expect": "new", "chatId": "1", "secret": "first" })).await, StatusCode::OK);
+        assert_eq!(put(json!({ "kind": "telegram", "expect": "new", "chatId": "2", "secret": "second" })).await, StatusCode::CONFLICT);
+        assert_eq!(hub.config.read().unwrap().channels["phone"].chat_id.as_deref(), Some("1"));
+        assert_eq!(hub.secrets.read().unwrap().get("channel.phone"), Some("first"));
+        assert_eq!(put(json!({ "kind": "telegram", "expect": "there", "level": "error" })).await, StatusCode::OK);
+    }
 }

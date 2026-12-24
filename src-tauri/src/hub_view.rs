@@ -201,6 +201,7 @@ mod imp {
         let chan = |x: ClientErr| match x {
             ClientErr::Status(404, k) if k == "no-such-channel" => "That channel no longer exists.".to_string(),
             ClientErr::Status(404, k) if k == "error" => "Update lydrad on this machine to manage channels.".to_string(),
+            ClientErr::Status(409, k) if k == "channel-exists" => "A channel with that name already exists.".to_string(),
             ClientErr::Status(400, k) if k == "kind-fixed" => "A channel's kind cannot change.".to_string(),
             ClientErr::Status(400, k) if k == "unsupported-kind" => "This machine cannot send that kind of channel.".to_string(),
             ClientErr::Status(400, k) if k == "invalid-url" => "Use an http:// or https:// address.".to_string(),
