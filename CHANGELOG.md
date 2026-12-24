@@ -4,6 +4,32 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.7.0]
+
+## What's new
+
+- The whole window is new. A sidebar lists the places: Accounts, Needs You, Notifications, Jobs, Sessions, Channels and Machines, with Settings below. You pick an item in a list and its details open beside it. In a narrow window the details replace the list.
+- Needs You collects what waits for you: approvals, failed jobs, broken channels and sign-ins. Open an item to see its details and act there.
+- An approval shows the whole command, folder and schedule. When an agent changes a job, you see what it was and what it is now. If the request changes while you read it, Approve turns off until you look at the new version.
+- The menu bar icon is the Lydra logo and fills with your usage: the tall dragon is the 5-hour limit, the short one the weekly limits. Settings has two more styles, an app tile and a border.
+- The number in the menu bar now counts what needs you, not unread notifications. The menu lists up to 5 of those items first, then your accounts with their usage.
+- Notifications can be filtered by state, machine or text.
+- "Restart all Claude windows" asks first and says how many windows it closes.
+- launchd jobs are picked in a sheet under Jobs.
+
+## Fixes
+
+- Saving an edit to a job no longer changes its command when an argument has a line break, is empty or ends with a space.
+- Turning a job off or on no longer makes a waiting change impossible to approve.
+- Adding a channel no longer overwrites one with the same name that was added in another window.
+- A machine that is asleep no longer empties the lists of the others.
+- An update no longer restarts Lydra while you have a changed form open.
+
+## Upgrade notes
+
+- Update `lydrad` on your other machines too. An older one does not have the channel and approval fixes.
+- "Turn off" on a job is now called "Disable".
+
 ## [0.6.0]
 
 ## What's new
