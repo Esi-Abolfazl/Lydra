@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./api", () => ({
@@ -31,6 +31,7 @@ vi.mock("./api", () => ({
     return (await hubMachines()).machines.find((m) => m.name === host);
   }),
   hubHistory: vi.fn(async () => []),
+  hubAgents: vi.fn(async () => []),
   hubJobs: vi.fn(async () => []),
   hubDeleteNotes: vi.fn(async () => ({ removed: 1 })),
 }));
@@ -47,11 +48,11 @@ import App from "./App";
 import { EditForm } from "./components/JobChange";
 import NeedsDetails from "./components/NeedsDetails";
 import JobDetails from "./components/JobDetails";
-import type { HubData } from "./useHub";
+import { other, useHub, type HubData } from "./useHub";
 import * as api from "./api";
 import * as update from "./update";
 import { HOME, NOW, payload, WORK } from "./test/fixtures";
-import type { SettingsView, StatusPayload } from "./types";
+import type { HubJob, SettingsView, StatusPayload } from "./types";
 
 const SETTINGS: SettingsView = {
   settings: { schemaVersion: 1, showInDock: true, openAtLogin: true, autoUpdate: true, syncIntervalSecs: 120, logTimeFormat: "day", trayIcon: "dragons" },
@@ -87,11 +88,17 @@ beforeEach(() => {
   mocked(api.getSettings).mockReset().mockResolvedValue(SETTINGS);
   mocked(api.openAccount).mockReset().mockResolvedValue(undefined);
   mocked(api.syncNow).mockReset().mockResolvedValue(undefined);
+  mocked(api.restartAllClaude).mockReset();
   mocked(api.updateSettings).mockReset();
   mocked(update.checkForUpdate).mockReset().mockResolvedValue(null);
   mocked(update.downloadUpdate).mockReset().mockResolvedValue(undefined);
   mocked(update.installUpdate).mockReset().mockResolvedValue(undefined);
   mocked(update.restartToUpdate).mockClear();
+  mocked(api.onNavigate).mockReset().mockResolvedValue(() => {});
+  mocked(api.hubMachines).mockReset().mockRejectedValue("No hub in this test.");
+  mocked(api.hubJobs).mockReset().mockResolvedValue([]);
+  mocked(api.hubHistory).mockReset().mockResolvedValue([]);
+  mocked(api.hubEditJob).mockClear();
 });
 afterEach(() => vi.useRealTimers());
 
@@ -103,6 +110,18 @@ async function pressConfirm() {
   await new Promise((r) => setTimeout(r, 750));
   fireEvent.click(screen.getByRole("button", { name: "Remove account" }));
 }
+
+const online = (name: string | null) => ({ name, url: null, fingerprint: null, state: "online" as const, owner: true });
+const failedJob = (name: string): HubJob => ({
+  job: { name, schedule: { every: "1h" }, cmd: ["x"], cwd: null, env: {}, timeoutSecs: 60, state: "enabled", createdBy: "agent" },
+  specHash: null, change: null, running: false, run: { lastRunAt: "2026-12-24T09:00:00Z", lastExit: "1", nextRunAt: null, interrupted: false },
+});
+/** This Mac's hub with two failed jobs. */
+function twoFailedJobs() {
+  mocked(api.hubMachines).mockResolvedValue({ daemon: "enabled", lastRead: {}, readIds: {}, machines: [online(null)] });
+  mocked(api.hubJobs).mockResolvedValue([failedJob("alpha"), failedJob("beta")]);
+}
+const rowById = (id: string) => document.querySelector<HTMLElement>(`[data-row-id="${id}"]`);
 
 describe("App", () => {
   it("shows task warnings in the attention block where there is no Needs You", async () => {
@@ -618,5 +637,119 @@ describe("App", () => {
     await press(true);
     expect(api.hubDeleteNotes).toHaveBeenCalledExactlyOnceWith(null, [note(3).id]);
     mocked(api.hubMachines).mockRejectedValue("No hub in this test.");
+  });
+
+  it("a removed machine takes its notes, jobs and failures with it", async () => {
+    mocked(api.hubMachines).mockResolvedValue({ daemon: "enabled", lastRead: {}, readIds: {}, machines: [online(null), online("nas")] });
+    mocked(api.hubJobs).mockImplementation(async (host: string | null) => [failedJob(host ?? "local")]);
+    mocked(api.hubHistory).mockImplementation(async (host: string | null) => [{ id: "20261224T100000Z-000000", title: host ?? "local" }]);
+    // The shared mock reads the list through a dynamic import, which two reads at once do not survive.
+    const status = async (host: string | null) => online(host);
+    mocked(api.hubMachineStatus).mockImplementationOnce(status).mockImplementationOnce(status);
+    const { result, unmount } = renderHook(() => useHub(true));
+    await waitFor(() => expect(result.current.data.jobs.nas).toHaveLength(1));
+    await waitFor(() => expect(result.current.data.notes.nas).toHaveLength(1));
+    act(() => result.current.tell(undefined, other("x", "nas failed", "nas")));
+    act(() => result.current.tell(undefined, other("y", "this Mac failed")));
+    act(() => result.current.forget("nas"));
+    const { data, fails } = result.current;
+    expect(data.view!.machines.map((m) => m.name)).toEqual([null]);
+    expect([Object.keys(data.notes), Object.keys(data.jobs)]).toEqual([["."], ["."]]);
+    expect(fails.map((f) => f.text)).toEqual(["this Mac failed"]);
+    unmount();
+  });
+
+  it("a tray click opens that item", async () => {
+    let nav!: (p: string) => void;
+    mocked(api.onNavigate).mockImplementation(async (cb: (p: string) => void) => {
+      nav = cb;
+      return () => {};
+    });
+    twoFailedJobs();
+    render(<App />);
+    await waitFor(() => expect(api.hubJobs).toHaveBeenCalled());
+    await flush();
+    act(() => nav("needs/job/./beta"));
+    await waitFor(() => expect(rowById("needs/job/./beta")).toHaveAttribute("aria-current", "true"));
+    expect(rowById("needs/job/./alpha")).not.toHaveAttribute("aria-current");
+  });
+
+  it("Back and Forward return to the place and the open item", async () => {
+    twoFailedJobs();
+    render(<App />);
+    await account("Work");
+    const press = async (key: string) => {
+      fireEvent.keyDown(window, { key, metaKey: true });
+      await flush();
+    };
+    await press("4");
+    await waitFor(() => expect(rowById("job/./beta")).not.toBeNull());
+    act(() => rowById("job/./beta")!.focus());
+    fireEvent.click(rowById("job/./beta")!);
+    await press("3");
+    expect(rowById("job/./beta")).toBeNull();
+    await press("[");
+    expect(rowById("job/./beta")).toHaveAttribute("aria-current", "true");
+    expect(rowById("job/./beta")).toHaveFocus();
+    await press("]");
+    expect(rowById("job/./beta")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Notifications");
+  });
+
+  it("a failure stays while its owner is elsewhere and goes when the same action works", async () => {
+    mocked(api.restartAllClaude).mockRejectedValueOnce("Work did not quit.").mockResolvedValue(undefined);
+    mocked(api.getStatus).mockResolvedValue(payload([{ ...WORK, running: true }, HOME]));
+    render(<App />);
+    await account("Work");
+    const restart = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: /Restart all Claude windows/ }));
+      fireEvent.click(screen.getByText("Restart all", { selector: "button" }));
+      await flush();
+    };
+    const text = "Could not restart Claude windows: Work did not quit.";
+    await restart();
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: ",", metaKey: true });
+    await screen.findByRole("switch", { name: "Open at login" });
+    expect(screen.getByText(text)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Accounts" }));
+    await account("Work");
+    expect(screen.getByText(text)).toBeInTheDocument();
+    await restart();
+    await waitFor(() => expect(screen.queryByText(text)).toBeNull());
+  });
+
+  it("leaving a changed form for another place asks first and keeps the text", async () => {
+    render(<App />);
+    const work = await expand("Work");
+    fireEvent.click(within(work).getByRole("button", { name: "Edit label and color" }));
+    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "zz" } });
+    fireEvent.keyDown(window, { key: ",", metaKey: true });
+    await flush();
+    expect(screen.getByText("Discard your changes?")).toBeInTheDocument();
+    expect(screen.getByLabelText("Label")).toHaveValue("zz");
+    expect(screen.queryByRole("switch", { name: "Open at login" })).toBeNull();
+  });
+
+  it("Return in the job edit form does not save over an agent's change that just arrived", async () => {
+    const j = failedJob("j");
+    const props = { m: online(null), onDone: () => {}, onCancel: () => {} };
+    /** Return in a field: the form's submit button gets a click with no pointer (detail 0). */
+    const typeAndReturn = async (arrives?: HubJob) => {
+      const form = render(<EditForm {...props} j={j} />);
+      const field = screen.getByLabelText(/^Working folder/);
+      field.focus();
+      fireEvent.input(field, { target: { value: "/tmp/x" } });
+      if (arrives) form.rerender(<EditForm {...props} j={arrives} />);
+      fireEvent.click(screen.getByRole("button", { name: /^Save/ }), { detail: 0 });
+      await flush();
+      form.unmount();
+    };
+    await typeAndReturn({ ...j, change: { job: { ...j.job, cmd: ["y"] }, hash: "h", created: "2026-12-24T10:00:00Z", addedBy: null } });
+    expect(api.hubEditJob).not.toHaveBeenCalled();
+    // With nothing new, the same Return saves at once.
+    await typeAndReturn();
+    expect(api.hubEditJob).toHaveBeenCalledExactlyOnceWith(null, "j", { cwd: "/tmp/x" });
   });
 });

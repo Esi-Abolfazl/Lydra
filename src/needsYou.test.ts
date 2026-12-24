@@ -17,7 +17,7 @@ const channel = (name: string, test: string | null, delivery: string | null, tes
 
 it("lists what needs the owner, in order, and nothing that solves itself", () => {
   const items = needsYou({
-    status: payload([WORK, { ...HOME, resolved: false }], { sync: { atMs: 1, ok: false, dry: false }, syncLine: "Sync failed", error: "bad file", taskWarnings: ["Task twice"] }),
+    status: payload([WORK, { ...HOME, resolved: false }], { sync: { atMs: 1, ok: false, dry: false }, syncLine: "Sync failed", error: "bad file", taskWarnings: ["Task twice", "Task twice"] }),
     view: { machines: [machine(null, "down"), machine("nas", "online"), machine("pi", "pin"), machine("off", "offline"), machine("odd", "error")], lastRead: {}, readIds: {}, daemon: "turnedOff" },
     jobs: {
       nas: [
@@ -38,4 +38,6 @@ it("lists what needs the owner, in order, and nothing that solves itself", () =>
     "hub/./hub", "approval/nas/wait", "change/nas/edited", "job/nas/new-fail", "job/nas/old-fail", "channel/nas/phone",
     "machine/pi/pi", "signin/./home", "sync/./sync", "file/./accounts.json", "task/./Task twice",
   ]);
+  // Two equal task warnings are one item.
+  expect(items.filter((i) => i.type === "task")).toHaveLength(1);
 });
