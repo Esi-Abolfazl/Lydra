@@ -1,16 +1,21 @@
-import type { MouseEvent, ReactNode } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import { useSettled } from "./useSettled";
 
 /** The details side: what scrolls, and the main action pinned under it. A form renders this itself. */
-export function Pane({ children, action, note, arm }: {
+export function Pane({ children, action, note, arm, arming }: {
   children: ReactNode;
   action?: ReactNode;
   /** A late message, above the pinned bar so no button moves. */
   note?: ReactNode;
   /** The version of what is shown: with it, the pinned buttons ignore presses meant for what stood there before. */
   arm?: string;
+  /** These buttons came after a decision: they look off while they ignore presses. A later `arm` always does. */
+  arming?: boolean;
 }) {
   const settled = useSettled(arm ?? "");
+  // Off again when it has run: CSS would replay it on a fold that hides and shows the details.
+  const [look, setLook] = useState({ arm, n: arming ? 1 : 0, on: !!arming });
+  if (look.arm !== arm) setLook({ arm, n: look.n + 1, on: true });
   const guard = (e: MouseEvent) => {
     if (arm === undefined || settled(e)) return;
     e.preventDefault();
@@ -20,7 +25,7 @@ export function Pane({ children, action, note, arm }: {
     <>
       <div className="pane-scroll" tabIndex={-1} role="region" aria-labelledby="pane-title" aria-label="Details">{children}</div>
       {note && <div className="pane-note">{note}</div>}
-      {action && <div className="pin" onClickCapture={guard}>{action}</div>}
+      {action && <div className="pin" data-arming={look.on ? (look.n % 2 ? "a" : "b") : undefined} onAnimationEnd={() => setLook((l) => ({ ...l, on: false }))} onClickCapture={guard}>{action}</div>}
     </>
   );
 }

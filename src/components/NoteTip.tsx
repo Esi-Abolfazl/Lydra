@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { NoteIcon } from "./icons";
 
 /** A circled "!" beside a label. Hover shows its note, a click keeps it open. The box fills the nearest positioned parent. */
@@ -8,6 +8,14 @@ export default function NoteTip({ label, children }: { label: string; children: 
   const wrap = useRef<HTMLSpanElement>(null);
   const shown = hover || pinned;
   const close = () => { setHover(false); setPinned(false); };
+
+  // The box grows out of its button's center.
+  useLayoutEffect(() => {
+    const box = wrap.current?.querySelector<HTMLElement>(".note-tip-box");
+    const btn = wrap.current?.querySelector("button")?.getBoundingClientRect();
+    const parent = box?.offsetParent?.getBoundingClientRect();
+    if (box && btn && parent) box.style.transformOrigin = `${btn.left + btn.width / 2 - parent.left}px ${btn.top + btn.height / 2 - parent.bottom}px`;
+  }, [shown]);
 
   // Near the bottom edge the scroll area would cut the box. Not on hover: that would move the button from the pointer.
   useEffect(() => {

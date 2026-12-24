@@ -16,6 +16,7 @@ import Settings from "./components/Settings";
 import { Jobs, HubCallout, HostProblems, OfflineLines, startHub, type HostFilter } from "./components/HubViews";
 import { HubReadError, NotesList, NotesStrip, NotesTools, NotesTop, useNotes, type Note } from "./components/Notifications";
 import { ARM_MS } from "./components/useSettled";
+import { nudge } from "./components/motion";
 import NoteDetails, { NoteHead } from "./components/NoteDetails";
 import Sessions, { useStops } from "./components/Sessions";
 import { AddChannel, ChannelDetail, Channels, NO_SEL, ownerHosts, SourcesPage, type ChanSel } from "./components/Channels";
@@ -360,6 +361,8 @@ export default function App() {
     added.current = null;
     setAsk(null);
     setAdding(false);
+    // In one column that is the list again, unless the new account's details open.
+    nudge(-1, layout === "narrow" ? ".pane-list, .pane-details" : ".pane-details");
     setMoved(made
       ? { focus: `.pin [data-open-for="${CSS.escape(made.id)}"]`, text: `${made.name} added.` }
       : { focus: '[aria-label="Add account"].icon-btn' });
@@ -556,6 +559,9 @@ export default function App() {
   /** The open item was solved elsewhere. */
   const gone = detailsShown && !!needs.selected && !item;
   const itemAt = useRef(0);
+  /** The item that took the place of a decided one: its buttons look off until they work. */
+  const armNext = useRef<string | null>(null);
+  if (armNext.current !== needs.selected) armNext.current = null;
   const jobOf = (i: NeedsItem | undefined) => (i?.type === "job" ? hub.jobs[hostKey(i.host)]?.find((j) => j.job.name === i.name) : undefined);
   /** A machine whose jobs can be read now: an item that left one that cannot is not solved. */
   const readableHost = (host: string | null) => machines.some((m) => m.name === host && (m.state === "online" || m.state === "mismatch"));
@@ -618,6 +624,7 @@ export default function App() {
         const to = items[Math.min(itemAt.current, items.length - 1)];
         needs.setSelected(to?.id ?? null);
         needs.setChosen(false);
+        if (to && !narrow) armNext.current = to.id;
         if (acts.current === d.start) focus = to ? rowSelector(`needs/${to.id}`) : ".empty-state .title";
       }
     }
@@ -726,6 +733,7 @@ export default function App() {
       list.setChosen(true);
       // In one column the list hides, so focus always follows.
       if (focus || narrow) setMoved({ focus: ".pane-details .pane-scroll" });
+      if (narrow && !detailsOpen) nudge(1, ".pane-details");
     };
     // The open one again drops no draft, so it asks nothing.
     if (id === list.selected && !adding) to();
@@ -737,6 +745,7 @@ export default function App() {
       addForm.current++;
       added.current = null;
       setAdding(true);
+      nudge(1, narrow ? ".pane-details" : ".pane-form");
     });
   };
   /** Raised on Back, so a discarded draft does not wait in the hidden details. */
@@ -747,6 +756,7 @@ export default function App() {
       setAdding(false);
       list.setChosen(false);
       if (list.selected) setMoved({ focus: row(list.selected) });
+      nudge(-1, ".pane-list");
     });
   useLayoutEffect(() => {
     const el = scroller();
@@ -843,10 +853,13 @@ export default function App() {
       acts.current++;
       focused.current = null;
       pressed.current = e.target as Element;
+      document.documentElement.removeAttribute("data-keys");
     };
     const key = () => {
       acts.current++;
       pressed.current = null;
+      // Read by the motion (tokens.css, motion.ts): the last input counts.
+      document.documentElement.setAttribute("data-keys", "");
     };
     document.addEventListener("focusin", keep);
     document.addEventListener("pointerdown", drop);
@@ -858,6 +871,7 @@ export default function App() {
       document.removeEventListener("focusin", keep);
       document.removeEventListener("pointerdown", drop);
       document.removeEventListener("keydown", key, true);
+      document.documentElement.removeAttribute("data-keys");
       rows.disconnect();
     };
   }, []);
@@ -1284,7 +1298,7 @@ export default function App() {
             // In one column the details mount when opened, so what is reviewed is what was opened.
             item && detailsShown && (
               <NeedsDetails key={`${item.id}/${visit}`} item={item} d={hub} status={payload} fmt={settings?.settings.logTimeFormat ?? "day"}
-                act={actOf(item)} dec={decs[item.id]} opening={opening} openErrors={openErrors}
+                act={actOf(item)} dec={decs[item.id]} arming={armNext.current === item.id} opening={opening} openErrors={openErrors}
                 otherRunning={(id) => !!payload && othersRunning(payload.accounts, id)} onOpen={onOpen}
                 onShow={() => openItem(item)} onMachines={() => openItem({ ...item, place: "machines", type: "machine" })}
                 onDecide={(kind, run) => void decide(item, kind, run)} />

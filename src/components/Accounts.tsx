@@ -9,6 +9,7 @@ import Menu from "./Menu";
 import type { GroupInfo } from "./MoveTo";
 import { MoreIcon, SyncIcon } from "./icons";
 import { useRoving } from "./useRoving";
+import { useRowSlides } from "./motion";
 
 /** Display order: 5-hour, 7-day, then per-model rows (the data keeps usage-band's order). */
 const RANK: Record<string, number> = { five_hour: 0, seven_day: 1 };
@@ -108,7 +109,7 @@ export function AccountRow({ a, selected, nowMs, opening, leaving, openError, ot
     </>
   );
   return (
-    <div role="row" className={`acct${minis.length ? "" : " no-meters"}`} data-row data-row-id={a.id} tabIndex={-1}
+    <div role="row" className={`acct${minis.length ? "" : " no-meters"}`} data-row data-row-id={a.id} data-slide={a.id} tabIndex={-1}
       aria-label={`${shownName(a)}${a.useNext ? ", use next" : ""}`} aria-describedby={minis.length ? `${sub} ${sub}m` : sub} aria-selected={selected} aria-current={selected || undefined}
       onFocus={(e) => e.target === e.currentTarget && onSelect(a.id)}
       onClick={() => onShow(a.id, false)}
@@ -174,6 +175,7 @@ export function AccountList({ p, selected, opening, removing = {}, openErrors, o
   const roving = useRoving<HTMLDivElement>();
   const uid = useId();
   const { groups, sections } = sectionsOf(p);
+  useRowSlides(roving.ref, sections.map((s) => [s.group?.name ?? "", ...s.rows.map((a) => a.id)].join("\n")).join("\n\n"));
   // The group's header sticks over the list: a focused row scrolls in below it, however tall it is.
   const clearHeader = (e: React.FocusEvent<HTMLElement>) => {
     roving.onFocus(e);
@@ -195,7 +197,7 @@ export function AccountList({ p, selected, opening, removing = {}, openErrors, o
                 onEnvironments={(on) => onEnvironments(sec.group!.name, on)} onRename={(to) => onRename(sec.group!.name, to)} />
             ) : (
               !sec.flat && (
-                <div role="row" className="group-line">
+                <div role="row" className="group-line" data-slide="not-synced">
                   <div role="gridcell"><h2 className="group-h" id={`${uid}-${i}`}>Not synced</h2></div>
                 </div>
               )

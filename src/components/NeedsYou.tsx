@@ -7,6 +7,7 @@ import type { HubData } from "../useHub";
 import { ChevronRightIcon, NeedsYouIcon } from "./icons";
 import { placeLabel } from "./Frame";
 import { useRoving } from "./useRoving";
+import { useRowSlides } from "./motion";
 import { useSettled } from "./useSettled";
 import { Empty, Failed } from "./Views";
 
@@ -57,6 +58,7 @@ function subOf(i: NeedsItem, d: HubData): string {
 
 export function NeedsList({ items, d, failures, selected, actOf, onSelect, onShow }: ListProps) {
   const roving = useRoving<HTMLDivElement>();
+  useRowSlides(roving.ref, items.map((i) => i.id).join("\n"), !!d.view && pendingReads(d).length === 0);
   if (!items.length) return null;
   return (
     <div role="grid" className="needs-grid" aria-label="Needs You" ref={roving.ref} onFocus={roving.onFocus} onKeyDown={roving.onGridKeyDown}>
@@ -65,7 +67,7 @@ export function NeedsList({ items, d, failures, selected, actOf, onSelect, onSho
         const on = selected === i.id;
         const failure = failures.find((f) => f.id === i.id);
         return (
-          <div key={i.id} role="row" className="lrow need" data-row data-row-id={`needs/${i.id}`} tabIndex={-1}
+          <div key={i.id} role="row" className="lrow need" data-row data-row-id={`needs/${i.id}`} data-slide={i.id} tabIndex={-1}
             aria-selected={on} aria-current={on || undefined}
             onFocus={(e) => e.target === e.currentTarget && onSelect(i.id)}
             onClick={() => onShow(i.id, false)}

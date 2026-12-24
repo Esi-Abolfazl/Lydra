@@ -46,6 +46,8 @@ export interface DetailProps {
   onShow: () => void;
   onMachines: () => void;
   onDecide: (kind: DecisionKind, run: () => Promise<unknown>) => void;
+  /** This item took the place of one just decided (`Pane`). */
+  arming?: boolean;
 }
 
 export type DecisionKind = "approve" | "approveChange" | "dismiss" | "run" | "start" | "sync";
@@ -97,7 +99,7 @@ const blockOf = (m: Machine) => {
 /** A decision that runs, or ended and waits for its read: the buttons stay busy. */
 const running = (dec?: Decision) => (dec && dec.state !== "failed" ? dec.kind : null);
 
-function Approval({ item, m, j, dec, onShow, onMachines, onDecide }: JobProps) {
+function Approval({ item, m, j, dec, arming, onShow, onMachines, onDecide }: JobProps) {
   const r = useReviewed(j, true);
   const spec = r.shown.job;
   const [values, setValues] = useState(false);
@@ -106,7 +108,7 @@ function Approval({ item, m, j, dec, onShow, onMachines, onDecide }: JobProps) {
   const busy = !!running(dec);
   const approve = () => onDecide("approve", () => api.hubJobAct(m.name, spec.name, "approve", r.shown.specHash));
   return (
-    <Pane arm={r.shown.specHash ?? ""} note={noteOf(dec?.error, r.stale ? showNew(r.renew) : undefined)}
+    <Pane arm={r.shown.specHash ?? ""} arming={arming} note={noteOf(dec?.error, r.stale ? showNew(r.renew) : undefined)}
       action={block?.machines ? primary("Open machines", onMachines) : primary(busy ? "Approving…" : "Approve and enable", approve, !!block, busy || r.stale)}>
       <div className="details">
         {block && <p className="warn-text">{block.text}</p>}
@@ -145,7 +147,7 @@ function Approval({ item, m, j, dec, onShow, onMachines, onDecide }: JobProps) {
   );
 }
 
-function Change({ item, m, j, dec, onShow, onMachines, onDecide }: JobProps) {
+function Change({ item, m, j, dec, arming, onShow, onMachines, onDecide }: JobProps) {
   const r = useReviewed(j, true);
   const block = blockOf(m);
   const c = r.shown.change!;
@@ -159,7 +161,7 @@ function Change({ item, m, j, dec, onShow, onMachines, onDecide }: JobProps) {
     </button>
   );
   return (
-    <Pane arm={c.hash} note={noteOf(dec?.error, r.stale ? showNew(r.renew) : undefined)}
+    <Pane arm={c.hash} arming={arming} note={noteOf(dec?.error, r.stale ? showNew(r.renew) : undefined)}
       action={block?.machines ? primary("Open machines", onMachines) : (
         <>
           {dismiss}
@@ -184,7 +186,7 @@ function Change({ item, m, j, dec, onShow, onMachines, onDecide }: JobProps) {
   );
 }
 
-function FailedJob({ item, d, m, j, fmt, act, dec, onShow }: JobProps) {
+function FailedJob({ item, d, m, j, fmt, act, dec, arming, onShow }: JobProps) {
   const k = hostKey(m.name);
   const name = j.job.name;
   const last = [...(d.notes[k] ?? [])].reverse().find((n) => n.run?.job === name);
@@ -194,7 +196,7 @@ function FailedJob({ item, d, m, j, fmt, act, dec, onShow }: JobProps) {
   const log = useLog(!note, () => api.hubJobLog(m.name, name), `${k}/${name}/${j.run.lastRunAt}/${j.running}`);
   const none = <p className="dim">No output from this run.</p>;
   return (
-    <Pane arm={j.run.lastRunAt ?? ""} note={noteOf(dec?.error)} action={act && primary(act.pin, act.run, false, act.busy)}>
+    <Pane arm={j.run.lastRunAt ?? ""} arming={arming} note={noteOf(dec?.error)} action={act && primary(act.pin, act.run, false, act.busy)}>
       <div className="details">
         {m.state === "mismatch" && <p className="warn-text">{blockOf(m)!.text}</p>}
         <p className={j.running ? "" : "hot-text"}>{j.running ? `Running since ${timeText(j.run.lastRunAt)}` : lastRunText(j)?.text.replace(/^Last run failed/, "Failed")}{m.name && ` on ${m.name}`}</p>
@@ -211,8 +213,8 @@ function FailedJob({ item, d, m, j, fmt, act, dec, onShow }: JobProps) {
   );
 }
 
-function Body({ action, note, children }: { action?: ReactNode; note?: ReactNode; children: ReactNode }) {
-  return <Pane arm="" note={note} action={action}><div className="details">{children}</div></Pane>;
+function Body({ action, note, arming, children }: { action?: ReactNode; note?: ReactNode; arming?: boolean; children: ReactNode }) {
+  return <Pane arm="" arming={arming} note={note} action={action}><div className="details">{children}</div></Pane>;
 }
 
 export default function NeedsDetails(p: DetailProps) {
@@ -231,7 +233,7 @@ export default function NeedsDetails(p: DetailProps) {
     const c = d.channels[k]?.find((x) => x.name === item.name);
     const r = c && latest(c);
     return (
-      <Body action={primary("Fix", onShow)}>
+      <Body arming={p.arming} action={primary("Fix", onShow)}>
         <div className="box facts">
           <Fact name="Machine">{hostLabel(item.host)}</Fact>
           <Fact name="Reason">{errorText(r?.error ?? null)}</Fact>
@@ -242,7 +244,7 @@ export default function NeedsDetails(p: DetailProps) {
   }
   if (item.type === "machine") {
     return (
-      <Body action={primary("Open machines", p.onMachines)}>
+      <Body arming={p.arming} action={primary("Open machines", p.onMachines)}>
         <p>{m && machineLine(m).text}</p>
         {m?.url && <div className="box facts"><Fact name="Address" mono>{m.url}</Fact></div>}
       </Body>
@@ -251,7 +253,7 @@ export default function NeedsDetails(p: DetailProps) {
   if (item.type === "hub") {
     const daemon = d.view?.daemon;
     return (
-      <Body action={main} note={failed}>
+      <Body arming={p.arming} action={main} note={failed}>
         <p>
           {daemon === "turnedOff" ? "lydrad is turned off in Login Items. Turn it on there."
             : daemon === "translocated" ? "Move Lydra to Applications and open it again. lydrad cannot start from a download folder."
@@ -266,7 +268,7 @@ export default function NeedsDetails(p: DetailProps) {
     const a: AccountStatus | undefined = status?.accounts.find((x) => x.id === item.name);
     if (!a) return null;
     return (
-      <Body action={<OpenButton a={a} opening={p.opening.has(a.id)} onOpen={p.onOpen} className="primary" />}
+      <Body arming={p.arming} action={<OpenButton a={a} opening={p.opening.has(a.id)} onOpen={p.onOpen} className="primary" />}
         note={p.openErrors[a.id] && <p className="open-error" role="alert">{p.openErrors[a.id]}</p>}>
         <p>Sign in to {shownName(a)} in Claude.</p>
         {p.otherRunning(a.id) && <p className="dim">{SIGN_IN_NOTE}</p>}
@@ -276,7 +278,7 @@ export default function NeedsDetails(p: DetailProps) {
   }
   if (item.type === "sync") {
     return (
-      <Body action={main} note={failed}>
+      <Body arming={p.arming} action={main} note={failed}>
         <p className="hot-text">{status?.syncLine}</p>
         <p className="dim">Accounts do not share their sessions until a sync works.</p>
         <ShowIn item={item} onShow={onShow} />
@@ -285,7 +287,7 @@ export default function NeedsDetails(p: DetailProps) {
   }
   if (item.type === "file") {
     return (
-      <Body>
+      <Body arming={p.arming}>
         <p className="hot-text">{item.text}</p>
         <div className="box facts"><Fact name="File" mono>{status?.accountsPath}</Fact></div>
         <p className="dim">Fix the file. Lydra reads it again by itself.</p>
@@ -294,7 +296,7 @@ export default function NeedsDetails(p: DetailProps) {
     );
   }
   return (
-    <Body action={primary("Show accounts", onShow)}>
+    <Body arming={p.arming} action={primary("Show accounts", onShow)}>
       <p>{item.text}</p>
     </Body>
   );

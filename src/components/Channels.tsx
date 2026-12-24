@@ -258,7 +258,7 @@ export function ChannelDetail({ d, sel, onBack }: { d: HubData; sel: ChanSel; on
           <Seg label="From" value={shown.default} options={REACH_TEXT} disabled={offline || saving} onChange={(v) => void saveSends({ default: v })} />
           <Seg label="Level" value={shown.level} options={LEVEL_TEXT} disabled={offline || saving} onChange={(v) => void saveSends({ level: v })} />
           {save?.state === "saving" && <p className="dim hint" role="status">Saving…</p>}
-          {save?.state === "saved" && <p className="result ok" role="status">Saved</p>}
+          {save?.state === "saved" && <p className="result ok fade-in" role="status">Saved</p>}
           {save?.state === "error" && <p className="result bad" role="alert">{save.text}</p>}
         </div>
       </section>

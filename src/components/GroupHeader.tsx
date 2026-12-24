@@ -74,7 +74,7 @@ export default function GroupHeader({ id, group, names, syncEnabled, onEnvironme
   };
 
   return (
-    <div role="row" className="group-line">
+    <div role="row" className="group-line" data-slide={`g:${name}`}>
       <div role="gridcell">
         <h2 className="group-h" id={id}>
           <b><bdi>{name}</bdi></b>{" "}

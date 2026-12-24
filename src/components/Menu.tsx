@@ -30,7 +30,7 @@ interface Props {
 
 export default function Menu({ anchor, onClose, align = "end", className = "", initial, onEscape, label, labelledBy, dialog, children }: Props) {
   const menu = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; transformOrigin: string } | null>(null);
   const close = useRef(onClose);
   close.current = onClose;
   const items = () => Array.from(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
@@ -45,7 +45,9 @@ export default function Menu({ anchor, onClose, align = "end", className = "", i
       const left = Math.max(GAP, Math.min(align === "end" ? b.right - w : b.left, window.innerWidth - w - GAP));
       const below = b.bottom + GAP;
       const want = below + h > window.innerHeight && b.top - GAP - h >= 0 ? b.top - GAP - h : below;
-      setPos({ left, top: Math.max(GAP, Math.min(want, window.innerHeight - h - GAP)) });
+      const top = Math.max(GAP, Math.min(want, window.innerHeight - h - GAP));
+      // It grows out of its button's center (a popover with fields only, App.css).
+      setPos({ left, top, transformOrigin: `${b.left + b.width / 2 - left}px ${b.top + b.height / 2 - top}px` });
     };
     place();
     // A scroll elsewhere can move the button: the menu follows while it shows, and closes once it is scrolled away.
@@ -142,7 +144,7 @@ export default function Menu({ anchor, onClose, align = "end", className = "", i
   return createPortal(
     <>
       <div className="menu-shield" onClick={shield} onContextMenu={shield} />
-      <div ref={menu} className={`menu ${className}`} role={dialog ? "dialog" : "menu"} aria-label={label} aria-labelledby={labelledBy} style={{ left: pos?.left ?? 0, top: pos?.top ?? 0 }} onKeyDown={onKey}>
+      <div ref={menu} className={`menu ${className}`} role={dialog ? "dialog" : "menu"} aria-label={label} aria-labelledby={labelledBy} style={pos ?? { left: 0, top: 0 }} onKeyDown={onKey}>
         {children}
       </div>
     </>,

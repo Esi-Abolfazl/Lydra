@@ -69,15 +69,15 @@ select { padding: 0 4px; }
 input[role="switch"] {
   appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 36px; height: 22px; margin: 0;
   border: 1px solid var(--ctl-edge); border-radius: 11px; background: var(--track); cursor: pointer;
+  transition: background-color var(--t-ui) ease, border-color var(--t-ui) ease;
 }
 input[role="switch"]::before {
   content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); transition: transform var(--t-slide) var(--ease-out), background-color var(--t-ui) ease;
 }
 input[role="switch"]:checked { background: var(--saffron); border-color: transparent; }
 input[role="switch"]:checked::before { transform: translateX(14px); background: var(--saffron-ink); }
 input[role="switch"]:disabled { cursor: default; }
-@media (prefers-reduced-motion: reduce) { input[role="switch"]::before { transition: none; } }
 .box { background: var(--group); border: 1px solid var(--line); border-radius: var(--tile-radius); padding: 2px var(--s3); }
 .box > * { padding: var(--s2) 0; margin: 0; }
 .box > * + * { border-top: 1px solid var(--line); }
@@ -170,8 +170,10 @@ input[role="switch"]:disabled { cursor: default; }
 @media (hover: hover) { .icon-btn:hover:not(:disabled) { background: var(--btn-hover); color: var(--text); } }
 .icon-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.5; cursor: default; }
 /* Press feedback (Emil: 100 to 160 ms, strong ease-out). A busy button (aria-disabled) keeps its focus and looks off. */
-.btn, .quiet, .icon-btn { transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
-:is(.btn, .quiet, .icon-btn):active:not(:disabled, [aria-disabled="true"]) { transform: scale(0.97); }
+.btn, .quiet, .icon-btn { transition: transform var(--t-press) var(--ease-out); }
+:is(.btn, .quiet, .icon-btn):active:not(:disabled, [aria-disabled="true"]) { transform: scale(var(--press)); }
+/* A full-width button moves less at its edges. */
+.pin > .btn:active:not(:disabled, [aria-disabled="true"]) { transform: scale(max(var(--press), 0.98)); }
 @media (hover: hover) { .btn:hover:not(:disabled, [aria-disabled="true"]) { background: var(--btn-hover); } }
 @media (hover: hover) { .btn.primary:hover:not(:disabled, [aria-disabled="true"]) { background: var(--saffron-hover); } }
 .btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.5; cursor: default; }
@@ -187,14 +189,17 @@ input[role="switch"]:disabled { cursor: default; }
 .quiet:is(:disabled, [aria-disabled="true"]) { opacity: 0.5; cursor: default; }
 /* After the hover rules: pressed is darker than hovered. */
 .btn:active:not(:disabled, [aria-disabled="true"]), .quiet:active:not(:disabled, [aria-disabled="true"]) { background: var(--btn-press); }
-@media (prefers-reduced-motion: reduce) {
-  .btn, .quiet, .icon-btn { transition: none; }
-  :is(.btn, .quiet, .icon-btn):active:not(:disabled, [aria-disabled="true"]) { transform: none; }
-}
+.btn.primary:active:not(:disabled, [aria-disabled="true"]) { background: var(--saffron-press); }
+.btn.danger:active:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, var(--hot) 22%, var(--btn-bg)); }
 
 /* The discard confirm */
 .discard { width: 300px; max-width: calc(100vw - 32px); padding: 16px; color: var(--text); background: var(--menu-bg); border: 1px solid var(--btn-edge); border-radius: var(--tile-radius); box-shadow: var(--shadow); }
 .discard::backdrop { background: rgba(0, 0, 0, 0.35); }
+.discard, .discard::backdrop { transition: opacity var(--t-move) var(--ease-out), transform var(--t-move) var(--ease-out); }
+@starting-style {
+  .discard[open] { opacity: 0; transform: scale(var(--pop)); }
+  .discard[open]::backdrop { opacity: 0; }
+}
 .discard h2 { margin: 0; font-size: var(--fs-title); }
 .discard p { margin: var(--s1) 0 var(--s3); }
 
@@ -237,6 +242,11 @@ input[role="switch"]:disabled { cursor: default; }
 .stale { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); color: var(--warn-text); }
 .stale p { margin: 0; }
 .pin > .btn.aside { flex: none; min-width: 84px; }
+/* Pinned buttons that ignore presses look off until they work. "a" and "b" are the same: the change of name starts it again. */
+.pin[data-arming="a"] > .btn { animation: arm-a var(--t-ui) var(--ease-out) calc(700ms - var(--t-ui)) backwards; }
+.pin[data-arming="b"] > .btn { animation: arm-b var(--t-ui) var(--ease-out) calc(700ms - var(--t-ui)) backwards; }
+@keyframes arm-a { from { opacity: 0.5; transform: none; } to { transform: none; } }
+@keyframes arm-b { from { opacity: 0.5; transform: none; } to { transform: none; } }
 
 /* Task warnings */
 .attention { display: flex; flex-direction: column; gap: var(--s2); }
@@ -461,9 +471,7 @@ button.fact { cursor: pointer; }
 .tray-menu .mm-label { padding-right: var(--s3); }
 
 .tasks > .fact { border: 0; padding: 0; background: transparent; }
-.tasks .chev { transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1); }
 .tasks [aria-expanded="true"] .chev { transform: rotate(90deg); }
-@media (prefers-reduced-motion: reduce) { .tasks .chev { transition: none; } }
 .tasks ul { list-style: none; margin: 0; padding: 6px 0 var(--s2); display: flex; flex-direction: column; gap: var(--s2); }
 .tasks li { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); font-size: var(--fs-small); color: var(--dim); overflow-wrap: anywhere; }
 .tasks .task-name { color: var(--text); font-weight: 600; }
@@ -500,14 +508,17 @@ section > .a-list { margin-top: 0; }
 .note-tip > .icon-btn { width: 24px; height: 24px; margin-block: -3px; }
 .note-tip > .icon-btn[aria-expanded="true"] { background: var(--btn-hover); color: var(--text); }
 .note-tip > .icon-btn:focus-visible { position: relative; z-index: 41; outline-offset: -2px; }
-.note-tip-box { position: absolute; z-index: 40; top: 100%; left: 0; width: 100%; max-width: 300px; padding-top: 1px; padding-bottom: var(--s2); animation: note-tip-in 125ms 150ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+.note-tip-box { position: absolute; z-index: 40; top: 100%; left: 0; width: 100%; max-width: 300px; padding-top: 1px; padding-bottom: var(--s2); animation: note-tip-in var(--t-ui) var(--ease-out) 150ms both; }
 .note-tip-box.pinned { animation-delay: 0ms; }
 .note-tip-box > span {
   display: block; padding: var(--s2) 10px; font-size: var(--fs-small); color: var(--text); text-wrap: pretty;
   background: var(--btn-bg); border: 1px solid var(--btn-edge); border-radius: var(--tile-radius);
   box-shadow: light-dark(0 8px 24px rgba(0, 0, 0, 0.14), 0 8px 24px rgba(0, 0, 0, 0.45));
 }
-@keyframes note-tip-in { from { opacity: 0; } }
+@keyframes note-tip-in { from { opacity: 0; transform: scale(var(--pop)); } }
+/* A popover with fields grows out of its button (Menu.tsx sets the origin). */
+.menu[role="dialog"] { transition: opacity var(--t-ui) var(--ease-out), transform var(--t-ui) var(--ease-out); }
+@starting-style { .menu[role="dialog"] { opacity: 0; transform: scale(var(--pop)); } }
 .group-opt > p { flex-basis: 100%; margin: 0; font-size: var(--fs-small); overflow-wrap: anywhere; }
 
 /* A hub row: text column plus an 84 px action column, like an account row. */
@@ -569,9 +580,8 @@ section > .a-list { margin-top: 0; }
 .nav-row { width: 100%; grid-template-columns: minmax(0, 1fr) auto; padding: 10px var(--s3); }
 .nav-row .h-main b { font-weight: 600; }
 .chev { display: inline-flex; align-self: center; color: var(--dim); }
-.row-toggle .chev { transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1); }
+.row-toggle .chev { transition: transform var(--t-slide) var(--ease-out); }
 .row-toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
-@media (prefers-reduced-motion: reduce) { .row-toggle .chev { transition: none; } }
 @media (hover: hover) { .a-item:has(.nav-row:hover) { background: color-mix(in srgb, var(--btn-hover) 60%, transparent); } }
 .check-row { display: flex; align-items: center; gap: var(--s2); padding: 8px var(--s3); cursor: pointer; overflow-wrap: anywhere; min-width: 0; }
 .check-row input { width: 16px; height: 16px; flex: none; accent-color: var(--saffron); }
@@ -742,3 +752,15 @@ section > .a-list { margin-top: 0; }
 .a-item :is(.a-list, .nb-pick, .change, .tile) { background: none; border-width: 1px 0 0; border-style: solid; border-color: var(--line); border-radius: 0; padding-inline: 0; }
 .a-item .a-list .h-row, .a-item .a-list .sw-row { padding-inline: 0; }
 .empty-state .title:focus { outline: none; }
+
+/* Late messages and inline questions fade in where they stand. `.fade-in` is for new ones. */
+.fade-in, .pane-note > *, .footer .line.full, .move-confirm, .remove > :not(.remove-btn) { transition: opacity var(--t-ui) var(--ease-out); }
+@starting-style { .fade-in, .pane-note > *, .footer .line.full, .move-confirm, .remove > :not(.remove-btn) { opacity: 0; } }
+
+/* Pressed: at once, darker. Never a scale on a full-width row. */
+.place:not([aria-current]):active { background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.title-btn:active { background: var(--btn-press); }
+button.fact:active { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.lrow:not([aria-current="true"], :disabled, :has(button:active)):active,
+.acct:not([aria-selected="true"], :has(button:active)):active { background: color-mix(in srgb, var(--ink) 10%, transparent); }
+.swatch:not([aria-disabled="true"]):active { filter: brightness(0.85); }

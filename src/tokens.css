@@ -56,4 +56,20 @@
   /* Fable's own shade (owner's pick); its dark value equals usage-band FABLE (pills.ts), checked in format.test.ts. 5-hour and 7-day use usage-band's meterColor (format.ts). */
   --sfab: light-dark(#7444f0, #8a5cff);
   --sfab-track: light-dark(#e9e1fd, #352a59);
+  --saffron-press: #e0a800;
+
+  /* Motion (DESIGN.md). --t-slide is for what turns or slides where it stands. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --t-press: 160ms;
+  --t-ui: 150ms;
+  --t-move: 200ms;
+  --t-slide: var(--t-ui);
+  --press: 0.97;
+  --pop: 0.97;
+  --shift: 8px;
 }
+
+/* The last input was a key: nothing moves or fades. */
+:root[data-keys] { --t-press: 0ms; --t-ui: 0ms; --t-move: 0ms; --press: 1; }
+
+@media (prefers-reduced-motion: reduce) { :root { --t-slide: 0ms; --press: 1; --pop: 1; --shift: 0px; } }

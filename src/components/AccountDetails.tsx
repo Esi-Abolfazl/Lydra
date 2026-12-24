@@ -8,6 +8,7 @@ import FrameEditor from "./FrameEditor";
 import LimitRow from "./LimitRow";
 import MoveTo, { type GroupInfo } from "./MoveTo";
 import { Pane } from "./TwoPane";
+import { nudge } from "./motion";
 import { ChevronRightIcon } from "./icons";
 import { holdsFocus, useMounted } from "./Views";
 
@@ -225,7 +226,7 @@ export default function AccountDetails({ a, nowMs, opening, openError, alone, ot
   const busy = removing != null || moving === true;
   const named = (text: string) => onStray?.(`${shownName(a)}: ${text}`);
 
-  if (editing) return <FrameEditor a={a} onSave={(c, l) => onSaveFrame(a.id, c, l)} onDone={() => setEditing(false)} onStray={named} />;
+  if (editing) return <FrameEditor a={a} onSave={(c, l) => onSaveFrame(a.id, c, l)} onDone={() => { setEditing(false); nudge(-1, ".pane-details"); }} onStray={named} />;
 
   return (
     // While naming the bar keeps its height, so the Move to menu's button does not move.
@@ -274,7 +275,7 @@ export default function AccountDetails({ a, nowMs, opening, openError, alone, ot
           )}
           <div className="fact">
             <span>Label and color</span>
-            <button ref={editBtn} type="button" className="btn fact-btn" aria-label="Edit label and color" aria-disabled={busy || undefined} onClick={() => { if (!busy) setEditing(true); }}>Edit</button>
+            <button ref={editBtn} type="button" className="btn fact-btn" aria-label="Edit label and color" aria-disabled={busy || undefined} onClick={() => { if (!busy) { setEditing(true); nudge(1, ".pane-form"); } }}>Edit</button>
           </div>
         </div>
         {a.removable && <RemoveBlock a={a} off={moving === true} asking={askRemove} setAsking={setAskRemove} removing={removing} onRemove={onRemove} onStray={named} />}

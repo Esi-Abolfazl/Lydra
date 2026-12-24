@@ -123,6 +123,26 @@ Flat. Surfaces and hairlines separate things. Only menus and the question dialog
 Controls have a 6px radius, rows 8px, boxes 10px. A list inside details sits in one box with hairlines
 between its rows.
 
+## Motion
+
+1. Motion answers a mouse click or a rare event. After a key press there is none.
+2. Only opacity and transform. Exception: the color of a switch.
+3. Things fade in or move up to 8px. Row slides are the only longer move. Nothing bounces, loops or staggers.
+4. Things leave at once. Focus and clicks never wait for motion.
+5. One entrance per container: its content is already there.
+6. Numbers, commands and logs never move or fade.
+7. Reduced motion keeps fades and drops movement.
+8. A button that ignores presses must look off.
+
+Times and distances are tokens in `tokens.css`. `data-keys` on the root (the last input was a key) and reduced
+motion set them to zero there, so new motion that uses the tokens follows rules 1 and 7 by itself.
+
+- A late message or inline question: class `fade-in` (`.pane-note` has it already).
+- A list whose rows leave and join: `useRowSlides(listRef, keys, ready)` and `data-slide="<key>"` on rows and group headings. Not Notifications.
+- One level deeper or back: `nudge(1 | -1, selector)` in the click's handler (`motion.ts`).
+- Pinned buttons that ignore presses: `Pane`'s `arm`, and `arming` after a decision.
+- A question: `ConfirmDialog`. A popover with fields: `Menu` with `dialog`.
+
 ## Components
 
 The parts live in `src/App.css` and `src/components/`. Use them before you write a new one.

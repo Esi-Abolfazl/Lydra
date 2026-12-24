@@ -7,6 +7,7 @@ import type { AccountStatus, LiveSession } from "../types";
 import type { HubData } from "../useHub";
 import { ChevronRightIcon } from "./icons";
 import { useSettled } from "./useSettled";
+import { useRowSlides } from "./motion";
 import { Empty, Failed, Loading } from "./Views";
 
 const keyOf = (s: LiveSession) => `${s.pid}/${s.start}`;
@@ -114,7 +115,7 @@ function Row({ s, account, box, onAccount }: { s: LiveSession; account?: Account
     asked.current = asking;
   });
   return (
-    <li className="session">
+    <li className="session" data-slide={key}>
       <div className="session-top">
         <b className={s.title ? "" : "dim"} dir="auto">{title}</b>
         {!asking && (
@@ -148,6 +149,8 @@ function Row({ s, account, box, onAccount }: { s: LiveSession; account?: Account
 }
 
 export default function Sessions({ d, box, accounts, onAccount, onRetry }: { d: HubData; box: Stops; accounts: AccountStatus[]; onAccount: (id: string, from: string) => void; onRetry: () => void }) {
+  const list = useRef<HTMLUListElement>(null);
+  useRowSlides(list, Array.isArray(d.sessions) ? d.sessions.map(keyOf).join("\n") : "", Array.isArray(d.sessions));
   if (d.sessions === null) return <Loading label="Loading sessions" />;
   if (d.sessions === "unknown") return <Failed retry={onRetry}>Lydra could not read running processes, so it cannot list sessions.</Failed>;
   return (
@@ -160,7 +163,7 @@ export default function Sessions({ d, box, accounts, onAccount, onRetry }: { d: 
       ) : (
         <>
           <p className="empty">Claude Code sessions running on this Mac</p>
-          <ul className="sessions">
+          <ul className="sessions" ref={list}>
             {d.sessions.map((s) => <Row key={keyOf(s)} s={s} account={accounts.find((a) => a.id === s.account)} box={box} onAccount={onAccount} />)}
           </ul>
         </>
