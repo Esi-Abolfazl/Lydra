@@ -131,14 +131,17 @@ The parts live in `src/App.css` and `src/components/`. Use them before you write
   destructive button has red text and a red edge, never a red fill.
 - **Navigation** (`Frame.tsx`): the sidebar and the menu of places.
 - **List** (`.lrow`, `useRoving.ts`): one Tab stop. Up, Down, Home and End move. The selected row has
-  `aria-current="true"`. A list whose rows hold buttons is a grid (`Accounts.tsx`, `NeedsYou.tsx`): Right reaches the button (`onGridKeyDown`).
-- **Two panes** (`TwoPane.tsx`): list (with an optional foot), details and the pinned bar (`Pane`). `PaneBar`
+  `aria-current="true"`. A list whose rows hold buttons is a grid (`Accounts.tsx`, `NeedsYou.tsx`): Right reaches the button (`onGridKeyDown`). Notifications rows mark as read, so arrow keys and clicks select them, never focus alone.
+- **Two panes** (`TwoPane.tsx`): list (with an optional top that stays and a foot), details and the pinned bar (`Pane`). `PaneBar`
   runs the toolbar line over both: the list's part, then the open item's head.
-- **Fact rows** (`.box.facts`, `.fact`): a name on the left, its value and action on the right.
+- **Fact rows** (`.box.facts`, `.fact`, `Facts.tsx`): a name on the left, its value and action on the right. A long name wraps and takes at most half. `Facts.tsx` also holds an agent's claims, the command box and a run's output.
+- **List filters** (`Notifications.tsx`): segments, a text field and a removable chip for each other filter, above the scrolled list. Day headings stick.
 - **Text that decides** (`cmdText` and `CmdText`): every command, folder, variable name and value shown for a decision goes through both. Argument borders and hidden characters show, right-to-left words keep their order, and a word breaks only when wider than the box.
 - **Decisions** (`JobDecision.tsx`): the reviewed version stays on screen and is what gets sent. A newer one turns Approve and Dismiss off.
 - **Pinned buttons** (`useSettled.ts`): in Needs You they ignore presses for 700 ms after what they decide appeared, and ignore the second click of a double click. Nothing changes on screen.
 - **Late messages** (`Pane`'s `note`): an error or a changed request sits between the scroll area and the pinned bar, so no button moves.
+  An error about a list's row or a whole list goes to a footer line under the list, outside its scroll (`ErrorLine`: Accounts, `NotesStrip`: Notifications), so no row moves.
+- **Focus and scroll**: a focus move in Notifications, by key or script, ends with the row fully in view. The list holds what you read only when its rows change. Each list keeps its own scroll offset.
 - **Menu** (`Menu.tsx`): the only popover. A click outside only closes it. With `dialog` it holds form fields.
 - **Views** (`Views.tsx`): warning, error with a retry, empty and loading.
 - **Questions** (`Discard.tsx`): `ConfirmDialog` is the only question dialog. The safe button has the focus. A

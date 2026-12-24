@@ -1,6 +1,7 @@
 import { useRef, type MouseEvent } from "react";
 
-const ARM_MS = 700;
+/** How long after something appeared or moved a press is taken as meant for what stood there before. */
+export const ARM_MS = 700;
 
 /**
  * Says whether a press was meant for what stands here now: not within 700 ms of `key` appearing, and never a later

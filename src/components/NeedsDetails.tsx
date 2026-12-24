@@ -1,15 +1,16 @@
 // The details of one Needs You item: what there is to know, and the pinned action.
 import { Fragment, useState, type ReactNode } from "react";
 import * as api from "../api";
-import { claimText, cmdText, envName, hostKey, hostLabel, lastRunText, machineLine, scheduleText, timeText } from "../hub";
+import { cmdText, envName, hostKey, hostLabel, lastRunText, machineLine, scheduleText, timeText } from "../hub";
 import { shownName } from "../format";
 import { latest, type NeedsItem } from "../needsYou";
-import type { AccountStatus, HubJob, LogTimeFormat, Machine, Origin, StatusPayload } from "../types";
+import type { AccountStatus, HubJob, LogTimeFormat, Machine, StatusPayload } from "../types";
 import type { HubData } from "../useHub";
 import { OpenButton, SIGN_IN_NOTE } from "./Accounts";
 import { errorText } from "./ChannelParts";
 import { LogBlock, ownerBlock, useLog } from "./HubViews";
 import { CmdText } from "./CmdText";
+import { Claims, Command, Fact, OutputBox } from "./Facts";
 import { ChevronRightIcon } from "./icons";
 import { CLAIMS_NOTE, DiffList, NO_DIFF, cap, diffOf, hasClaims, timeoutText, whoName } from "./JobChange";
 import { Stale, useReviewed } from "./JobDecision";
@@ -59,20 +60,6 @@ const primary = (label: string, onClick: () => void, off = false, busy = false) 
   <button type="button" className="btn primary" disabled={off} aria-disabled={busy || undefined} onClick={() => { if (!busy) onClick(); }}>{label}</button>
 );
 
-const Fact = ({ name, children, mono }: { name: string; children: ReactNode; mono?: boolean }) => (
-  <div className="fact">
-    <span className="fact-name">{name}</span>
-    <span className={`fact-value${mono ? " mono" : ""}`}><span>{children}</span></span>
-  </div>
-);
-
-const Command = ({ cmd }: { cmd: string[] }) => (
-  <section aria-label="Command">
-    <h3>Command</h3>
-    <div className="box"><p className="mono cmd"><CmdText text={cmdText(cmd)} /></p></div>
-  </section>
-);
-
 /** The item's late messages, above the pinned bar. Null when there is none. */
 function noteOf(error: string | undefined, stale?: (button: HTMLElement) => void) {
   if (!error && !stale) return null;
@@ -96,17 +83,6 @@ function ShowIn({ item, onShow }: { item: NeedsItem; onShow: () => void }) {
       Show in {placeLabel(item.place)}
       <ChevronRightIcon />
     </button>
-  );
-}
-
-function Claims({ o }: { o: Origin | null | undefined }) {
-  const claims: [string, string | undefined][] = [["Reported model", o?.model], ["Reported folder", o?.cwd], ["Reported session", o?.session], ["Reported client", o?.client]];
-  return (
-    <>
-      {claims.map(([k, v]) => v && (
-        <Fact key={k} name={k} mono={k !== "Reported model"}><CmdText text={claimText(v)} /></Fact>
-      ))}
-    </>
   );
 }
 
@@ -134,7 +110,7 @@ function Approval({ item, m, j, dec, onShow, onMachines, onDecide }: JobProps) {
       action={block?.machines ? primary("Open machines", onMachines) : primary(busy ? "Approving…" : "Approve and enable", approve, !!block, busy || r.stale)}>
       <div className="details">
         {block && <p className="warn-text">{block.text}</p>}
-        <Command cmd={spec.cmd} />
+        <Command text={cmdText(spec.cmd)} />
         <p className="dim small">{m.name ? `It runs on ${m.name}, with the files lydrad can reach there.` : "It runs as you, with your files."} Approve only a command you recognize.</p>
         <div className="box facts">
           <Fact name="Runs on">{hostLabel(m.name)}</Fact>
@@ -193,7 +169,7 @@ function Change({ item, m, j, dec, onShow, onMachines, onDecide }: JobProps) {
       <div className="details">
         {block && <p className="warn-text">{block.text}</p>}
         {lines.length === 0 ? <p>{NO_DIFF}</p> : <div className="box"><DiffList lines={lines} /></div>}
-        {!lines.some((l) => l.label === "Command") && <Command cmd={r.shown.job.cmd} />}
+        {!lines.some((l) => l.label === "Command") && <Command text={cmdText(r.shown.job.cmd)} />}
         <div className="box facts">
           <Fact name="Runs on">{hostLabel(m.name)}</Fact>
           <Fact name="Requested by">{cap(whoName(c.addedBy, "agent"))}</Fact>
@@ -222,11 +198,11 @@ function FailedJob({ item, d, m, j, fmt, act, dec, onShow }: JobProps) {
       <div className="details">
         {m.state === "mismatch" && <p className="warn-text">{blockOf(m)!.text}</p>}
         <p className={j.running ? "" : "hot-text"}>{j.running ? `Running since ${timeText(j.run.lastRunAt)}` : lastRunText(j)?.text.replace(/^Last run failed/, "Failed")}{m.name && ` on ${m.name}`}</p>
-        <Command cmd={j.job.cmd} />
+        <Command text={cmdText(j.job.cmd)} />
         <section aria-label="Output">
           <h3>Output</h3>
           {note ? (
-            note.run!.output.length === 0 ? none : <div className="run-box mono">{note.run!.output.map((l, i) => <span key={i} className={l.err ? "hot-text" : undefined}>{l.text}</span>)}</div>
+            note.run!.output.length === 0 ? none : <OutputBox lines={note.run!.output} />
           ) : Array.isArray(log) && log.length === 0 ? none : <LogBlock log={log} fmt={fmt} />}
         </section>
         <ShowIn item={item} onShow={onShow} />

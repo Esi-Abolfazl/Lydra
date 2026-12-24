@@ -1,5 +1,5 @@
 // The Accounts list: a grid of sync groups and account rows with one Tab stop, its toolbar menu and the sync line.
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { attentionFor } from "../attention";
 import { firstGrapheme, fmtSpan, groupKey, OLD_READING_MS, shownName, textOn, updatedText } from "../format";
 import type { AccountStatus, StatusPayload } from "../types";
@@ -246,11 +246,15 @@ interface Notice {
   text: string;
 }
 
-/** An action error in the one-column details, where the list and its footer are hidden. */
-export function ErrorLine({ id, text, onDismiss }: Notice & { onDismiss: () => void }) {
+/** An action error on a footer line of its own, with Dismiss. `quiet`: already announced where it happened. */
+export function ErrorLine({ id, text, onDismiss, quiet }: Notice & { onDismiss: () => void; quiet?: boolean }) {
+  // The message takes its room from the list, so the focused row can end up under it.
+  useLayoutEffect(() => {
+    document.activeElement?.closest("[data-row]")?.scrollIntoView({ block: "nearest" });
+  }, [id]);
   return (
     <div className="footer">
-      <span key={id} className="line bad full" role="alert">{text}</span>
+      <span key={id} className="line bad full" role={quiet ? undefined : "alert"}>{text}</span>
       <button type="button" className="quiet nowrap" onClick={onDismiss}>Dismiss</button>
     </div>
   );

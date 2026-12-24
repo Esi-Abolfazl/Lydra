@@ -37,12 +37,13 @@ export function PaneBar({ children, details }: { children: ReactNode; details?: 
 
 /**
  * List and details side by side; in one column (below 680 px) `open` shows the details instead of the list.
- * `foot` stays under the list. The details bring their own `Pane`. `label` names them.
+ * `top` stays above the list and `foot` under it. The details bring their own `Pane`. `label` names them.
  */
-export default function TwoPane({ list, foot, details, open, label }: { list: ReactNode; foot?: ReactNode; details: ReactNode; open?: boolean; label?: string }) {
+export default function TwoPane({ top, list, foot, details, open, label }: { top?: ReactNode; list: ReactNode; foot?: ReactNode; details: ReactNode; open?: boolean; label?: string }) {
   return (
     <div className="panes" data-open={open || undefined}>
       <div className="pane-list">
+        {top}
         <div className="list-scroll">{list}</div>
         {foot}
       </div>

@@ -1,15 +1,15 @@
-// The hub tabs: Notifications, Jobs and Sessions (option A of .claude/samples/hub/structure.md).
+// The Jobs view and what the hub views share: the machines a filter covers and their problems (option A of .claude/samples/hub/structure.md).
 import { useEffect, useState, type ReactNode } from "react";
 import { CmdText } from "./CmdText";
 import { CLAIMS_NOTE, ChangeBlock, EditForm, OriginRows, Sub, actError, addedParts, hasClaims, timeoutText } from "./JobChange";
 import * as api from "../api";
-import { badgeText, cmdText, envName, dayStrip,dayText, exitText, failedChannels, hostKey, hostLabel, isStderrLine, jobGroup, lastResultShort, lastRunText, logLineText, machineLine, nextRunText, scheduleShort, scheduleText, timeText, type JobGroup } from "../hub";
-import { unreadOf, type HubData } from "../useHub";
+import { cmdText, envName, dayStrip, hostKey, hostLabel, isStderrLine, jobGroup, lastResultShort, lastRunText, logLineText, machineLine, nextRunText, scheduleShort, scheduleText, timeText, type JobGroup } from "../hub";
+import { type HubData } from "../useHub";
 import { Callout, Empty, Loading } from "./Views";
 import { Stale, useReviewed } from "./JobDecision";
-import { JobNotifications, REACH_TEXT, lcFirst, outcomeText, skipReason } from "./ChannelParts";
-import type { AdoptedJob, ChannelSummary, HubJob, HubNote, LiveSession, LogTimeFormat, Machine, NoteLevel } from "../types";
-import { BellIcon, CheckIcon, CircleCheckIcon, CircleXIcon, TrashIcon, TriangleAlertIcon, ChevronRightIcon } from "./icons";
+import { JobNotifications } from "./ChannelParts";
+import type { AdoptedJob, HubJob, LogTimeFormat, Machine } from "../types";
+import { ChevronRightIcon } from "./icons";
 
 /** `undefined` is every machine; `null` is this Mac. */
 export type HostFilter = string | null | undefined;
@@ -78,7 +78,7 @@ export function HubCallout({ d, onChanged }: { d: HubData; onChanged: () => void
 }
 
 /** Hosts the filter covers, in machine order. */
-function hostsOf(d: HubData, filter: HostFilter): Machine[] {
+export function hostsOf(d: HubData, filter: HostFilter): Machine[] {
   const all = d.view?.machines ?? [];
   return filter === undefined ? all : all.filter((m) => m.name === filter);
 }
@@ -86,7 +86,7 @@ function hostsOf(d: HubData, filter: HostFilter): Machine[] {
 const troubled = (d: HubData, filter: HostFilter) => hostsOf(d, filter).filter((m) => m.name !== null && m.state !== "online" && m.state !== "mismatch");
 
 /** One callout per covered host that cannot be read now. Offline hosts go under the list instead. */
-function HostProblems({ d, filter, onOpenMachines }: { d: HubData; filter: HostFilter; onOpenMachines: () => void }) {
+export function HostProblems({ d, filter, onOpenMachines }: { d: HubData; filter: HostFilter; onOpenMachines: () => void }) {
   return (
     <>
       {troubled(d, filter)
@@ -103,7 +103,7 @@ function HostProblems({ d, filter, onOpenMachines }: { d: HubData; filter: HostF
   );
 }
 
-function OfflineLines({ d, filter }: { d: HubData; filter: HostFilter }) {
+export function OfflineLines({ d, filter }: { d: HubData; filter: HostFilter }) {
   return (
     <>
       {troubled(d, filter)
@@ -115,293 +115,6 @@ function OfflineLines({ d, filter }: { d: HubData; filter: HostFilter }) {
           return <p key={k} className="empty">{`${hostLabel(m.name)} is offline.${upTo}`}</p>;
         })}
     </>
-  );
-}
-
-// ---------------------------------------------------------------- Notifications
-
-export function Notifications({ d, filter, multi, onEmptyCli, onRefresh, onDropped, onChangeWhere, onOpenMachines }: {
-  d: HubData;
-  filter: HostFilter;
-  multi: boolean;
-  onEmptyCli: ReactNode;
-  onRefresh: () => void;
-  /** Deleted notifications leave the cache of their machine. */
-  onDropped: (key: string, ids: string[]) => void;
-  /** Opens Sources on a rule key of a machine. */
-  onChangeWhere: (rule: string, host: string | null) => void;
-  onOpenMachines: () => void;
-}) {
-  const hosts = hostsOf(d, filter);
-  const loaded = hosts.some((m) => d.notes[hostKey(m.name)]);
-  // Each note keeps the machine it came from: the line's own `host` is lydrad's hostname, not the name used here.
-  const from = new Map<HubNote, Machine>();
-  const notes = hosts
-    .flatMap((m) => (d.notes[hostKey(m.name)] ?? []).map((n) => (from.set(n, m), n)))
-    .sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0));
-  const unread = new Set(hosts.flatMap((m) => unreadOf(d, hostKey(m.name))));
-  const [marking, setMarking] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const markAll = async () => {
-    setMarking(true);
-    setErr(null);
-    try {
-      for (const m of hosts) {
-        const list = d.notes[hostKey(m.name)] ?? [];
-        if (list.length && unreadOf(d, hostKey(m.name)).length) await api.hubMarkRead(m.name, list[list.length - 1].id);
-      }
-    } catch (e) {
-      setErr(`Could not mark as read: ${e}`);
-    } finally {
-      setMarking(false);
-      onRefresh();
-    }
-  };
-  const readNotes = notes.filter((n) => !unread.has(n));
-  const [confirmClear, setConfirmClear] = useState(false);
-  const clearRead = async () => {
-    setMarking(true);
-    setErr(null);
-    try {
-      for (const m of hosts) {
-        const ids = readNotes.filter((n) => from.get(n) === m).map((n) => n.id);
-        // lydrad takes at most 2000 IDs a call.
-        for (let i = 0; i < ids.length; i += 2000) {
-          const part = ids.slice(i, i + 2000);
-          await api.hubDeleteNotes(m.name, part);
-          onDropped(hostKey(m.name), part);
-        }
-      }
-    } catch (e) {
-      setErr(`Could not delete: ${e}`);
-    } finally {
-      setMarking(false);
-      setConfirmClear(false);
-      onRefresh();
-    }
-  };
-  const live = hosts.some((m) => m.state === "online" || m.state === "mismatch");
-  // Only this Mac's notifications can open a path: a remote path means nothing here.
-  const localNotes = new Set(d.notes[hostKey(null)] ?? []);
-
-  if (!loaded && live)
-    return <Loading label="Loading notifications" />;
-
-  const days: [string, HubNote[]][] = [];
-  for (const n of notes) {
-    const day = dayText(n.ts);
-    if (days.length && days[days.length - 1][0] === day) days[days.length - 1][1].push(n);
-    else days.push([day, [n]]);
-  }
-  return (
-    <>
-      <HostProblems d={d} filter={filter} onOpenMachines={onOpenMachines} />
-      {notes.length === 0 ? (
-        loaded && (
-          <Empty title="Nothing yet">
-            <p className="dim">Scripts send notifications with <Code>lydra notify</Code>.</p>
-            {onEmptyCli}
-          </Empty>
-        )
-      ) : (
-        <>
-          <div className="toolbar">
-            <span>{unread.size ? `${badgeText(unread.size)} unread` : "All read"}</span>
-            <span className="toolbar-acts">
-              {confirmClear ? (
-                <>
-                  <span>Delete {readNotes.length} read?</span>
-                  <button type="button" className="btn danger" disabled={marking} onClick={() => void clearRead()}>Delete</button>
-                  <button type="button" className="btn" data-cancel="confirm" disabled={marking} onClick={() => setConfirmClear(false)}>Cancel</button>
-                </>
-              ) : (
-                <>
-                  <button type="button" className="btn" disabled={!readNotes.length || marking} onClick={() => setConfirmClear(true)}>Delete read</button>
-                  <button type="button" className="btn" disabled={!unread.size || marking} onClick={() => void markAll()}>Mark all read</button>
-                </>
-              )}
-            </span>
-          </div>
-          {err && <p className="error">{err}</p>}
-          {days.map(([day, list]) => (
-            <section key={day} aria-label={day}>
-              <h2 className="group-h">{day}</h2>
-              <ul className="a-list">
-                {list.map((n) => (
-                  <NoteRow key={`${hostKey(from.get(n)!.name)}/${n.id}`} n={n} m={from.get(n)!} chans={d.channels[hostKey(from.get(n)!.name)] ?? null} unread={unread.has(n)} multi={multi && filter === undefined} local={localNotes.has(n)} onRefresh={onRefresh} onDropped={onDropped} onChangeWhere={onChangeWhere} />
-                ))}
-              </ul>
-            </section>
-          ))}
-        </>
-      )}
-      <OfflineLines d={d} filter={filter} />
-    </>
-  );
-}
-
-// The day header already names the day: rows show the time only.
-const clock = (iso: string) => timeText(iso, new Date(iso));
-
-const LEVEL_ICON: Record<NoteLevel, () => ReactNode> = { error: CircleXIcon, success: CircleCheckIcon, warning: TriangleAlertIcon, info: BellIcon };
-
-function RunBoxes({ run }: { run: NonNullable<HubNote["run"]> }) {
-  return (
-    <div className="run-boxes">
-      <span className="run-label">Command</span>
-      <div className="run-box mono">{run.command}</div>
-      <span className="run-label">Output</span>
-      {run.output.length === 0 ? (
-        <p className="dim run-empty">The run printed nothing.</p>
-      ) : (
-        <div className="run-box mono">
-          {run.output.map((l, i) => <span key={i} className={l.err ? "hot-text" : undefined}>{l.text}</span>)}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Where a notice went, one row per channel: the outcome and why the channel was picked or skipped. */
-function DeliveredTo({ n, m, chans, onChangeWhere }: { n: HubNote; m: Machine; chans: ChannelSummary[] | null; onChangeWhere: (rule: string, host: string | null) => void }) {
-  const out = (v: string) => <span className={v === "ok" ? "ok" : v.startsWith("error:") ? "hot" : ""}>{outcomeText(v)}</span>;
-  // A notification from another machine: what this Mac's channels did, then that machine's own channels.
-  const sets = [...(n.relayed ? [{ by: n.relayed, chans: null, where: hostLabel(null) }] : []), { by: n, chans, where: n.relayed ? hostLabel(m.name) : null }];
-  const rows = sets.flatMap(({ by, chans, where }) =>
-    Object.entries(by.delivered).filter(([k]) => k !== "fallback").map(([k, v]) => {
-      const c = chans?.find((x) => x.name === k);
-      const why = v.startsWith("skipped:level") ? skipReason(v) : by.routed?.[k] === "on" ? "on for this source" : by.routed?.[k] === "default" ? (c ? lcFirst(REACH_TEXT[c.default]) : "default") : null;
-      return { id: `${where}/${k}`, name: chans && !c ? `${k} (removed)` : k, v, why, where };
-    }).concat(by.delivered.fallback ? [by.delivered.fallback].map((fb) => ({ id: `${where}/fallback`, name: fb.slice(0, fb.indexOf(":")), v: fb.slice(fb.indexOf(":") + 1), why: "fallback", where })) : []));
-  const rule = n.relayed?.rule ?? n.rule ?? n.source;
-  return (
-    <div className="sec">
-      <b>Delivered to</b>
-      {rows.length === 0 ? <p className="dim hint">History only. No channel got it.</p> : (
-        <ul className="a-list">
-          {rows.map((r) => (
-            <li key={r.id} className="a-item">
-              <div className="h-row"><div className="h-main">
-                <div className="h-title"><b>{r.name}</b></div>
-                <Sub parts={[out(r.v), r.why, r.where && `from ${r.where === "This Mac" ? "this Mac" : r.where}`]} />
-              </div></div>
-            </li>
-          ))}
-        </ul>
-      )}
-      {(n.relayed || (m.owner && m.state === "online")) && <button type="button" className="lnk" onClick={() => onChangeWhere(rule, n.relayed ? null : m.name)}>Change where {rule} goes <ChevronRightIcon /></button>}
-    </div>
-  );
-}
-
-function NoteRow({ n, m, chans, unread, multi, local, onRefresh, onDropped, onChangeWhere }: {
-  n: HubNote;
-  m: Machine;
-  /** The machine's channels, read once by the list; null when its token cannot read them. */
-  chans: ChannelSummary[] | null;
-  unread: boolean;
-  multi: boolean;
-  local: boolean;
-  onRefresh: () => void;
-  onDropped: (key: string, ids: string[]) => void;
-  onChangeWhere: (rule: string, host: string | null) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const failed = failedChannels(n);
-  const run = async (f: () => Promise<unknown>, what: string) => {
-    setBusy(true);
-    setErr(null);
-    try {
-      await f();
-    } catch (e) {
-      setErr(`Could not ${what}: ${e}`);
-    } finally {
-      setBusy(false);
-      onRefresh();
-    }
-  };
-  const markRead = () => run(() => api.hubMarkNoteRead(m.name, n.id), "mark as read");
-  const remove = () => run(async () => {
-    await api.hubDeleteNotes(m.name, [n.id]);
-    onDropped(hostKey(m.name), [n.id]);
-  }, "delete");
-  const toggle = () => {
-    // Opening a notification reads it.
-    if (!open && unread) void markRead();
-    setOpen(!open);
-  };
-  // A level from a newer hub falls back to info instead of breaking the list.
-  const level: NoteLevel = n.level && n.level in LEVEL_ICON ? n.level : "info";
-  const LevelIcon = LEVEL_ICON[level];
-  const acts = (
-    <>
-      {unread && (
-        <button type="button" className="icon-btn" aria-label="Mark as read" title="Mark as read" disabled={busy} onClick={() => void markRead()}><CheckIcon /></button>
-      )}
-      <button type="button" className="icon-btn" aria-label="Delete" title="Delete" disabled={busy} onClick={() => void remove()}><TrashIcon /></button>
-    </>
-  );
-  return (
-    <li className="a-item note" data-open={open || undefined} data-level={level} data-read={unread ? undefined : ""}>
-      <div className="h-row">
-        <button type="button" className="row-toggle" aria-expanded={open} onClick={toggle}>
-          <span className="h-main">
-            <span className={`h-title${unread ? "" : " read"}`}>
-              <span className="note-ico"><LevelIcon /></span>
-              <b>{n.run?.job || n.title}</b>
-              {level === "error" && <span className="note-tag">Failed</span>}
-              {unread && <span className="dot unread" aria-label="Unread" role="img" />}
-              <span className="t">{clock(n.ts)}</span>
-            </span>
-            {n.run ? (
-              <Sub parts={[
-                <span className="hot-text">{exitText(n.run.exit, true)}</span>,
-                `ran ${n.run.ranSecs} s`,
-                <span className="mono">{n.source}</span>,
-                multi && hostLabel(m.name),
-                !open && failed.length > 0 && <span className="warn">Not delivered to {failed.join(", ")}</span>,
-              ]} />
-            ) : n.message && <span className={`h-msg${open ? " all" : ""}`}>{n.message}</span>}
-            {!open && !n.run && (
-              <Sub parts={[
-                <span className="mono">{n.source}</span>,
-                multi && hostLabel(m.name),
-                n.details && "More inside",
-                failed.length > 0 && <span className="warn">Not delivered to {failed.join(", ")}</span>,
-              ]} />
-            )}
-          </span>
-          <span className="chev" aria-hidden="true"><ChevronRightIcon /></span>
-        </button>
-      </div>
-      {open && (
-        <div className="detail note-detail">
-          {n.run && <RunBoxes run={n.run} />}
-          {n.details && <div className="note-details">{n.details}</div>}
-          <dl className="kv">
-            <dt>Source</dt>
-            <dd className="mono">{n.source}</dd>
-            {n.addedBy && <OriginRows o={n.addedBy} createdBy="agent" />}
-            {multi && <><dt>Machine</dt><dd>{hostLabel(m.name)}</dd></>}
-            <dt>Sent</dt>
-            <dd>{timeText(n.ts)}</dd>
-            {n.open_path && <><dt>Path</dt><dd className="mono">{n.open_path}</dd></>}
-            <dd className="kv-acts">{acts}</dd>
-          </dl>
-          <DeliveredTo n={n} m={m} chans={chans} onChangeWhere={onChangeWhere} />
-          {hasClaims(n.addedBy) && <p className="dim note">{CLAIMS_NOTE}</p>}
-          {n.open_path && local && (
-            <div className="detail-actions">
-              <button type="button" className="btn" onClick={() => run(() => api.hubOpenPath(n.open_path!), "show in Finder")}>Show in Finder</button>
-            </div>
-          )}
-        </div>
-      )}
-      {err && <p className="error row-err">{err}</p>}
-      {!open && <div className="note-acts">{acts}</div>}
-    </li>
   );
 }
 
@@ -695,78 +408,6 @@ function AdoptedRow({ a, fmt, onRefresh }: { a: AdoptedJob; fmt: LogTimeFormat; 
           <p className="dim note">Read only. Lydra does not edit, load or remove this launchd job. A job that launchd keeps alive starts again after Stop.</p>
         </div>
       )}
-    </li>
-  );
-}
-
-// ---------------------------------------------------------------- Sessions
-
-function ago(startSecs: number): string {
-  const s = Math.max(0, Date.now() / 1000 - startSecs);
-  if (s < 3600) return `started ${Math.max(1, Math.floor(s / 60))} min ago`;
-  if (s < 86_400) return `started ${Math.floor(s / 3600)}h ago`;
-  return `started ${Math.floor(s / 86_400)} d ago`;
-}
-
-export function Sessions({ d, onRefresh }: { d: HubData; onRefresh: () => void }) {
-  if (d.sessions === null) return <Loading label="Loading sessions" />;
-  if (d.sessions === "unknown") return <Callout hot>Lydra could not read running processes, so it cannot list sessions.</Callout>;
-  if (d.sessions.length === 0)
-    return (
-      <Empty title="No sessions">
-        <p className="dim">No Claude Code sessions are running.</p>
-      </Empty>
-    );
-  return (
-    <>
-      <p className="empty">Claude Code sessions running on this Mac</p>
-      <ul className="a-list">
-        {d.sessions.map((s) => <SessionRow key={`${s.pid}/${s.start}`} s={s} onRefresh={onRefresh} />)}
-      </ul>
-    </>
-  );
-}
-
-function SessionRow({ s, onRefresh }: { s: LiveSession; onRefresh: () => void }) {
-  const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const title = s.title ?? "Untitled";
-  const stop = async () => {
-    setBusy(true);
-    setErr(null);
-    try {
-      await api.hubStopSession(s.pid, s.start);
-      setConfirm(false);
-    } catch (e) {
-      setErr(String(e));
-    }
-    setBusy(false);
-    onRefresh();
-  };
-  return (
-    <li className="a-item" data-open={confirm || undefined}>
-      <div className="h-row">
-        <div className="h-main">
-          <div className="h-title"><b className={s.title ? "" : "dim"}>{title}</b></div>
-          <Sub parts={[s.account ?? "unknown account", s.cwd && <span className="mono">{s.cwd}</span>, ago(s.start)]} />
-        </div>
-        {busy ? (
-          <button type="button" className="btn" disabled>Stopping…</button>
-        ) : confirm ? <span /> : (
-          <button type="button" className="btn danger" aria-label={`Stop ${title}`} onClick={() => setConfirm(true)}>Stop</button>
-        )}
-        {confirm && !busy && (
-          <div className="confirm">
-            <p>Stop “{title}”? Claude gets a stop signal. Work it has not saved may be lost.</p>
-            <div className="acts">
-              <button type="button" className="btn" data-cancel="confirm" onClick={() => setConfirm(false)}>Cancel</button>
-              <button type="button" className="btn danger" onClick={() => void stop()}>Stop session</button>
-            </div>
-          </div>
-        )}
-      </div>
-      {err && <p className="error row-err">{err}</p>}
     </li>
   );
 }

@@ -13,7 +13,11 @@ import { NeedsList, NeedsStates, pendingReads, type RowAct } from "./components/
 import { Callout, Empty, Failed, Loading } from "./components/Views";
 import { needsYou, type NeedsItem } from "./needsYou";
 import Settings from "./components/Settings";
-import { Jobs, HubCallout, startHub,Notifications, Sessions, type HostFilter } from "./components/HubViews";
+import { Jobs, HubCallout, HostProblems, OfflineLines, startHub, type HostFilter } from "./components/HubViews";
+import { HubReadError, NotesList, NotesStrip, NotesTools, NotesTop, useNotes, type Note } from "./components/Notifications";
+import { ARM_MS } from "./components/useSettled";
+import NoteDetails, { NoteHead } from "./components/NoteDetails";
+import Sessions, { useStops } from "./components/Sessions";
 import { AddChannel, ChannelDetail, Channels, NO_SEL, ownerHosts, SourcesPage, type ChanSel } from "./components/Channels";
 import { AddMachine, CliButtonsAlone, CommandLine, HubMenu, Launchd, Machines, PAGE_TITLES, type SetupPage } from "./components/HubSetup";
 import { shownName } from "./format";
@@ -57,7 +61,9 @@ type Nav = { place: Place; page: SetupPage | null; row?: string; chan?: ChanSel;
 function useSelection() {
   const [selected, setSelected] = useState<string | null>(null);
   const [chosen, setChosen] = useState(false);
-  return { selected, setSelected, chosen, setChosen };
+  /** The list's scroll offset, kept while its details or another place show. */
+  const scroll = useRef(0);
+  return { selected, setSelected, chosen, setChosen, scroll };
 }
 
 const RESTART_FAILED = "Could not restart to update.";
@@ -116,9 +122,17 @@ export default function App() {
   const [openErrors, setOpenErrors] = useState<Record<string, string>>({});
   /** The account shown beside the list. Set once from "use next"; a later poll never moves it. */
   const accounts = useSelection();
-  const { selected, setSelected, chosen, setChosen } = accounts;
+  const { selected, setSelected, setChosen } = accounts;
   /** The Needs You item beside its list, by item ID. */
   const needs = useSelection();
+  /** The notification beside its list, by `hostKey/id`. */
+  const notes = useSelection();
+  /** The places with a list beside details. `own`: the open item keeps the focus with its details. */
+  const lists: Partial<Record<Place, { sel: ReturnType<typeof useSelection>; rowId: (id: string) => string; own?: boolean }>> = {
+    accounts: { sel: accounts, rowId: (id) => id },
+    needs: { sel: needs, rowId: (id) => `needs/${id}`, own: true },
+    notifications: { sel: notes, rowId: (id) => `note/${id}`, own: true },
+  };
   /** The owner's actions on Needs You items, by item ID. The details and the rows read them. */
   const [decs, setDecs] = useState<Record<string, Entry>>({});
   const [restartingAll, setRestartingAll] = useState(false);
@@ -479,6 +493,7 @@ export default function App() {
   const { data: hub, refresh: refreshHub, readHost, forget, drop } = useHub(hubOn);
   const machines = hub.view?.machines ?? [];
   const multi = machines.length > 1;
+  const say = useCallback((text: string) => setMoved({ text }), [setMoved]);
   const unread = machines.flatMap((m) => unreadOf(hub, hostKey(m.name)));
   const items = hubOn ? needsYou({ status: payload, view: hub.view, jobs: hub.jobs, channels: hub.channels }) : [];
   const marks: Marks = {
@@ -505,10 +520,36 @@ export default function App() {
     setChosen(false);
   }, [account, startId]);
   const narrow = layout === "narrow";
+  const onNotes = place === "notifications" && !page;
   /** The list beside details on screen, and its row selectors. */
-  const list = onNeeds ? needs : accounts;
-  const row = (id: string) => rowSelector(onNeeds ? `needs/${id}` : id);
-  const detailsOpen = narrow && (onNeeds ? needs.chosen : onAccounts && (chosen || adding));
+  const shownList = page ? undefined : lists[place];
+  const list = (shownList ?? lists.accounts!).sel;
+  const row = (id: string) => rowSelector((shownList ?? lists.accounts!).rowId(id));
+  const detailsOpen = narrow && !!shownList && (shownList.sel.chosen || (onAccounts && adding));
+
+  /** The note whose details are on screen. */
+  const openNote = onNotes && (!narrow || notes.chosen) ? notes.selected : null;
+  const noteBox = useNotes({ d: hub, host: filter, selected: notes.selected, open: openNote, onPlace: onNotes, acts, onDropped: drop, refresh: () => void refreshHub(), say });
+  const stops = useStops(hub, place === "sessions", () => void refreshHub(), say);
+  const note = onNotes ? noteBox.all.find((x) => x.key === notes.selected) : undefined;
+  const notesBefore = useRef<string[]>([]);
+  // Deleted elsewhere, or gone with its machine: nothing stands in for it, as opening would mark it read.
+  useLayoutEffect(() => {
+    const keys = noteBox.shown.map((x) => x.key);
+    const at = notes.selected ? notesBefore.current.indexOf(notes.selected) : -1;
+    notesBefore.current = keys;
+    if (!notes.selected || !hub.view || noteBox.all.some((x) => x.key === notes.selected)) return;
+    // Its own delete here says so itself.
+    if (onNotes && !noteBox.clearing && !noteBox.deleting.has(notes.selected) && machines.some((m) => notes.selected!.startsWith(`${hostKey(m.name)}/`))) {
+      const next = keys[Math.max(0, Math.min(at, keys.length - 1))];
+      const inside = focused.current?.inDetails && !focused.current.el.isConnected;
+      if (inside) focused.current = null;
+      setMoved({ text: "This notification was deleted.", focus: inside ? (next ? rowSelector(`note/${next}`) : ".empty-state .title") : undefined });
+      if (inside) rowLeftAt.current = performance.now();
+    }
+    notes.setSelected(null);
+    notes.setChosen(false);
+  });
 
   const item = items.find((i) => i.id === needs.selected);
   const detailsShown = onNeeds && (!narrow || needs.chosen);
@@ -634,8 +675,8 @@ export default function App() {
   }, [rerunning, until, readHost]);
 
   /** What a finished action finds on screen. */
-  const view = useRef({ selected, adding, onAccounts: false });
-  view.current = { selected, adding, onAccounts: onAccounts && !page };
+  const view = useRef({ selected, adding, onAccounts: false, onNotes: false, note: null as string | null });
+  view.current = { selected, adding, onAccounts: onAccounts && !page, onNotes, note: notes.selected };
 
   const chan = here.chan ?? NO_SEL;
   // The tray listener keeps the first render's `go`.
@@ -666,14 +707,20 @@ export default function App() {
     const cancel = document.querySelector<HTMLElement>('.pane-details [data-cancel="form"]:not(:disabled)');
     if (cancel) pressCancel(cancel);
   };
-  const listScroll = useRef(0);
   const scroller = () => document.querySelector<HTMLElement>(".list-scroll");
-  const saveScroll = () => {
-    if (narrow && !detailsOpen) listScroll.current = scroller()?.scrollTop ?? 0;
-  };
+  const listNow = useRef(shownList);
+  listNow.current = shownList;
+  useEffect(() => {
+    const keep = (e: Event) => {
+      const el = e.target as Element;
+      // A hidden list has no offset of its own.
+      if (listNow.current && el === scroller() && el.clientHeight) listNow.current.sel.scroll.current = el.scrollTop;
+    };
+    document.addEventListener("scroll", keep, true);
+    return () => document.removeEventListener("scroll", keep, true);
+  }, []);
   const show = (id: string, focus: boolean) => {
     const to = () => {
-      saveScroll();
       setAdding(false);
       list.setSelected(id);
       list.setChosen(true);
@@ -687,7 +734,6 @@ export default function App() {
   const startAdd = () => {
     if (adding) return;
     leave(() => {
-      saveScroll();
       addForm.current++;
       added.current = null;
       setAdding(true);
@@ -704,8 +750,8 @@ export default function App() {
     });
   useLayoutEffect(() => {
     const el = scroller();
-    if (!detailsOpen && el && listScroll.current) el.scrollTop = listScroll.current;
-  }, [detailsOpen]);
+    if (!detailsOpen && el && shownList) el.scrollTop = list.scroll.current;
+  }, [detailsOpen, place, page]);
   // Folding can hide the focused element: the Back button or the selected row takes over.
   // The last focused element, not the active one: the fold has already hidden it and dropped its focus.
   useLayoutEffect(() => {
@@ -744,24 +790,32 @@ export default function App() {
     const id = to.slice("needs/".length);
     go({ place: "needs", page: null }, () => {
       if (!items.some((i) => i.id === id)) return;
-      needs.setSelected(id);
-      needs.setChosen(true);
-      setMoved({ focus: narrow ? ".pane-details .pane-scroll" : rowSelector(`needs/${id}`) });
+      showNeed(id);
     });
   };
   const replace = (next: Nav) => setHistory((h) => ({ list: h.list.map((n, i) => (i === h.at ? next : n)), at: h.at }));
+  /** What Back or Forward focuses once its page is on screen. */
+  const returnTo = useRef<string | null>(null);
   const step = (by: number) => {
     const to = history.list[history.at + by];
     if (!to) return;
+    // So the step the other way returns to it.
+    const leaving = document.activeElement?.closest<HTMLElement>("[data-row-id]")?.dataset.rowId
+      ?? (shownList?.sel.selected ? shownList.rowId(shownList.sel.selected) : undefined);
     leave(() => {
       // Clamped here: several steps can land before one render.
-      setHistory((h) => ({ ...h, at: Math.max(0, Math.min(h.list.length - 1, h.at + by)) }));
+      setHistory((h) => ({
+        list: h.list.map((n, i) => (i === h.at ? { ...n, row: leaving ?? n.row } : n)),
+        at: Math.max(0, Math.min(h.list.length - 1, h.at + by)),
+      }));
       // In one column an open item's row is hidden behind its details.
-      if (to.row) focusWhenThere(to.place === "needs" && narrow && needs.chosen ? ".pane-details .pane-scroll" : rowSelector(to.row));
+      const own = lists[to.place];
+      // Looked for after the render: the page that leaves has a details pane too.
+      if (to.row) returnTo.current = own && !to.page && narrow && own.sel.chosen ? ".pane-details .pane-scroll" : rowSelector(to.row);
     });
   };
   const goPlace = (p: Place) => go({ place: p, page: null });
-  const goPage = (p: Place, sub: SetupPage, sel?: ChanSel) => go({ place: p, page: sub, chan: sel });
+  const goPage = (p: Place, sub: SetupPage, sel?: ChanSel, from?: string) => go({ place: p, page: sub, chan: sel }, undefined, from);
 
   // Back goes to where a cross link came from, else to the place's list.
   const previous = history.list[history.at - 1];
@@ -777,12 +831,12 @@ export default function App() {
   const titleOf = (n: Nav) => (n.page === "channel" && n.chan?.name ? n.chan.name : n.page ? PAGE_TITLES[n.page] : placeLabel(n.place));
 
   // Focus never stays on the page body after a move, a resize or a row that left.
-  const focused = useRef<{ el: Element; list: Element | null; at: number } | null>(null);
+  const focused = useRef<{ el: Element; list: Element | null; at: number; inDetails: boolean } | null>(null);
   useEffect(() => {
     const keep = (e: Event) => {
       const el = e.target as Element;
       const list = el.closest("ul, [role=grid]");
-      focused.current = { el, list, at: list ? Array.from(list.querySelectorAll("[data-row]")).indexOf(el) : -1 };
+      focused.current = { el, list, at: list ? Array.from(list.querySelectorAll("[data-row]")).indexOf(el) : -1, inDetails: !!el.closest(".pane-details, .bar-details") };
     };
     // A click on empty space drops focus on purpose.
     const drop = (e: Event) => {
@@ -810,6 +864,8 @@ export default function App() {
   const shownAt = `${place}/${page}`;
   const lastAt = useRef(shownAt);
   const restore = useRef((_navigated: boolean) => {});
+  /** When the focus last moved to another row because its own left, by a delete here or elsewhere. */
+  const rowLeftAt = useRef(-Infinity);
   restore.current = (navigated: boolean) => {
     if (navigated && document.activeElement?.closest(".side")) {
       document.querySelector<HTMLElement>(".side [aria-current]")?.focus();
@@ -821,7 +877,8 @@ export default function App() {
     focused.current = null;
     let next: HTMLElement | null | undefined;
     // The open item's row left: focus stays with its details, a neighbor row would take the selection.
-    if (!navigated && detailsShown && was?.el.getAttribute("data-row-id") === `needs/${needs.selected}`) {
+    const own = shownList?.own && (!narrow || shownList.sel.chosen) ? shownList : undefined;
+    if (!navigated && own?.sel.selected && was?.el.getAttribute("data-row-id") === own.rowId(own.sel.selected)) {
       next = document.querySelector<HTMLElement>(".pane-details .pane-scroll");
     }
     if (!next && !navigated && was && was.at >= 0) {
@@ -830,12 +887,24 @@ export default function App() {
       const id = was.el.getAttribute("data-row-id");
       next = (id ? document.querySelector<HTMLElement>(rowSelector(id)) : null)
         ?? rows?.[Math.min(was.at, rows.length - 1)] ?? document.querySelector<HTMLElement>("#panel .empty-state .title");
+      rowLeftAt.current = performance.now();
+    }
+    if (!next && !navigated && was) {
+      const pane = document.querySelector<HTMLElement>(".pane-details .pane-scroll");
+      // The control left, the details it was in did not.
+      if (was.inDetails && pane?.clientHeight) next = pane;
+      // A dismissed message under the list.
+      else if (was.el.closest(".footer")) next = document.querySelector<HTMLElement>('.list-scroll [data-row]:not([tabindex="-1"])');
     }
     (next ?? heading())?.focus();
   };
   useLayoutEffect(() => {
     const navigated = lastAt.current !== shownAt;
     lastAt.current = shownAt;
+    if (returnTo.current) {
+      focusWhenThere(returnTo.current);
+      returnTo.current = null;
+    }
     restore.current(navigated);
   });
 
@@ -854,9 +923,51 @@ export default function App() {
       setChosen(i.type === "signin");
       if (i.type !== "signin") return;
       setSelected(i.name);
-      // In one column the row is hidden behind the details.
-      focusWhenThere(narrow ? ".pane-details .pane-scroll" : rowSelector(i.name));
+      // In one column the row is hidden behind the details. After the render: the page that leaves has a details pane too.
+      setMoved({ focus: narrow ? ".pane-details .pane-scroll" : rowSelector(i.name) });
     }, from);
+  };
+
+  const showNeed = (id: string) => {
+    needs.setSelected(id);
+    needs.setChosen(true);
+    setMoved({ focus: narrow ? ".pane-details .pane-scroll" : rowSelector(`needs/${id}`) });
+  };
+  /** An approval notice leads to its item. Its message names the job (hub/src/api.rs). */
+  const waitingFor = (x: Note) => items.find((i) => (i.type === "approval" || i.type === "change") && i.host === x.m.name && x.n.message.includes(` ${i.name}. Open Jobs`));
+  const review = (x: Note, id: string) => go({ place: "needs", page: null, link: true }, () => showNeed(id), `note/${x.key}`);
+  const showJob = (x: Note, host: string | null, name: string) =>
+    go({ place: "jobs", page: null, link: true }, () => {
+      setFilter((f) => (f === undefined || f === host ? f : undefined));
+      focusWhenThere(rowSelector(`job/${hostKey(host)}/${name}`));
+    }, `note/${x.key}`);
+  const showAccount = (id: string, from: string) =>
+    go({ place: "accounts", page: null, link: true }, () => {
+      setSelected(id);
+      setChosen(true);
+      focusWhenThere(narrow ? ".pane-details .pane-scroll" : rowSelector(id));
+    }, from);
+  /** ⌘⌫. A held key, or a press just after the focused row left, was meant for the row before. */
+  const deleteKey = (x: Note, repeat: boolean) => {
+    if (!noteBox.asking && !repeat && performance.now() - rowLeftAt.current >= ARM_MS) void deleteNote(x);
+  };
+  /** Focus goes to the next row, else the previous one. It is not opened, which would mark it read. */
+  const deleteNote = async (x: Note) => {
+    const keys = noteBox.shown.map((y) => y.key);
+    const at = keys.indexOf(x.key);
+    const next = keys[at + 1] ?? keys[at - 1];
+    const start = acts.current;
+    if (!(await noteBox.remove(x))) return;
+    const wasOpen = view.current.note === x.key;
+    if (wasOpen) {
+      notes.setSelected(null);
+      notes.setChosen(false);
+    }
+    // A second ⌘⌫ during a slow delete counts as an act, yet the focus still sits on the row that goes.
+    const onIt = document.activeElement?.getAttribute("data-row-id") === `note/${x.key}`;
+    const stayed = (acts.current === start || onIt) && view.current.onNotes;
+    if (stayed) rowLeftAt.current = performance.now();
+    setMoved({ text: "Notification deleted.", focus: stayed ? (next ? rowSelector(`note/${next}`) : ".empty-state .title") : undefined });
   };
 
   /** An owner's action on an item. Its entry keeps what runs and why it failed, whatever is selected meanwhile. */
@@ -932,7 +1043,10 @@ export default function App() {
       const k = onAccounts && !document.activeElement?.closest("input, textarea, select") ? e.key.toLowerCase() : "";
       const asking = !!panel && !!open(panel, "confirm");
       if (n) goPlace(n[0]);
+      else if (e.key === "f" && onNotes) document.querySelector<HTMLElement>(".note-filter")?.focus();
       else if (e.key === ",") goPlace("settings");
+      // The open note, from its details. A row handles its own.
+      else if (e.key === "Backspace" && e.metaKey && note && document.activeElement?.closest(".pane-details, .bar-details") && !document.activeElement.closest("input, textarea, select")) deleteKey(note, e.repeat);
       else if (e.key === "[") step(-1);
       else if (e.key === "]") step(1);
       else if (k === "r") refreshAll();
@@ -954,7 +1068,7 @@ export default function App() {
     if (cancel) pressCancel(cancel);
     else if (detailsOpen && !backTo) toList();
     else if (backTo) back();
-    else if ((onAccounts || onNeeds) && list.selected && document.activeElement?.closest(".pane-details")) document.querySelector<HTMLElement>(row(list.selected))?.focus();
+    else if (shownList && list.selected && document.activeElement?.closest(".pane-details, .bar-details")) document.querySelector<HTMLElement>(row(list.selected))?.focus();
     else return;
     e.preventDefault();
   };
@@ -992,7 +1106,7 @@ export default function App() {
     if (payload?.sync?.ok) setSyncError(null);
   }, [payload?.sync?.atMs, payload?.sync?.ok]);
 
-  const machineFilter = multi && (place === "notifications" || place === "jobs") && (
+  const machineFilter = multi && place === "jobs" && (
     <select className="host-pick" aria-label="Machine" title={filter === undefined ? undefined : hostLabel(filter)} value={filter === undefined ? "*" : hostKey(filter)}
       onChange={(e) => setFilter(e.target.value === "*" ? undefined : e.target.value === "." ? null : e.target.value)}>
       <option value="*">All machines</option>
@@ -1032,8 +1146,13 @@ export default function App() {
   const settling = gone && !lost && !!decs[needs.selected!] && decs[needs.selected!].state !== "failed";
   // Nothing left and nothing to wait for: the empty state takes the whole width.
   const needsPanes = onNeeds && (items.length > 0 || !!lost);
-  const panes = accountsPanes || needsPanes;
-  const backName = detailsOpen && editing && account ? shownName(account) : backTo ? titleOf(backTo) : placeLabel(onNeeds ? "needs" : "accounts");
+  // The empty state takes the whole width: every machine answered and none has a notification.
+  const noteStrip = <NotesStrip box={noteBox} open={openNote} />;
+  const noNotes = !!hub.view && noteBox.all.length === 0 && Object.keys(hub.noteErrors).length === 0
+    && machines.every((m) => (m.state !== "online" && m.state !== "mismatch") || !!hub.notes[hostKey(m.name)]);
+  const notesPanes = onNotes && !noNotes;
+  const panes = accountsPanes || needsPanes || notesPanes;
+  const backName = detailsOpen && editing && account ? shownName(account) : backTo ? titleOf(backTo) : placeLabel(shownList ? place : "accounts");
   const syncFailed = syncError ?? (payload?.syncActive && payload.sync && !payload.sync.ok ? payload.syncLine : null);
   // In one column the toolbar's Back does this.
   const formBack = (adding || editing) && !narrow && (
@@ -1041,9 +1160,10 @@ export default function App() {
       <BackIcon />
     </button>
   );
-  const head = onNeeds ? item && <h2 id="pane-title" className="need-head">{headOf(item)}</h2>
+  const head = onNotes ? note && <NoteHead x={note} box={noteBox} onDelete={(x) => void deleteNote(x)} />
+    : onNeeds ? item && <h2 id="pane-title" className="need-head">{headOf(item)}</h2>
     : adding ? <>{formBack}<h2 id="pane-title">Add account</h2></> : account && <>{formBack}<AccountHead a={account} /></>;
-  const notes = (
+  const warnings = (
     <>
       {/* Beside the details it goes to the footer, where it moves no row. The restart button stays for a retry. */}
       {restartFailed && !accountsPanes && <Failed retry={restartNow}>{RESTART_FAILED}</Failed>}
@@ -1079,7 +1199,7 @@ export default function App() {
         label={adding || !account ? undefined : `${shownName(account)} details`}
         list={
           <>
-            {notes}
+            {warnings}
             {accountNotes}
             {payload ? (
               <AccountList p={payload} selected={adding ? null : selected} opening={opening} removing={removing} openErrors={openErrors} onSelect={select} onShow={show} onOpen={onOpen}
@@ -1144,7 +1264,7 @@ export default function App() {
         <>
           <NeedsList items={items} d={hub} failures={failures} selected={needs.selected} actOf={actOf} onSelect={select} onShow={show} />
           {needsStates()}
-          {notes}
+          {warnings}
         </>
       }
       details={
@@ -1175,6 +1295,37 @@ export default function App() {
     />
   );
 
+  const notesView = () => (
+    <TwoPane
+      open={detailsOpen}
+      label={note ? "Notification details" : undefined}
+      top={<NotesTop box={noteBox} host={filter} onHost={setFilter} />}
+      list={
+        <>
+          {warnings}
+          <HubCallout d={hub} onChanged={() => void refreshHub()} />
+          <NotesList box={noteBox} d={hub} host={filter} selected={notes.selected} onSelect={select} onShow={show} onDelete={deleteKey}
+            onHost={setFilter} onRetry={() => void refreshHub()} onOpenMachines={() => goPlace("machines")} />
+        </>
+      }
+      foot={noteStrip}
+      details={
+        <>
+          {/* In one column the list's strip is hidden with the list. */}
+          {detailsOpen && noteStrip}
+          {layout !== "wide" && head && <div className="pane-head">{head}</div>}
+          {note && (!narrow || notes.chosen) ? (
+            <NoteDetails key={note.key} x={note} d={hub} box={noteBox} onJob={(host, name) => showJob(note, host, name)}
+              onReview={waitingFor(note) ? () => review(note, waitingFor(note)!.id) : null}
+              onChangeWhere={(source, host) => goPage("channels", "sources", { ...NO_SEL, host, filter: source }, `note/${note.key}`)} />
+          ) : (
+            <div className="empty-state"><p className="dim">Select a notification</p></div>
+          )}
+        </>
+      }
+    />
+  );
+
   const content = () => {
     // A save or a remove can end after the user has gone elsewhere: it moves only a page still shown.
     if (page === "add-machine") return <AddMachine names={machines.flatMap((m) => (m.name ? [m.name] : []))} onDone={() => { if (stillHere()) back(); void refreshHub(); }} />;
@@ -1189,9 +1340,14 @@ export default function App() {
       case "notifications":
         return (
           <>
-            {filterRow}
             <HubCallout d={hub} onChanged={() => void refreshHub()} />
-            <Notifications d={hub} filter={filter} multi={multi} onRefresh={() => void refreshHub()} onDropped={drop} onEmptyCli={<CliButtonsAlone />} onChangeWhere={(source, host) => goPage("channels", "sources", { ...NO_SEL, host, filter: source })} onOpenMachines={() => goPlace("machines")} />
+            <HubReadError d={hub} onRetry={() => void refreshHub()} />
+            <HostProblems d={hub} filter={undefined} onOpenMachines={() => goPlace("machines")} />
+            <Empty title="Nothing yet">
+              <p className="dim">Scripts and agents send notifications here.</p>
+              <CliButtonsAlone />
+            </Empty>
+            <OfflineLines d={hub} filter={undefined} />
           </>
         );
       case "jobs":
@@ -1203,7 +1359,7 @@ export default function App() {
           </>
         );
       case "sessions":
-        return <Sessions d={hub} onRefresh={() => void refreshHub()} />;
+        return <Sessions d={hub} box={stops} accounts={payload?.accounts ?? []} onAccount={showAccount} onRetry={() => void refreshHub()} />;
       case "channels": {
         // The kept machine may have gone offline or been removed since.
         const sel = ownerHosts(hub).some((m) => m.name === chan.host) ? chan : { ...chan, host: undefined };
@@ -1299,6 +1455,7 @@ export default function App() {
               <PlusIcon />
             </button>
           )}
+          {notesPanes && !detailsOpen && <NotesTools box={noteBox} wide={sidebar} machines={machines} host={filter} onHost={setFilter} />}
           {onAccounts && !detailsOpen && <AccountsMenu onRefresh={refreshAll} onRestartAll={hubOn ? onAskRestart : undefined} restarting={restartingAll} />}
           {!hubOn && onAccounts && !detailsOpen && (
             <button type="button" className="icon-btn" aria-label="Settings" title="Settings" onClick={() => goPlace("settings")}>
@@ -1308,11 +1465,11 @@ export default function App() {
         </PaneBar>
         <main className={`content${panes ? " flush" : ""}`} id="panel" key={page === "channel" ? `${shownAt}/${chan.name}` : shownAt}>
           {panes ? (
-            needsPanes ? needsView() : accountPanes()
+            notesPanes ? notesView() : needsPanes ? needsView() : accountPanes()
           ) : (
             <div className="column">
               {page && layout === "narrow" && <p className="page-title" aria-hidden="true">{titleOf({ place, page, chan })}</p>}
-              {notes}
+              {warnings}
               {content()}
             </div>
           )}

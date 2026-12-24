@@ -39,6 +39,9 @@ export function cmdText(cmd: string[], plain = PLAIN_ARG): string {
 /** What an agent reported, as it is unless characters would hide or reorder it. */
 export const claimText = (v: string) => (v.search(UNSEEN) < 0 ? v : cmdText([v]));
 
+/** The two overrides that disguise a name ("Invoice exe.jpg"), as text. Other marks stay: Persian needs them. */
+export const showOverrides = (v: string) => v.replace(/[\u202d\u202e]/g, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
+
 /** A variable name as shown for a decision: quoted unless it is a plain name, so one never reads like two. */
 export const envName = (k: string) => cmdText([k], /^\w+$/);
 

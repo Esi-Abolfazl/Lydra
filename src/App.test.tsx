@@ -23,6 +23,10 @@ vi.mock("./api", () => ({
   quitApp: vi.fn().mockResolvedValue(undefined),
   CHANNELS_CHANGED: "lydra:channels-changed",
   hubEditJob: vi.fn(async () => null),
+  hubMachines: vi.fn().mockRejectedValue("No hub in this test."),
+  hubHistory: vi.fn(async () => []),
+  hubJobs: vi.fn(async () => []),
+  hubDeleteNotes: vi.fn(async () => ({ removed: 1 })),
 }));
 vi.mock("./update", async () => ({
   checkForUpdate: vi.fn().mockResolvedValue(null),
@@ -494,5 +498,30 @@ describe("App", () => {
     mocked(api.getSettings).mockResolvedValue({ ...SETTINGS, warning: "The settings file is not valid. Lydra started with defaults." });
     render(<App />);
     expect(await screen.findByText(/The settings file is not valid/)).toBeInTheDocument();
+  });
+
+  it("two fast ⌘⌫ presses and a held key delete one note", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const note = (i: number) => ({
+      id: `20261224T10000${i}Z-000000`, ts: `2026-12-24T10:00:0${i}Z`, source: "a.b", title: `Note ${i}`, message: "", level: null, delivered: {},
+    });
+    mocked(api.hubMachines).mockResolvedValue({ daemon: "enabled", lastRead: {}, machines: [{ name: null, url: null, fingerprint: null, state: "online" }] });
+    mocked(api.hubHistory).mockResolvedValue([note(1), note(2), note(3)]);
+    render(<App />);
+    await account("Work");
+    fireEvent.keyDown(window, { key: "3", metaKey: true });
+    const press = async (repeat = false) => {
+      fireEvent.keyDown(document.activeElement!, { key: "Backspace", metaKey: true, repeat });
+      await flush();
+    };
+    (await screen.findByRole("button", { name: /Note 3/ })).focus();
+    await press();
+    // The focus moved to the next note, which the second press was not meant for.
+    expect(document.activeElement).toHaveTextContent("Note 2");
+    await press();
+    vi.advanceTimersByTime(700);
+    await press(true);
+    expect(api.hubDeleteNotes).toHaveBeenCalledExactlyOnceWith(null, [note(3).id]);
+    mocked(api.hubMachines).mockRejectedValue("No hub in this test.");
   });
 });

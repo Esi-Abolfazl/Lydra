@@ -29,7 +29,7 @@ export function fmtSpan(ms: number): string {
 }
 
 /** An age, the one place it is formatted: "just now", "5 min ago", "3 h ago", "2 d ago". */
-function ageText(atMs: number, nowMs: number): string {
+export function ageText(atMs: number, nowMs: number): string {
   const s = Math.max(0, Math.floor((nowMs - atMs) / 1000));
   if (s < 60) return "just now";
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
@@ -37,7 +37,15 @@ function ageText(atMs: number, nowMs: number): string {
   return `${Math.floor(s / 86400)} d ago`;
 }
 
-export const updatedText = (atMs: number, nowMs: number) => `Updated ${ageText(atMs, nowMs)}`;
+/** How long a run took: "86 s", "4 min", "1 h 29 min". */
+export function ranText(secs: number): string {
+  if (secs <= 90) return `${secs} s`;
+  const m = Math.round(secs / 60);
+  if (m <= 90) return `${m} min`;
+  return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+}
+
+export const updatedText =(atMs: number, nowMs: number) => `Updated ${ageText(atMs, nowMs)}`;
 
 /** A reading older than this shows its age on the collapsed row too. Fresher ones show it only in the details. */
 export const OLD_READING_MS = 3_600_000;

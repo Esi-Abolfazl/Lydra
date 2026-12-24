@@ -1,17 +1,21 @@
 // The window's hub state: machines, then each reachable host's notifications and jobs, polled like the accounts.
-// Notifications are fetched after the newest ID already held, so a poll moves only new lines.
+// Notifications are fetched after the newest ID already held, so a poll moves only new lines. Every 5 minutes the
+// whole history is read again, which catches what was deleted elsewhere or stored out of ID order.
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import { hostKey } from "./hub";
 import type { AdoptedJob, ChannelSummary, HubJob, HubNote, LiveSession, MachinesView } from "./types";
 
 const REFRESH_MS = 30_000;
+const FULL_READ_MS = 5 * 60_000;
 
 export interface HubData {
   view: MachinesView | null;
   error: string | null;
   /** Per host key; missing until the first read. Kept when a host goes offline. */
   notes: Record<string, HubNote[]>;
+  /** Why the last history read of a host failed. */
+  noteErrors: Record<string, string>;
   /** The copies this Mac sent through its channels for other machines. `notes` holds the originals only. */
   copies: HubNote[];
   /** Kept from the last good read; missing means "not read", never "no jobs". */
@@ -27,7 +31,7 @@ export interface HubData {
   sessions: LiveSession[] | "unknown" | null;
 }
 
-const EMPTY: HubData = { view: null, error: null, notes: {}, copies: [], jobs: {}, jobErrors: {}, channels: {}, channelErrors: {}, seen: {}, adopted: null, sessions: null };
+const EMPTY: HubData = { view: null, error: null, notes: {}, noteErrors: {}, copies: [], jobs: {}, jobErrors: {}, channels: {}, channelErrors: {}, seen: {}, adopted: null, sessions: null };
 
 /** Lists each relayed notification once: on its own machine, with what this Mac's channels did. */
 function split(raw: Record<string, HubNote[]>): Pick<HubData, "notes" | "copies"> {
@@ -57,6 +61,10 @@ const without = <T,>(o: Record<string, T>, key: string): Record<string, T> => {
 export function useHub(enabled: boolean) {
   const [d, setD] = useState<HubData>(EMPTY);
   const notesRef = useRef<Record<string, HubNote[]>>({});
+  /** When each host's whole history was last asked for. */
+  const fullAt = useRef<Record<string, number>>({});
+  /** IDs deleted here: a read that started before a delete must not put them back. */
+  const dropped = useRef<Record<string, Set<string>>>({});
   // One per source, so a sleeping machine holds back only its own reads. The value is the one read asked for meanwhile.
   const busy = useRef(new Map<string, { f: () => Promise<void>; done: Promise<void>; end: () => void } | null>());
   // Raised by `forget`: a read that started before it must not put the machine's rows back.
@@ -91,13 +99,19 @@ export function useHub(enabled: boolean) {
       const g = gen.current[k];
       const gone = () => gen.current[k] !== g;
       const have = notesRef.current[k];
-      const after = have?.length ? have[have.length - 1].id : null;
+      const after = have?.length && Date.now() - (fullAt.current[k] ?? 0) < FULL_READ_MS ? have[have.length - 1].id : null;
+      if (after === null) fullAt.current[k] = Date.now();
       const notes = async () => {
-        const add = await api.hubHistory(host, after);
-        // Added to the list as it is now: a delete during the read must hold.
-        if (gone()) return;
-        notesRef.current = { ...notesRef.current, [k]: [...(notesRef.current[k] ?? []), ...add] };
-        setD((o) => ({ ...o, ...split(notesRef.current) }));
+        try {
+          const add = await api.hubHistory(host, after);
+          if (gone()) return;
+          // A whole read replaces the list; a newer one is added to the list as it is now.
+          const next = [...(after === null ? [] : notesRef.current[k] ?? []), ...add];
+          notesRef.current = { ...notesRef.current, [k]: next.filter((n) => !dropped.current[k]?.has(n.id)) };
+          setD((o) => ({ ...o, ...split(notesRef.current), noteErrors: without(o.noteErrors, k) }));
+        } catch (e) {
+          if (!gone()) setD((o) => ({ ...o, noteErrors: { ...o.noteErrors, [k]: String(e) } }));
+        }
       };
       const jobs = async () => {
         try {
@@ -183,6 +197,8 @@ export function useHub(enabled: boolean) {
   /** A removed machine's cached rows go with it. */
   const forget = useCallback((key: string) => {
     notesRef.current = without(notesRef.current, key);
+    delete fullAt.current[key];
+    delete dropped.current[key];
     gen.current[key] = (gen.current[key] ?? 0) + 1;
     removals.current++;
     for (const k of [`host:${key}`, `channels:${key}`]) {
@@ -191,12 +207,13 @@ export function useHub(enabled: boolean) {
       next.end();
       busy.current.set(k, null);
     }
-    setD((o) => ({ ...o, view: o.view && { ...o.view, machines: o.view.machines.filter((m) => hostKey(m.name) !== key) }, ...split(notesRef.current), jobs: without(o.jobs, key), jobErrors: without(o.jobErrors, key), channels: without(o.channels, key), channelErrors: without(o.channelErrors, key) }));
+    setD((o) => ({ ...o, view: o.view && { ...o.view, machines: o.view.machines.filter((m) => hostKey(m.name) !== key) }, ...split(notesRef.current), noteErrors: without(o.noteErrors, key), jobs: without(o.jobs, key), jobErrors: without(o.jobErrors, key), channels: without(o.channels, key), channelErrors: without(o.channelErrors, key) }));
   }, []);
 
-  /** Deleted notifications leave the cache: history reads only fetch IDs after the newest one held. */
+  /** Deleted notifications leave the cache: most history reads only fetch IDs after the newest one held. */
   const drop = useCallback((key: string, ids: string[]) => {
-    const gone = new Set(ids);
+    const gone = (dropped.current[key] ??= new Set());
+    ids.forEach((id) => gone.add(id));
     const keep = (notesRef.current[key] ?? []).filter((n) => !gone.has(n.id));
     notesRef.current = { ...notesRef.current, [key]: keep };
     setD((o) => ({ ...o, ...split(notesRef.current) }));
