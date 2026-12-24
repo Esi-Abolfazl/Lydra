@@ -5,7 +5,7 @@ use crate::claude::process::{running_roots, ProcessSource};
 use crate::claude::records::{prune_dupes, prune_overwritten, sync_records};
 use crate::claude::resolve::{resolve, Resolution};
 use crate::claude::runctl::{acquire, guard_notify, State};
-use crate::claude::scratch::{link_scratch, repair};
+use crate::claude::scratch::{link_scratch, repair, split_groups};
 use crate::claude::{root_key, utc_date, Counts, Ctx, Pair, SyncPaths};
 use std::collections::BTreeSet;
 use std::io;
@@ -121,7 +121,7 @@ fn pass_locked(
         .iter()
         .map(|r| root_key(std::path::Path::new(r)))
         .collect();
-    // Only accounts in a sync group are read, written or able to pause the pass.
+    // Only accounts in a sync group have their sessions read or written, or are able to pause the pass.
     let (mut groups, mut paused) = (vec![], None);
     for (name, members) in accounts::sync_groups(&cfg.accounts) {
         let mut pairs = vec![];
@@ -157,19 +157,25 @@ fn pass_locked(
         // A group that is off is forgotten, so turning it on again joins the lists and deletes nothing.
         forget_left(&cfg.paths, groups.iter().filter(|(n, _)| environments_on(n)))?;
     }
-    if groups.is_empty() {
-        return Ok(end(SyncStatus::Idle));
-    }
-    let roots: Vec<PathBuf> = groups
-        .iter()
-        .flat_map(|(_, p)| p)
-        .map(|p| p.root.clone())
-        .collect();
+    // Every account, not only the grouped ones: one that left a group still has links to split.
+    let roots: Vec<PathBuf> = cfg.accounts.iter().map(|a| a.data_dir.clone()).collect();
     let mut ctx = Ctx::new(&cfg.paths, cfg.now, log);
     ctx.dry = cfg.dry;
     let probe = || running_roots(procs, &roots, &cfg.default_root);
-    ctx.running = probe();
     ctx.probe = Some(&probe);
+    let mut counts = Counts::default();
+    split_groups(&cfg.accounts, &ctx, &mut counts);
+    if groups.is_empty() {
+        if counts.any() {
+            log(&format!("no group to sync: {}", counts.line()));
+        }
+        return Ok(SyncSummary {
+            status: SyncStatus::Idle,
+            counts,
+            dry: cfg.dry,
+        });
+    }
+    ctx.running = probe();
     if !ctx.dry {
         prune_overwritten(&ctx)?;
         prune_dupes(&ctx)?;
@@ -184,7 +190,6 @@ fn pass_locked(
         st.save(&sp)
     };
     // A group error ends the whole pass (fail closed).
-    let mut counts = Counts::default();
     for (name, pairs) in &groups {
         let c = sync_pairs_with(pairs, &ctx, &save_written)
             .and_then(|mut c| {
@@ -535,6 +540,55 @@ mod tests {
         assert!(e.b.join("local_w1.json").exists());
         let st = State::load(&e.cfg.paths.state_file());
         assert!(st.written[&root_key(&e.cfg.accounts[1].data_dir)].contains_key("w1"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_account_that_left_the_group_gets_its_own_scratch_and_chat_copy() {
+        use crate::claude::scratch::enc;
+        use std::os::unix::fs::symlink;
+        let mut e = env();
+        let (rc, c) = mk_root(e.t.path(), "C", "acctC");
+        e.cfg.accounts.push(Account {
+            id: "left".into(),
+            name: "left".into(),
+            data_dir: rc.clone(),
+            group: None,
+        });
+        let area = |i: usize, acct: &str| {
+            let d = e.cfg.accounts[i].data_dir.join("scratch-workspaces");
+            d.join(acct).join("org")
+        };
+        let (a, b, left) = (area(0, "acctA"), area(1, "acctB"), area(2, "acctC"));
+        let chat = |p: &std::path::Path| {
+            let name = enc(&p.to_string_lossy());
+            e.cfg.paths.claude_projects.join(name)
+        };
+        mkdir(&a.join("s1"), &[("f", "x"), ("sub/g", "y")]);
+        mkdir(&chat(&a.join("s1")), &[("chat.jsonl", "one\n")]);
+        for d in [&b, &left] {
+            fs::create_dir_all(d).unwrap();
+            symlink(real_path(&a.join("s1")), d.join("s1")).unwrap();
+            symlink(chat(&a.join("s1")), chat(&d.join("s1"))).unwrap();
+        }
+        symlink(a.join("gone"), left.join("gone")).unwrap();
+        rec(&c, "1", json!({"cwd": left.join("s1")}));
+        let linked = |p: PathBuf| fs::symlink_metadata(p).unwrap().is_symlink();
+
+        // The window of the other side is open: nothing changes yet.
+        let r = pass(&e, &running(&[&e.cfg.accounts[0].data_dir]));
+        assert_eq!(r.counts.deferred, 3);
+        assert!(linked(left.join("s1")) && linked(chat(&left.join("s1"))));
+
+        assert_eq!(pass(&e, &idle()).counts.repaired, 3);
+        assert!(!linked(left.join("s1")) && !linked(chat(&left.join("s1"))));
+        assert!(fs::symlink_metadata(left.join("gone")).is_err());
+        assert_eq!(fs::read_to_string(left.join("s1/sub/g")).unwrap(), "y");
+        fs::write(chat(&left.join("s1")).join("chat.jsonl"), "two\n").unwrap();
+        let kept = fs::read_to_string(chat(&a.join("s1")).join("chat.jsonl"));
+        assert_eq!(kept.unwrap(), "one\n", "the other account's chat stays");
+        assert!(linked(b.join("s1")) && linked(chat(&b.join("s1"))));
+        assert_eq!(pass(&e, &idle()).counts, Counts::default(), "stable");
     }
 
     // review F3 / py: dry-run changes nothing

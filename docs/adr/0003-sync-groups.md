@@ -16,6 +16,7 @@ Sync copied sessions between every account. The owner wants accounts that only s
 - Moving an account into a group copies its sessions to the other accounts of that group on the next pass.
 - The Accounts tab shows one section per group (payload order), then "Not synced". An open account has a "Move to" menu: "Not synced", each group, "New group…". Moving into a group that has other accounts asks first. Moving to "Not synced" does not.
 - Each group on the Accounts tab has an options button. It opens a panel with one row per group setting; a new group setting goes there. A group can be renamed in it. Its accounts, its environment switch and its sync history stay. The name of another group is refused, because that would merge the two. The rename holds the sync locks, so no pass runs during it.
+- Amended 2026-12-25: an account that leaves a group gets its own copy of each scratch folder and chat history it shared by link with that group. Every pass checks all accounts for such links, also when no group is left to sync. The split waits while either window is open. The link stays until the copy is complete. A dead link across groups is removed.
 - A paused root (layout changed) pauses the whole pass, every group included. A group error stops the pass (fail closed).
 - Amended 2026-12-23: each group has a "Sync environments" switch in its options panel, off by default. With it on, the group also shares the saved environments of Claude's new-session menu. The list has no delete markers, so `environments.json` keeps the shared list of each group and what each account held after the last pass. The difference is the user's change.
   - Claude keeps the list in its browser storage (LevelDB, key `persisted.ccd-session-presets.<login>`) and copies each change to `ccd-session-presets.json`. It loads that file only once per login, so a write to the file alone is undone at the next start. Lydra reads the file while a window is open and the browser storage when it is closed, and writes both.
@@ -43,6 +44,4 @@ Sync copied sessions between every account. The owner wants accounts that only s
 
 **Positive:** accounts can be limits-only, or split into separate sync sets.
 
-**Negative / accepted trade-offs:** a paused root in one group pauses the others. Scratch links the old all-accounts sync made can still point across groups. A user who deletes 2 or more environments down to none between two passes gets them back.
-
-**Follow-ups:** `.claude/handoffs/2026-12-20-cross-group-scratch-links.md`.
+**Negative / accepted trade-offs:** a paused root in one group pauses the others. A link to an account that was removed from Lydra stays, because its group is no longer known. A user who deletes 2 or more environments down to none between two passes gets them back.

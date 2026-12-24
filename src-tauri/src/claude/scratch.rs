@@ -1,7 +1,9 @@
 //! Scratch workspaces: path rewrite inside records, repair, shared folders by link, dedupe.
+use super::accounts::{group_key, Account};
 use super::records::{backup_record, lone_fix, parse_lenient, string_tokens, valid_bytes};
 use super::{
-    first_free, lexists, move_path, mtime, real_path, write_bytes_atomic, Counts, Ctx, Pair,
+    copy_tree, first_free, lexists, move_path, mtime, real_path, tmp_sibling, write_bytes_atomic,
+    Counts, Ctx, Pair,
 };
 use regex::Regex;
 use std::collections::BTreeMap;
@@ -397,6 +399,150 @@ pub fn link_scratch(pairs: &[Pair], ctx: &Ctx, c: &mut Counts) -> io::Result<()>
         share_dir(&proj, pairs, &ca, ctx, c)?;
     }
     Ok(())
+}
+
+fn is_link(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+fn children(d: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = fs::read_dir(d)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    v.sort();
+    v
+}
+
+/// The same group. Two accounts without a group share nothing.
+fn share_a_group(a: &Account, b: &Account) -> bool {
+    let key = |x: &Account| group_key(x.group.as_deref().unwrap_or_default());
+    a.id == b.id || (!key(a).is_empty() && key(a) == key(b))
+}
+
+/// Scratch and chat-history links whose account and target account are in different groups:
+/// (link, its account, the target's account). A link to anything but another account's folder is left out.
+fn cross_links<'a>(
+    accts: &'a [Account],
+    projects: &Path,
+) -> Vec<(PathBuf, &'a Account, &'a Account)> {
+    let area = |a: &Account| a.data_dir.join("scratch-workspaces");
+    let owner_of_chat = |p: &Path| {
+        let name = p.file_name()?.to_string_lossy().into_owned();
+        accts
+            .iter()
+            .find(|a| name.starts_with(&enc(&format!("{}/", area(a).to_string_lossy()))))
+    };
+    let mut out = vec![];
+    for a in accts {
+        let links = children(&area(a))
+            .iter()
+            .flat_map(|d| children(d))
+            .flat_map(|d| children(&d))
+            .filter(|p| is_link(p))
+            .collect::<Vec<_>>();
+        for l in links {
+            // Read by hand: `real_path` of a dead link gives the link itself.
+            let Ok(to) = fs::read_link(&l) else {
+                continue;
+            };
+            let target = real_path(&l.parent().unwrap().join(to));
+            if let Some(b) = accts
+                .iter()
+                .find(|b| target.starts_with(real_path(&area(b))))
+            {
+                out.push((l, a, b));
+            }
+        }
+    }
+    for l in children(projects).into_iter().filter(|p| is_link(p)) {
+        let Ok(target) = fs::read_link(&l) else {
+            continue;
+        };
+        if let (Some(a), Some(b)) = (owner_of_chat(&l), owner_of_chat(&target)) {
+            out.push((l, a, b));
+        }
+    }
+    out.retain(|(_, a, b)| !share_a_group(a, b));
+    out
+}
+
+/// Puts a real copy of its target in place of `link`. The link stays until the copy is complete.
+fn unshare(link: &Path, a: &Account, b: &Account, ctx: &Ctx) -> io::Result<bool> {
+    let target = real_path(link);
+    let tmp = tmp_sibling(link);
+    if lexists(&tmp) {
+        fs::remove_dir_all(&tmp)?; // ours, from a pass that was cut off
+    }
+    if tree_entries(&target)?
+        .values()
+        .any(|e| matches!(e, Ent::Special))
+    {
+        return Err(io::Error::other("it holds a special file"));
+    }
+    copy_tree(&target, &tmp)?;
+    // The copy can take long: a window that opened meanwhile, or a file that changed, waits for the next pass.
+    if ctx.is_running(&a.data_dir)
+        || ctx.is_running(&b.data_dir)
+        || copy_unsafe(&target, &tmp).is_some()
+    {
+        fs::remove_dir_all(&tmp)?;
+        return Ok(false);
+    }
+    let was = fs::read_link(link)?;
+    fs::remove_file(link)?;
+    if let Err(e) = fs::rename(&tmp, link) {
+        (ctx.link)(&was, link)?;
+        return Err(e);
+    }
+    Ok(true)
+}
+
+/// Accounts that left a group keep links into the other accounts' folders: each becomes a real copy, so what one
+/// account writes no longer shows in the other. A link that cannot be split is logged and tried again next pass.
+pub fn split_groups(accts: &[Account], ctx: &Ctx, c: &mut Counts) {
+    for (link, a, b) in cross_links(accts, &ctx.paths.claude_projects) {
+        if ctx.is_running(&a.data_dir) || ctx.is_running(&b.data_dir) {
+            ctx.say(&format!(
+                "split deferred while a window is open: {}",
+                link.display()
+            ));
+            c.deferred += 1;
+            continue;
+        }
+        if !link.exists() {
+            // Nothing to copy, and Claude cannot create its folder over a link that leads nowhere.
+            ctx.say(&format!("remove dead link {}", link.display()));
+            if !ctx.dry {
+                if let Err(e) = fs::remove_file(&link) {
+                    ctx.say(&format!("split failed {}: {e}", link.display()));
+                    continue;
+                }
+            }
+            c.repaired += 1;
+            continue;
+        }
+        ctx.say(&format!(
+            "split {}: {:?} and {:?} are not in one group",
+            link.display(),
+            a.id,
+            b.id
+        ));
+        if ctx.dry {
+            c.repaired += 1;
+            continue;
+        }
+        match unshare(&link, a, b, ctx) {
+            Ok(true) => c.repaired += 1,
+            Ok(false) => c.deferred += 1,
+            Err(e) => {
+                let _ = fs::remove_dir_all(tmp_sibling(&link));
+                ctx.say(&format!("split failed {}: {e}", link.display()));
+            }
+        }
+    }
 }
 
 #[cfg(all(test, unix))]
