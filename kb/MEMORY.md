@@ -4,11 +4,11 @@ What this project has learned: the owner's answers, rules they set, and mistakes
 
 ## Owner's answers
 - [Updater key backup](updater-key-backup.md) · the owner keeps it in safe places of their own; don't ask again
+- [Rune and web view memory](rune-and-webview-memory.md) · Rune not adopted; the hidden window keeps its web view
 
 ## Rules and choices
 - [No tokens, ever](no-tokens.md) · no Claude tokens or cookies; network only to the updater, user channels and the user's own hosts
 - [Expanded row hides its summary](expanded-row-hides-summary.md) · an open row drops the mini meters its details repeat
-- [Watch releases yourself](watch-releases-yourself.md) · report every test, build and retry without being asked
 
 ## Mistakes not to repeat
 - [Unix-only tests need a gate](unix-only-tests.md) · symlinks, file modes, / paths or scratch paths: add #[cfg(unix)] before a push
@@ -17,3 +17,4 @@ What this project has learned: the owner's answers, rules they set, and mistakes
 - [Icons come from Lucide](icons-from-lucide.md) · sketches too; a hand-drawn gear read as a light/dark switch twice
 
 ## Reference
+- [CI Node version](ci-node-version.md) · newest LTS Node; can fail where the local Node passes
