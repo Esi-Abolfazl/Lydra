@@ -11,6 +11,8 @@ pub const FIVE_HOUR_MS: i64 = 5 * HOUR_MS;
 pub const WEEK_MS: i64 = 168 * HOUR_MS;
 /// A reading polled within this long has pace; an older one does not (view.ts POLLED_FRESH_MS).
 pub const POLLED_FRESH_MS: i64 = 180_000;
+/// Pace is projected only once this much of the window has passed, in percent (view.ts PACE_FROM).
+const PACE_FROM: f64 = 10.0;
 const WARN_AT: f64 = 60.0;
 const HOT_AT: f64 = 85.0;
 
@@ -115,8 +117,8 @@ pub fn config_dir(env: Option<&str>, home: &Path) -> PathBuf {
     }
 }
 
-// The shared legacy `<config>/usage-band/limits.json` is deliberately not read: sessions with no account uuid
-// (a terminal `claude`) write it, so it would show an unknown account's limits.
+// The shared legacy `<config>/usage-band/limits.json` is deliberately not read: before usage-band 0.12.0,
+// sessions with no account uuid (a terminal `claude`) wrote it, so it would show an unknown account's limits.
 pub fn limits_path(config: &Path, uuid: &str) -> PathBuf {
     config
         .join("usage-band")
@@ -295,7 +297,8 @@ pub fn from_text(text: &str, now_ms: i64) -> AccountLimits {
     }
 }
 
-/// view.ts readLimit: pace is usage per elapsed ms carried forward; it warns only when the window fills before it resets.
+/// view.ts readLimit: pace is usage per elapsed ms carried forward; it warns only when the window fills before it resets,
+/// and not in the window's first PACE_FROM percent.
 fn row(r: &Raw, now_ms: i64, fresh: bool) -> LimitRow {
     let span = if r.kind == "five_hour" {
         FIVE_HOUR_MS
@@ -306,7 +309,7 @@ fn row(r: &Raw, now_ms: i64, fresh: bool) -> LimitRow {
     let mark = left.map(|l| ((1.0 - l as f64 / span) * 100.0).clamp(0.0, 100.0));
     let mut full_in = None;
     if let (true, Some(m), Some(l)) = (fresh, mark, left) {
-        if m > 0.0 && r.pct > 0.0 && r.pct < 100.0 {
+        if m >= PACE_FROM && r.pct > 0.0 && r.pct < 100.0 {
             let ms = (100.0 - r.pct) * ((span * (m / 100.0)) / r.pct);
             if ms < l as f64 {
                 full_in = Some(js_round(ms) as i64);
