@@ -4,6 +4,22 @@ All notable changes to Lydra are documented here.
 
 Format: one `## [version]` heading per release. The lines under it, until the next heading, are that release's notes.
 
+## [0.10.0]
+
+## What's new
+
+- You can remove any account from Lydra, also the one you open without Lydra. Its Claude folder stays on disk, so you can add it back later.
+- You can choose the order of your accounts: open the ⋯ menu on Accounts and click Edit order. Drag an account, or move it with the keyboard, then click Done. The tray uses the same order, and each account keeps its color.
+
+## Fixes
+
+- An account that you signed out of no longer shows "Same login as" another account. It asks you to sign in.
+- A signed-out account no longer pauses the sync of its group.
+
+## Upgrade notes
+
+- After you remove an account that synced with others, quit all Claude windows once while Lydra runs. Then each account gets its own copy of the files they shared.
+
 ## [0.9.0]
 
 ## What's new
