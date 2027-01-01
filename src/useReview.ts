@@ -4,22 +4,24 @@ import * as api from "./api";
 import { isHidden } from "./format";
 import { DEFAULT_CONFIG } from "./components/ReviewSetup";
 import { BRANDS, LEVELS } from "./components/reviewText";
-import type { Keyed, Reviewer, ReviewBox, ReviewData, ReviewScript, ReviewSent, ReviewView } from "./types";
+import type { Keyed, Reviewer, ReviewBox, ReviewBrandData, ReviewData, ReviewScript, ReviewSent, ReviewView } from "./types";
 
-/** The two brands' lists as one: the highest level first, the newest answer and run first. */
+/** All brands' lists as one: the highest level first, the newest answer and run first. */
 function merge(d: ReviewScript): ReviewData {
+  const empty: ReviewBrandData = { proposals: [], saved: [], answered: [], runs: [], reviewed: 0 };
+  const side = (b: Reviewer) => d[b] ?? empty;
   const all = <T extends { id: string }>(pick: (b: Reviewer) => T[]) =>
     BRANDS.flatMap((by) => pick(by).map((x): Keyed<T & { by: Reviewer }> => ({ ...x, by, key: `${by}/${x.id}` })));
   const ranked = (list: Keyed<ReviewBox>[]) => list.sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level) || a.date.localeCompare(b.date));
   // A broken settings file gives no config, and `problem` says so. The lists still show.
-  const config = d.config ?? DEFAULT_CONFIG;
+  const config = d.config ? { ...DEFAULT_CONFIG, ...d.config, gemini: d.config.gemini ?? DEFAULT_CONFIG.gemini } : DEFAULT_CONFIG;
   return {
-    proposals: ranked(all((b) => d[b].proposals)),
-    saved: ranked(all((b) => d[b].saved)),
-    answered: all((b) => d[b].answered).sort((a, b) => b.at.localeCompare(a.at)),
-    runs: all((b) => d[b].runs).sort((a, b) => b.startedAt.localeCompare(a.startedAt)),
+    proposals: ranked(all((b) => side(b).proposals)),
+    saved: ranked(all((b) => side(b).saved)),
+    answered: all((b) => side(b).answered).sort((a, b) => b.at.localeCompare(a.at)),
+    runs: all((b) => side(b).runs).sort((a, b) => b.startedAt.localeCompare(a.startedAt)),
     running: d.running,
-    unreadable: BRANDS.some((b) => d[b].unreadable),
+    unreadable: BRANDS.some((b) => side(b).unreadable),
     config,
     noSettings: !d.config,
   };

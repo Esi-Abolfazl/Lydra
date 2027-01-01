@@ -1,6 +1,7 @@
 //! Everything that knows Claude desktop's folder layout. No UI, no Tauri, no implicit $HOME:
 //! every path comes in through `SyncPaths`, the accounts, or a parameter.
 pub mod accounts;
+pub mod antigravity;
 pub mod environments;
 pub mod frames;
 pub mod limits;

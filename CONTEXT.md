@@ -91,7 +91,7 @@ A token one agent app uses, named for that app. It can notify, read, add pending
 _Avoid_: API key, client token
 
 **Agent app**:
-The program an agent runs in (Claude app, Claude CLI, Codex, Cursor, OpenCode), known from the agent token it presents.
+The program an agent runs in (Claude app, Claude CLI, Codex, Gemini CLI, Cursor, OpenCode), known from the agent token it presents.
 _Avoid_: client, agent (for the program), integration
 
 **Pending change**:

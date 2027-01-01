@@ -1,7 +1,7 @@
 //! Add and remove accounts. The only writer of `accounts.json` stays `accounts::save` (atomic); this module decides
 //! what to write. It never touches the contents of an existing data folder. It moves a folder Lydra created to the
 //! Trash only when the owner chooses that on removal.
-use super::accounts::{self, Account};
+use super::accounts::{self, Account, AccountKind};
 use super::process::{running_roots, ProcessSource};
 use super::runctl::{acquire, State};
 use super::scratch::{links_into, split_groups};
@@ -54,7 +54,17 @@ pub fn accounts_dir(os: &str, default_root: &Path, home: &Path) -> PathBuf {
 
 /// `<accounts_dir>/Claude-<id>`.
 pub fn data_dir_for(accounts_dir: &Path, id: &str) -> PathBuf {
-    accounts_dir.join(format!("Claude-{id}"))
+    data_dir_for_kind(accounts_dir, AccountKind::Claude, id)
+}
+
+/// `<accounts_dir>/Claude-<id>`, `<accounts_dir>/Gemini-<id>`, or `<accounts_dir>/Antigravity-<id>`.
+pub fn data_dir_for_kind(accounts_dir: &Path, kind: AccountKind, id: &str) -> PathBuf {
+    let prefix = match kind {
+        AccountKind::Claude => "Claude",
+        AccountKind::Gemini => "Gemini",
+        AccountKind::Antigravity => "Antigravity",
+    };
+    accounts_dir.join(format!("{prefix}-{id}"))
 }
 
 /// Windows: Lydra 0.7.0 stored folders that Claude does not use. Repoints an entry on one of Claude's default folders
@@ -96,7 +106,7 @@ pub fn repair_windows_dirs(
 
 /// A data folder Lydra created: exactly where `add_account` puts it. One rule for the status flag and the removal.
 pub fn is_lydra_folder(a: &Account, accounts_dir: &Path, default_root: &Path) -> bool {
-    real_path(&a.data_dir) == real_path(&data_dir_for(accounts_dir, &a.id))
+    real_path(&a.data_dir) == real_path(&data_dir_for_kind(accounts_dir, a.kind, &a.id))
         && real_path(&a.data_dir) != real_path(default_root)
 }
 
@@ -161,6 +171,9 @@ pub fn set_groups(accounts_path: &Path, moves: &[(String, Option<String>)]) -> R
             .iter()
             .position(|a| a.id == *id)
             .ok_or_else(|| format!("Unknown account {id:?}."))?;
+        if !list[at].is_claude() && group.as_deref().is_some_and(|g| !g.trim().is_empty()) {
+            return Err("Sync groups are for Claude accounts only.".into());
+        }
         let known: Vec<Account> = before.iter().chain(&list).cloned().collect();
         list[at].group = validate_group(group.as_deref().unwrap_or(""), &known)?;
         moved.push(at);
@@ -205,7 +218,7 @@ pub fn reorder(accounts_path: &Path, ids: &[String]) -> Result<(), String> {
     accounts::save(accounts_path, &list).map_err(|e| e.to_string())
 }
 
-/// Appends a new account and creates its data folder when missing. An existing folder is left as it is.
+/// Appends a new Claude account and creates its data folder when missing. An existing folder is left as it is.
 /// `folder`: Claude's default folder, for an account that takes it back. None: a folder of its own.
 pub fn add_account(
     accounts_path: &Path,
@@ -213,21 +226,50 @@ pub fn add_account(
     name: &str,
     folder: Option<&Path>,
 ) -> Result<Account, String> {
+    add_account_kind(accounts_path, accounts_dir, name, folder, AccountKind::Claude)
+}
+
+/// Appends a new Claude, Gemini CLI, or Antigravity account and creates its data folder when missing.
+pub fn add_account_kind(
+    accounts_path: &Path,
+    accounts_dir: &Path,
+    name: &str,
+    folder: Option<&Path>,
+    kind: AccountKind,
+) -> Result<Account, String> {
     let mut list = accounts::load(accounts_path).map_err(|e| e.to_string())?;
     let name = validate_name(name, &list)?;
     let id = unique_id(&slug(&name), &list);
+    let data_dir = match kind {
+        AccountKind::Claude | AccountKind::Antigravity => {
+            folder.map_or_else(|| data_dir_for_kind(accounts_dir, kind, &id), Path::to_path_buf)
+        }
+        AccountKind::Gemini => data_dir_for_kind(accounts_dir, kind, &id),
+    };
     let account = Account {
-        data_dir: folder.map_or_else(|| data_dir_for(accounts_dir, &id), Path::to_path_buf),
+        data_dir,
         id,
         name,
         group: None,
         color_slot: (0..).find(|n| list.iter().enumerate().all(|(i, a)| a.color_slot.unwrap_or(i) != *n)),
+        kind,
     };
     list.push(account.clone());
     accounts::validate(&list).map_err(|e| e.to_string())?;
     // Only a missing folder is created; an existing one is used as it is.
     if !account.data_dir.exists() {
         std::fs::create_dir_all(&account.data_dir).map_err(|e| e.to_string())?;
+    }
+    if matches!(kind, AccountKind::Gemini | AccountKind::Antigravity) && folder.is_none() {
+        let gdir = account.data_dir.join(".gemini");
+        if !gdir.exists() {
+            std::fs::create_dir_all(&gdir).map_err(|e| e.to_string())?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&gdir, std::fs::Permissions::from_mode(0o700));
+            }
+        }
     }
     accounts::save(accounts_path, &list).map_err(|e| e.to_string())?;
     Ok(account)
@@ -255,8 +297,8 @@ pub fn remove_account(
         if !is_lydra_folder(&list[at], accounts_dir, default_root) {
             return Err("Lydra did not create this folder, so it will not move it to the Trash.".into());
         }
-        // Any detection error counts as running.
-        if !running_roots(procs, std::slice::from_ref(dir), default_root).is_empty() {
+        // Any detection error counts as running (Claude desktop windows only).
+        if list[at].is_claude() && !running_roots(procs, std::slice::from_ref(dir), default_root).is_empty() {
             return Err("Close this account's Claude window first, then remove it.".into());
         }
         if !dir.is_dir() {
@@ -295,6 +337,9 @@ pub fn remove_account(
     // Before the list: a removal that fails here can be tried again, and a listed account in `removed` changes nothing.
     st.save(&paths.state_file()).map_err(|e| e.to_string())?;
     accounts::save(accounts_path, &list).map_err(|e| e.to_string())?;
+    if removed.is_antigravity() {
+        super::antigravity::remove_cache(&paths.state_dir, &removed.id);
+    }
     if trash_folder {
         move_to_trash(&removed.data_dir)
             .map_err(|e| format!("Removed from Lydra. The folder could not be moved to the Trash: {e}"))?;
@@ -335,7 +380,37 @@ mod tests {
             data_dir: dir.to_path_buf(),
             group: None,
             color_slot: None,
+            kind: AccountKind::Claude,
         }
+    }
+
+    #[test]
+    fn add_antigravity_account_supports_default_and_isolated_folders() {
+        let f = Fx::new();
+        f.seed_default();
+        let home = f.t.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let def = add_account_kind(&f.file(), &f.accounts_dir(), "Antigravity Main", Some(&home), AccountKind::Antigravity).unwrap();
+        assert_eq!(def.kind, AccountKind::Antigravity);
+        assert_eq!(def.data_dir, home);
+        assert!(!is_lydra_folder(&def, &f.accounts_dir(), &f.default_root()));
+        let iso = add_account_kind(&f.file(), &f.accounts_dir(), "Antigravity Work", None, AccountKind::Antigravity).unwrap();
+        assert_eq!(iso.data_dir, f.t.path().join("Support/Antigravity-antigravity-work"));
+        assert!(iso.data_dir.join(".gemini").is_dir());
+        assert!(is_lydra_folder(&iso, &f.accounts_dir(), &f.default_root()));
+        assert!(set_group(&f.file(), &iso.id, Some("Main")).is_err());
+    }
+
+    #[test]
+    fn add_gemini_account_creates_isolated_gemini_home_and_rejects_sync_group() {
+        let f = Fx::new();
+        f.seed_default();
+        let g = add_account_kind(&f.file(), &f.accounts_dir(), "Gemini Work", None, AccountKind::Gemini).unwrap();
+        assert_eq!(g.kind, AccountKind::Gemini);
+        assert_eq!(g.data_dir, f.t.path().join("Support/Gemini-gemini-work"));
+        assert!(g.data_dir.join(".gemini").is_dir());
+        assert!(is_lydra_folder(&g, &f.accounts_dir(), &f.default_root()));
+        assert!(set_group(&f.file(), &g.id, Some("Main")).is_err());
     }
 
     /// `<t>/Support/Claude` is the default root; the accounts file is `<t>/cfg/accounts.json`.

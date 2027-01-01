@@ -80,4 +80,24 @@ describe("AddAccount", () => {
     expect(onDone).toHaveBeenCalled();
     expect(onAdd).not.toHaveBeenCalled();
   });
+
+  it("can switch to Gemini CLI and passes kind gemini", async () => {
+    const { onAdd, onDone, type } = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Gemini CLI" }));
+    type("Gemini Work");
+    fireEvent.click(save());
+    await waitFor(() => expect(onAdd).toHaveBeenCalledWith("Gemini Work", false, "gemini"));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+  });
+
+  it("can switch to Antigravity and passes defaultAntigravityFree choice", async () => {
+    const onAdd = vi.fn().mockResolvedValue(null);
+    const onDone = vi.fn();
+    render(<AddAccount names={["Work"]} defaultAntigravityFree onAdd={onAdd} onDone={onDone} />);
+    fireEvent.click(screen.getByRole("button", { name: "Antigravity" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "My Agy" } });
+    fireEvent.click(save());
+    await waitFor(() => expect(onAdd).toHaveBeenCalledWith("My Agy", true, "antigravity"));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+  });
 });

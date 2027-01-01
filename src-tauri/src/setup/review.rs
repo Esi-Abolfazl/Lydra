@@ -1,6 +1,6 @@
 //! The Retro settings (macOS and Linux): from the review's view, and the calls of the window that apply them.
 use super::{field, option, value};
-use crate::tools::{self, Op, CLAUDE_MODELS, REVIEWS};
+use crate::tools::{self, Op, CLAUDE_MODELS, GEMINI_MODELS, REVIEWS};
 use hub::setup_api::Changes;
 use serde_json::{json, Map, Value};
 
@@ -38,7 +38,7 @@ pub fn fields(view: &Value, codex: Option<&[Value]>, chatgpt_in: bool) -> (Vec<V
             return (vec![on], vec!["Retro's other settings can be asked for once it is on.".into()]);
         }
         "needsHub" => return (vec![], vec![problem.unwrap_or("Turn on the background hub in Lydra.").into()]),
-        "needsClaude" => return (vec![], vec!["Install Claude Code or the codex command: Retro needs one of them.".into()]),
+        "needsClaude" => return (vec![], vec!["Install Claude Code, Codex, Gemini CLI or Antigravity: Retro needs one of them.".into()]),
         _ if config.is_null() => {
             let why = if state == "older" { OLDER } else { problem.unwrap_or("Open Retro in Lydra: its settings cannot be read.") };
             return (vec![], vec![why.into()]);
@@ -84,8 +84,12 @@ pub fn fields(view: &Value, codex: Option<&[Value]>, chatgpt_in: bool) -> (Vec<V
     let claude: Vec<Value> = CLAUDE_MODELS.iter().map(|(id, name)| option(id, name)).collect();
     let mut chatgpt = vec![option("sol", "Sol, the newest")];
     chatgpt.extend(codex.unwrap_or_default().iter().filter_map(|m| Some(option(m["id"].as_str()?, m["name"].as_str()?))));
-    for (by, name, list) in [("claude", "Claude", claude), ("chatgpt", "ChatGPT", chatgpt)] {
+    let gemini: Vec<Value> = GEMINI_MODELS.iter().map(|(id, name)| option(id, name)).collect();
+    for (by, name, list) in [("claude", "Claude", claude), ("chatgpt", "ChatGPT", chatgpt), ("gemini", "Gemini", gemini)] {
         let brand = &config[by];
+        if brand.is_null() {
+            continue;
+        }
         let reads = format!("{name} reviews your {name} sessions only, and uses your {name} plan.");
         add(&format!("{by}.on"), &format!("{name} sessions"), "bool", brand["on"].clone(), &reads, json!({}));
         let model = brand["model"].as_str().unwrap_or_default();
@@ -96,12 +100,12 @@ pub fn fields(view: &Value, codex: Option<&[Value]>, chatgpt_in: bool) -> (Vec<V
     }
 
     for (key, label, help) in [
-        ("dailyCalls", "Calls in a daily review", "The most model calls in one daily review, for each of Claude and ChatGPT. One call reads up to 5 sessions. A weekly review uses 1 call, a monthly one up to 3, a project checkup 1, and applying a proposal 1."),
-        ("dailyProposals", "Daily proposals", "The most new proposals from a daily review, for each of Claude and ChatGPT."),
-        ("weeklyProposals", "Weekly proposals", "The most new proposals from a weekly review, for each of Claude and ChatGPT."),
+        ("dailyCalls", "Calls in a daily review", "The most model calls in one daily review, for each active brand. One call reads up to 5 sessions. A weekly review uses 1 call, a monthly one up to 3, a project checkup 1, and applying a proposal 1."),
+        ("dailyProposals", "Daily proposals", "The most new proposals from a daily review, for each active brand."),
+        ("weeklyProposals", "Weekly proposals", "The most new proposals from a weekly review, for each active brand."),
         ("upkeepProposals", "Project checkup proposals", "The most new proposals from a project checkup."),
-        ("notesProposals", "Monthly notes proposals", "The most new proposals about notes in a month, for each of Claude and ChatGPT."),
-        ("rulesProposals", "Monthly rule proposals", "The most new proposals about rules in a month, for each of Claude and ChatGPT."),
+        ("notesProposals", "Monthly notes proposals", "The most new proposals about notes in a month, for each active brand."),
+        ("rulesProposals", "Monthly rule proposals", "The most new proposals about rules in a month, for each active brand."),
     ] {
         // The script owns the ranges. One too old to say them offers no limits.
         if let Some([min, max]) = config["ranges"][key].as_array().map(Vec::as_slice) {
@@ -128,7 +132,10 @@ pub fn fields(view: &Value, codex: Option<&[Value]>, chatgpt_in: bool) -> (Vec<V
     if !chatgpt_in {
         steps.push("To review your ChatGPT sessions, run codex login in Terminal.".into());
     }
-    steps.extend(["claude", "chatgpt"].iter().filter_map(|by| view["brands"][by]["problem"].as_str().map(String::from)));
+    if view["brands"]["gemini"]["signedIn"] == false && config["gemini"]["on"] == true {
+        steps.push("Run gemini in Terminal and sign in.".into());
+    }
+    steps.extend(["claude", "chatgpt", "gemini"].iter().filter_map(|by| view["brands"][by]["problem"].as_str().map(String::from)));
     (out, steps)
 }
 
@@ -214,13 +221,14 @@ pub fn pair(fields: &[Value], changes: &Changes, codex: Option<&[Value]>) -> Res
 
 /// The last brand and the last review cannot be turned off: Retro has its own switch.
 pub fn one_on(fields: &[Value], changes: &Changes) -> Result<(), String> {
-    let off = |key: &str| changes.get(key).or_else(|| value(fields, key)).is_some_and(|v| v == false);
-    let keys = ["review.claude.on", "review.chatgpt.on"];
+    let off = |key: &str| changes.get(key).or_else(|| value(fields, key)).is_none_or(|v| v == false);
+    let keys = ["review.claude.on", "review.chatgpt.on", "review.gemini.on"];
     if keys.iter().any(|k| changes.contains_key(*k)) && keys.into_iter().all(off) {
         return Err(BOTH_OFF.into());
     }
+    let off_review = |key: &str| changes.get(key).or_else(|| value(fields, key)).is_some_and(|v| v == false);
     let keys = REVIEWS.each_ref().map(|r| format!("review.{}.on", r.mode));
-    if keys.iter().any(|k| changes.contains_key(k)) && keys.iter().all(|k| off(k)) {
+    if keys.iter().any(|k| changes.contains_key(k)) && keys.iter().all(|k| off_review(k)) {
         return Err(ALL_OFF.into());
     }
     Ok(())

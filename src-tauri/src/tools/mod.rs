@@ -6,6 +6,8 @@ mod claude_cli;
 #[cfg(unix)]
 mod codex_cli;
 #[cfg(unix)]
+mod gemini_cli;
+#[cfg(unix)]
 mod delivery;
 #[cfg(unix)]
 mod fetch;
@@ -44,7 +46,7 @@ pub enum Op {
 }
 
 #[cfg(unix)]
-pub(crate) use review::{CLAUDE_MODELS, REVIEWS};
+pub(crate) use review::{CLAUDE_MODELS, GEMINI_MODELS, REVIEWS};
 
 /// `review` without the publish, for `setup`.
 #[cfg(unix)]
@@ -178,7 +180,7 @@ pub async fn review(app: AppHandle, op: Op) -> Result<Value, String> {
         match op {
             Op::View => Ok(serde_json::json!({ "state": "unsupported", "problem": null, "version": null, "time": null,
                 "nextRunAt": null, "reviews": null, "brands": { "claude": { "signedIn": null, "problem": null },
-                "chatgpt": { "signedIn": null, "problem": null } }, "older": null, "data": null })),
+                "chatgpt": { "signedIn": null, "problem": null }, "gemini": { "signedIn": null, "problem": null } }, "older": null, "data": null })),
             _ => Err("Retro works on macOS and Linux only.".into()),
         }
     }

@@ -63,6 +63,7 @@ pub fn run(b: &Bootstrap) -> Report {
             data_dir: b.default_root.to_path_buf(),
             group: None,
             color_slot: None,
+            kind: accounts::AccountKind::Claude,
         };
         match accounts::save(b.accounts_path, &[default]) {
             Ok(()) => r.default_written = true,
@@ -210,6 +211,7 @@ mod tests {
             data_dir: f.p("m"),
             group: None,
             color_slot: None,
+            kind: accounts::AccountKind::Claude,
         }];
         accounts::save(&f.p("cfg/accounts.json"), &mine).unwrap();
         let r = f.run(Some(&src));
@@ -284,6 +286,7 @@ mod tests {
                 data_dir: f.p("default-root"),
                 group: None,
                 color_slot: None,
+                kind: accounts::AccountKind::Claude,
             }]
         );
         let text = fs::read_to_string(f.p("cfg/accounts.json")).unwrap();

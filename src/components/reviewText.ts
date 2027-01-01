@@ -17,34 +17,48 @@ export const WHO = {
     needs: `ChatGPT needs the codex command on ${thisComputer}.`,
     reads: "Reads your ChatGPT sessions, your Codex AGENTS.md, your agent files and the folders under What it reads. What it reads goes to ChatGPT, on your ChatGPT plan. ChatGPT cannot read the files that your Claude settings block.",
   },
+  gemini: {
+    name: "Gemini", plan: "your Gemini plan", command: "gemini or agy",
+    signIn: "Run gemini or agy in Terminal and sign in there.",
+    needs: `Gemini needs the gemini or agy command on ${thisComputer}.`,
+    reads: "Reads your Gemini CLI and Antigravity sessions, your GEMINI.md and AGENTS.md, your agent files and the folders under What it reads. What it reads goes to Gemini, on your Gemini plan.",
+  },
 } as const;
 
-export const BRANDS: Reviewer[] = ["claude", "chatgpt"];
-export const PROMISE = "Lydra sends your Claude sessions only to Claude, and your ChatGPT sessions only to ChatGPT. Rules you approve and files in your projects can be read by both.";
-export const brandsOn = (c: ReviewConfig) => BRANDS.filter((b) => c[b].on);
-/** A list names each item's brand only when it holds both. */
+export const BRANDS: Reviewer[] = ["claude", "chatgpt", "gemini"];
+export const PROMISE = "Lydra sends each brand's sessions only to that brand. Rules you approve and files in your projects can be read by each enabled brand.";
+export const brandsOn = (c: ReviewConfig) => BRANDS.filter((b) => c[b]?.on);
+/** A list names each item's brand only when it holds more than one. */
 export const mixed = (list: { by: Reviewer }[]) => new Set(list.map((x) => x.by)).size > 1;
-export const named = (brands: Reviewer[], join = " and ") => brands.map((b) => WHO[b].name).join(join);
+export const named = (brands: Reviewer[], join = " and ") => {
+  const names = brands.map((b) => WHO[b].name);
+  if (names.length <= 2) return names.join(join);
+  return `${names.slice(0, -1).join(", ")}${join}${names[names.length - 1]}`;
+};
 
 /** Why a brand that is on cannot review: the one rule for Needs You and the views. */
 export const troubles = (v: ReviewView) =>
   BRANDS.flatMap((by) => {
     const b = v.brands?.[by];
-    if (!b || !(v.data?.config[by].on ?? by === "claude")) return [];
-    // A ChatGPT sign-out matters only with something to review, or an unused codex command would warn for good.
+    if (!b || !(v.data?.config[by]?.on ?? by === "claude")) return [];
+    // A ChatGPT or Gemini sign-out matters only with something to review, or an unused command would warn for good.
     const last = v.data?.runs.find((r) => r.by === by);
     const signedOut = b.signedIn === false && (by === "claude" || last?.result === "failed" || !!last?.sessionsWaiting);
     return signedOut || b.problem ? [{ by, signedOut, problem: b.problem }] : [];
   });
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-/** "Opus", "Sol", "GPT-6 Sol"; any other full name stays as it is. */
+/** "Opus", "Sol", "GPT-6 Sol", "Flash Lite"; any other full name stays as it is. */
 export const modelName = (by: Reviewer, model: string) => {
   if ((by === "claude" && !model.includes("-")) || model === "sol") return capital(model);
+  if (by === "gemini") {
+    if (model === "flash-lite") return "Flash Lite";
+    if (!model.includes("-")) return capital(model);
+  }
   const gpt = by === "chatgpt" && /^gpt-([\d.]+)-([a-z]+)$/.exec(model);
   return gpt ? `GPT-${gpt[1]} ${capital(gpt[2])}` : model;
 };
-export const modelLabel = (by: Reviewer, model: string) => `${by === "chatgpt" ? "ChatGPT: " : ""}${modelName(by, model)}`;
+export const modelLabel = (by: Reviewer, model: string) => `${by === "claude" ? "" : `${WHO[by].name}: `}${modelName(by, model)}`;
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
@@ -212,7 +226,7 @@ const checksUp = (c: ReviewConfig) => isOn(c, "upkeep") && c.claude.on && c.fold
 export const readsCode = (c: ReviewConfig) => (checksUp(c) ? "Once a week, Claude also reads the code of the project you used most." : "");
 /** A usual month of one brand, to the nearest 10: a daily review stops when it has read everything, after about 3 calls. */
 export const usualCalls = (c: ReviewConfig) => {
-  const by = c.claude.on ? "claude" : "chatgpt";
+  const by: Reviewer = c.claude.on ? "claude" : c.chatgpt.on ? "chatgpt" : "gemini";
   const n = (mode: ReviewMode, times: number) => (isOn(c, mode) ? times * mostOf(mode, c, by) : 0);
   return Math.max(1, Math.round(((isOn(c, "daily") ? 30 * Math.min(3, c.limits.dailyCalls) : 0) + n("weekly", 4) + n("monthly", 1) + (checksUp(c) ? 4 : 0)) / 10)) * 10;
 };

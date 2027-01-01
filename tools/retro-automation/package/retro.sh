@@ -13,6 +13,8 @@ export RETRO_COMMAND="$tools/retro.sh"
 export RETRO_SKILL=retro:retro
 export RETRO_AUTOMATION_CLAUDE="$tools/claude"
 export RETRO_CODEX="$tools/codex"
+export RETRO_GEMINI="$tools/gemini"
+export RETRO_AGY="$tools/agy"
 # The app's own command line tool, for notices: not everyone installs the `lydra` command.
 export RETRO_LYDRA="$tools/lydra"
 # Codex has no Claude skills: the prompt names this folder.

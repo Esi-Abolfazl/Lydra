@@ -13,16 +13,16 @@ const box = (id: string, summary: string): ReviewBox => ({
 
 const brand = (proposals: ReviewBox[]) => ({ proposals, saved: [], answered: [], runs: [], reviewed: 0 });
 
-const view = (proposals: ReviewBox[]): ReviewSent => ({
+const view = (proposals: ReviewBox[], geminiProposals: ReviewBox[] = []): ReviewSent => ({
   state: "on", problem: null, version: "1.0.0", time: "10:37", nextRunAt: null, reviews: null, brands: null, older: null,
   data: {
-    claude: brand(proposals), chatgpt: brand([]), running: null,
-    config: { limits: { dailyCalls: 15, dailyProposals: 3, weeklyProposals: 7, notesProposals: 10, rulesProposals: 3 }, ranges: { dailyCalls: [1, 30], dailyProposals: [1, 20], weeklyProposals: [1, 20], notesProposals: [1, 20], rulesProposals: [1, 20] }, folders: { workRoots: [], skillRoots: [], ruleFiles: [], excludeRoots: [] }, notices: true, claude: { on: true, model: "opus", effort: "medium" }, chatgpt: { on: false, model: "sol", effort: "medium" } },
+    claude: brand(proposals), chatgpt: brand([]), gemini: brand(geminiProposals), running: null,
+    config: { limits: { dailyCalls: 15, dailyProposals: 3, weeklyProposals: 7, notesProposals: 10, rulesProposals: 3 }, ranges: { dailyCalls: [1, 30], dailyProposals: [1, 20], weeklyProposals: [1, 20], notesProposals: [1, 20], rulesProposals: [1, 20] }, folders: { workRoots: [], skillRoots: [], ruleFiles: [], excludeRoots: [] }, notices: true, claude: { on: true, model: "opus", effort: "medium" }, chatgpt: { on: false, model: "sol", effort: "medium" }, gemini: { on: geminiProposals.length > 0, model: "pro", effort: "medium" } },
   },
 });
 
 /** Opens the place with its two proposals; `ops` collects what the window sent. */
-async function open(first = box("a1", "First proposal")) {
+async function open(first = box("a1", "First proposal"), geminiProposals: ReviewBox[] = []) {
   const ops: unknown[] = [];
   const answer = vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation(async (cmd, args) => {
@@ -32,7 +32,7 @@ async function open(first = box("a1", "First proposal")) {
     if (cmd !== "review") return answer(cmd, args);
     const { op } = args as { op: { op: string } };
     if (op.op !== "view") ops.push(op);
-    return op.op === "view" ? view([first, box("b2", "Second proposal")]) : null;
+    return op.op === "view" ? view([first, box("b2", "Second proposal")], geminiProposals) : null;
   });
   // Past the moment in which the pinned buttons ignore a press.
   let now = 0;
@@ -73,5 +73,15 @@ describe("Retro", () => {
     await act(async () => void window.dispatchEvent(new Event("focus")));
     expect(reads()).toBeGreaterThan(before);
     expect(screen.getByLabelText("What should change?")).toHaveValue("Shorter, please");
+  });
+
+  it("merges Gemini proposals and applies them with Gemini", async () => {
+    window.innerWidth = 1040;
+    const gBox: ReviewBox = { ...box("g1", "Gemini rule proposal"), by: "gemini", where: ["~/.gemini/GEMINI.md"], files: ["~/.gemini/GEMINI.md"] };
+    const ops = await open(box("a1", "First proposal"), [gBox]);
+    fireEvent.click(screen.getByRole("row", { name: /Gemini rule proposal/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Apply…" }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Apply with Gemini" })));
+    expect(ops).toEqual([{ op: "apply", id: "g1", by: "gemini" }]);
   });
 });

@@ -19,6 +19,7 @@ pub struct Dirs {
     pub state_file: PathBuf,
     /// `$CLAUDE_CONFIG_DIR` or `~/.claude`.
     pub claude_config: PathBuf,
+    pub home: PathBuf,
     pub default_root: PathBuf,
     pub accounts_dir: PathBuf,
 }
@@ -52,6 +53,7 @@ pub fn dirs(os: &str, get: &dyn Fn(&str) -> Option<String>) -> Option<Dirs> {
         state_file: data_base.join(IDENTIFIER).join("state.json"),
         claude_config,
         accounts_dir: accounts_dir(os, &default_root, &home),
+        home,
         default_root,
     })
 }
@@ -128,10 +130,13 @@ pub fn run(json: bool, d: &Dirs, now_ms: i64, procs: &dyn ProcessSource) -> (Str
         Err(e) => return (String::new(), format!("accounts file invalid: {e}"), 1),
     };
     let st = State::load(&d.state_file);
+    let state_dir = d.state_file.parent().unwrap_or_else(|| std::path::Path::new("."));
     let rows = status::build(
         &StatusInput {
             accounts: &accts,
             config_dir: &d.claude_config,
+            state_dir,
+            home: &d.home,
             default_root: &d.default_root,
             accounts_dir: &d.accounts_dir,
             now_ms,
@@ -190,6 +195,7 @@ mod tests {
             group: None,
             id: label.into(),
             name: format!("{label} name"),
+            kind: accounts::AccountKind::Claude,
             label: label.into(),
             color: "#2563eb".into(),
             solid: "#1e4fbc".into(),
@@ -209,6 +215,9 @@ mod tests {
             other_running: false,
             tasks: vec![],
             same_login: None,
+            data_dir: None,
+            email: None,
+            session_count: None,
         }
     }
 
@@ -297,6 +306,7 @@ mod tests {
             accounts_file: t.path().join("accounts.json"),
             state_file: t.path().join("state.json"),
             claude_config: t.path().join("cfg"),
+            home: t.path().join("home"),
             default_root: t.path().join("default"),
             accounts_dir: t.path().to_path_buf(),
         };
@@ -342,12 +352,14 @@ mod tests {
                 data_dir: root,
                 group: None,
                 color_slot: None,
+                kind: accounts::AccountKind::Claude,
             });
         }
         let d = Dirs {
             accounts_file: p.join("app/accounts.json"),
             state_file: p.join("app/state.json"),
             claude_config: p.join("cfg"),
+            home: p.join("home"),
             default_root: p.join("default"),
             accounts_dir: p.to_path_buf(),
         };

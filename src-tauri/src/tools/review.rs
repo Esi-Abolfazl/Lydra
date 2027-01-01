@@ -1,7 +1,7 @@
 //! The window's Retro: the view, the calls to the package's script, and the hub jobs, one for each review.
 //! A job says whether its review is on. `config.reviews` of the script follows it (`mirror`), and remembers the
 //! reviews while Retro as a whole is off.
-use super::{claude_cli, codex_cli, plugin, takeover, Ctx, Op, CHANGING};
+use super::{claude_cli, codex_cli, gemini_cli, plugin, takeover, Ctx, Op, CHANGING};
 use hub::client::{Client, ClientErr};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -65,7 +65,8 @@ const PREVIEW_LIMIT: Duration = Duration::from_secs(60);
 const NOT_HERE: &str = "Retro is not on this computer yet. Enable it first.";
 const NO_CLAUDE: &str = "Claude reviews need the claude command on this computer.";
 const NO_CODEX: &str = "ChatGPT reviews need the codex command on this computer.";
-const NO_COMMAND: &str = "Retro needs the claude or the codex command on this computer.";
+const NO_GEMINI: &str = "Gemini reviews need the gemini or agy command on this computer.";
+const NO_COMMAND: &str = "Retro needs the claude, codex, gemini or agy command on this computer.";
 const ONE_STAYS: &str = "Keep one review on, or disable Retro.";
 const UPDATES: &str = "Retro updates itself first. Try again in a few minutes.";
 const OLD_HUB: &str = "The background hub is still on an older version. Try again in a minute.";
@@ -277,7 +278,7 @@ fn check_time(time: &str) -> Result<(), String> {
 
 /// Whose proposal an action is for.
 fn brand(by: &str) -> Result<&str, String> {
-    matches!(by, "claude" | "chatgpt").then_some(by).ok_or_else(|| "Choose Claude or ChatGPT.".into())
+    matches!(by, "claude" | "chatgpt" | "gemini").then_some(by).ok_or_else(|| "Choose Claude, ChatGPT or Gemini.".into())
 }
 
 /// Keeps `<tools>/lydra` on this app's own command line tool: a review sends its notices with it.
@@ -288,17 +289,17 @@ fn link_own(ctx: &Ctx) {
     }
 }
 
-/// The two commands, each with its link under `<tools>` brought up to date: the job runs through the links.
-fn commands(ctx: &Ctx) -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
+/// The commands, each with its link under `<tools>` brought up to date: the job runs through the links.
+fn commands(ctx: &Ctx) -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
     link_own(ctx);
-    (claude_cli::link(ctx), codex_cli::link(ctx))
+    (claude_cli::link(ctx), codex_cli::link(ctx), gemini_cli::link_any(ctx))
 }
 
-/// Refuses when neither command is there. `claude`, when there is one, gets the plugin.
+/// Refuses when no command is there. `claude`, when there is one, gets the plugin.
 pub fn any_command(ctx: &Ctx) -> Result<Option<std::path::PathBuf>, String> {
     match commands(ctx) {
-        (None, None) => Err(NO_COMMAND.into()),
-        (claude, _) => Ok(claude),
+        (None, None, None) => Err(NO_COMMAND.into()),
+        (claude, _, _) => Ok(claude),
     }
 }
 
@@ -335,12 +336,12 @@ async fn apply(ctx: &Ctx, id: &str, by: &str) -> Result<(), String> {
 }
 
 /// The newest run of each brand.
-fn newest(view: &Value) -> [Value; 2] {
-    ["claude", "chatgpt"].map(|by| view[by]["runs"][0]["id"].clone())
+fn newest(view: &Value) -> [Value; 3] {
+    ["claude", "chatgpt", "gemini"].map(|by| view[by]["runs"][0]["id"].clone())
 }
 
 /// Waits until the run the hub just started shows in the script's own record, so the window never offers a second one.
-async fn started(ctx: &Ctx, last: &[Value; 2]) {
+async fn started(ctx: &Ctx, last: &[Value; 3]) {
     for _ in 0..20 {
         match script(ctx, &["--view"], None, None).await {
             Ok(v) if v["running"].is_null() && newest(&v) == *last => tokio::time::sleep(Duration::from_millis(500)).await,
@@ -511,11 +512,15 @@ pub async fn install<H: Hub>(ctx: &Ctx, hub: &H, still: impl Fn() -> bool) -> Re
     if !still() || takeover::find(ctx, &jobs).await?.is_some_and(|old| old.active() || !takeover::taken(ctx, &old)) {
         return Ok(());
     }
-    // Never set up: each brand whose command is here reviews its own sessions. Retro's page shows both and turns either off.
+    // Never set up: each brand whose command is here reviews its own sessions. Retro's page shows all and turns any off.
     let fresh = !data_dir(ctx).join("config.json").exists();
-    let (claude, codex) = commands(ctx);
-    let both = fresh.then(|| json!({ "claude": { "on": claude.is_some() }, "chatgpt": { "on": codex.is_some() } }));
-    enable(ctx, hub, both, None).await
+    let (claude, codex, gemini) = commands(ctx);
+    let initial = fresh.then(|| json!({
+        "claude": { "on": claude.is_some() },
+        "chatgpt": { "on": codex.is_some() },
+        "gemini": { "on": gemini.is_some() },
+    }));
+    enable(ctx, hub, initial, None).await
 }
 
 /// Jobs first, so no run starts without its skill. A run that is going on stops too. All data stays.
@@ -537,16 +542,21 @@ async fn disable<H: Hub>(ctx: &Ctx, hub: &H) -> Result<(), String> {
     }
 }
 
-/// Whether each brand reviews, from the script's config. Without one, as a missing key: Claude on, ChatGPT off.
-fn on(view: &Value) -> (bool, bool) {
-    (view["config"]["claude"]["on"] != false, view["config"]["chatgpt"]["on"] == true)
+/// Whether each brand reviews, from the script's config. Without one, as a missing key: Claude on, ChatGPT and Gemini off.
+fn on(view: &Value) -> (bool, bool, bool) {
+    (
+        view["config"]["claude"]["on"] != false,
+        view["config"]["chatgpt"]["on"] == true,
+        view["config"]["gemini"]["on"] == true,
+    )
 }
 
 pub const CLAUDE_MODELS: [(&str, &str); 4] = [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("fable", "Fable")];
+pub use gemini_cli::GEMINI_MODELS;
 
 /// `brands` of the view: each brand's sign-in, and its problem when it is on. ChatGPT off starts no `codex`.
-async fn brands(view: &Value, claude: Option<&Path>, codex: Option<&Path>) -> Value {
-    let (claude_on, chatgpt_on) = on(view);
+async fn brands(ctx: &Ctx, view: &Value, claude: Option<&Path>, codex: Option<&Path>, gemini: Option<&Path>) -> Value {
+    let (claude_on, chatgpt_on, gemini_on) = on(view);
     let claude_side = async {
         // Claude Code has no list to check a model against: a full name is as good as an alias.
         match claude {
@@ -567,8 +577,21 @@ async fn brands(view: &Value, claude: Option<&Path>, codex: Option<&Path>) -> Va
         });
         (signed_in, problem.filter(|_| matters))
     };
-    let (c, g) = tokio::join!(claude_side, chatgpt_side);
-    json!({ "claude": { "signedIn": c.0, "problem": c.1 }, "chatgpt": { "signedIn": g.0, "problem": g.1 } })
+    let gemini_side = async {
+        if !gemini_on {
+            return (None, None);
+        }
+        match gemini {
+            Some(_) => (gemini_cli::signed_in(ctx), None),
+            None => (None, Some(NO_GEMINI.to_string())),
+        }
+    };
+    let (c, g, m) = tokio::join!(claude_side, chatgpt_side, gemini_side);
+    json!({
+        "claude": { "signedIn": c.0, "problem": c.1 },
+        "chatgpt": { "signedIn": g.0, "problem": g.1 },
+        "gemini": { "signedIn": m.0, "problem": m.1 },
+    })
 }
 
 async fn chatgpt(view: &Value, codex: Option<&Path>) -> (Option<bool>, Option<String>) {
@@ -588,10 +611,11 @@ async fn chatgpt(view: &Value, codex: Option<&Path>) -> (Option<bool>, Option<St
     (signed_in, (!offered).then(|| format!("{name} is not on your ChatGPT plan. Choose another model in Setup.")))
 }
 
-/// What Setup can choose from. Claude's list is fixed: the aliases follow new versions.
+/// What Setup can choose from. Claude's and Gemini's lists are fixed: their aliases follow new versions.
 async fn models(ctx: &Ctx) -> Value {
     let claude = claude_cli::link(ctx);
     let codex = codex_cli::link(ctx);
+    let gemini = gemini_cli::link_any(ctx);
     let claude_side = async {
         match &claude {
             Some(c) => claude_cli::signed_in(c).await,
@@ -605,12 +629,16 @@ async fn models(ctx: &Ctx) -> Value {
         }
     };
     let (claude_in, (codex_in, listed)) = tokio::join!(claude_side, codex_side);
+    let gemini_in = gemini.as_ref().and_then(|_| gemini_cli::signed_in(ctx));
     let listed = listed.unwrap_or_default();
     let fixed: Vec<Value> =
         CLAUDE_MODELS.iter().map(|(id, name)| json!({ "id": id, "name": name, "efforts": ["low", "medium", "high"] })).collect();
+    let fixed_gemini: Vec<Value> =
+        GEMINI_MODELS.iter().map(|(id, name)| json!({ "id": id, "name": name, "efforts": ["low", "medium", "high"] })).collect();
     json!({
         "claude": { "found": claude.is_some(), "signedIn": claude_in, "models": fixed },
         "chatgpt": { "found": codex.is_some(), "signedIn": codex_in, "models": listed, "sol": codex_cli::sol(&listed) },
+        "gemini": { "found": gemini.is_some(), "signedIn": gemini_in, "models": fixed_gemini },
     })
 }
 
@@ -647,19 +675,23 @@ async fn settle<H: Hub>(ctx: &Ctx, hub: &H, may_act: bool) -> Result<(Vec<Value>
 /// each, and the script's config follows a job that was changed in Jobs.
 async fn view<H: Hub>(ctx: &Ctx, hub: Result<H, String>, may_act: bool) -> Value {
     let mut out = json!({ "state": "missing", "problem": null, "version": null, "time": null, "nextRunAt": null, "reviews": null,
-        "brands": { "claude": { "signedIn": null, "problem": null }, "chatgpt": { "signedIn": null, "problem": null } },
+        "brands": {
+            "claude": { "signedIn": null, "problem": null },
+            "chatgpt": { "signedIn": null, "problem": null },
+            "gemini": { "signedIn": null, "problem": null },
+        },
         "older": null, "data": null });
     let Some(version) = plugin::version(ctx, plugin::RETRO) else {
         // The window says so, because then Lydra offers to move it and not to start a second one.
         if let Ok(jobs) = async { jobs(&hub?).await.map_err(|e| hub_msg(&e)) }.await {
             if let Ok(Some(old)) = takeover::find(ctx, &jobs).await {
-                out["older"] = json!({ "folder": old.folder, "proposals": 0, "saved": 0, "answers": 0, "reviewed": 0, "chatgpt": false });
+                out["older"] = json!({ "folder": old.folder, "proposals": 0, "saved": 0, "answers": 0, "reviewed": 0, "chatgpt": false, "gemini": false });
             }
         }
         return out;
     };
     out["version"] = json!(version);
-    let (claude, codex) = commands(ctx);
+    let (claude, codex, gemini) = commands(ctx);
     // The script's view, when `settle` or the plugin check below read it already.
     let mut mine = None;
     let found = match hub {
@@ -676,7 +708,7 @@ async fn view<H: Hub>(ctx: &Ctx, hub: Result<H, String>, may_act: bool) -> Value
             out["problem"] = json!(problem);
             "needsHub"
         }
-        Ok(_) if claude.is_none() && codex.is_none() => "needsClaude",
+        Ok(_) if claude.is_none() && codex.is_none() && gemini.is_none() => "needsClaude",
         Ok((hub, jobs)) => {
             let own = ours(ctx, &jobs).unwrap_or_else(|e| {
                 out["problem"] = json!(e);
@@ -691,12 +723,12 @@ async fn view<H: Hub>(ctx: &Ctx, hub: Result<H, String>, may_act: bool) -> Value
                     mine = script(ctx, &["--view"], None, None).await.ok();
                 }
                 // The plugin is Claude's part: with that brand off, or unknown, it is left alone.
-                if let Some((true, chatgpt_on)) = mine.as_ref().map(on) {
+                if let Some((true, chatgpt_on, gemini_on)) = mine.as_ref().map(on) {
                     if !plugin::added(ctx) {
                         plugin::add_late(ctx, claude).await;
                     } else if plugin::is_off(claude).await {
-                        // Removing the plugin never stops ChatGPT's reviews.
-                        if !chatgpt_on {
+                        // Removing the plugin never stops ChatGPT or Gemini reviews.
+                        if !chatgpt_on && !gemini_on {
                             enabled = all_off(&hub, &own, false).await.is_err();
                         } else {
                             match set(ctx, &json!({ "claude": { "on": false } })).await {
@@ -722,9 +754,9 @@ async fn view<H: Hub>(ctx: &Ctx, hub: Result<H, String>, may_act: bool) -> Value
                     if enabled { "on" } else { "older" }
                 }
                 Ok(Some(old)) => {
-                    // `chatgpt`: whether the take-over turns ChatGPT's reviews on.
+                    // `chatgpt` and `gemini`: whether the take-over turns those reviews on.
                     out["older"] = json!({ "folder": old.folder, "proposals": 0, "saved": 0, "answers": 0, "reviewed": 0,
-                        "chatgpt": codex.is_some() });
+                        "chatgpt": codex.is_some(), "gemini": gemini.is_some() });
                     if enabled || takeover::taken(ctx, &old) {
                         out["problem"] = json!(if old.active() { OLD_ACTIVE } else { OLD_NOTICE });
                         if enabled { "on" } else { "disabled" }
@@ -771,7 +803,7 @@ async fn view<H: Hub>(ctx: &Ctx, hub: Result<H, String>, may_act: bool) -> Value
             Err(e) => out["problem"] = json!(e),
         }
     }
-    out["brands"] = brands(&out["data"], claude.as_deref(), codex.as_deref()).await;
+    out["brands"] = brands(ctx, &out["data"], claude.as_deref(), codex.as_deref(), gemini.as_deref()).await;
     out
 }
 
@@ -821,14 +853,15 @@ pub async fn run<H: Hub>(ctx: &Ctx, hub: &(dyn Fn() -> Result<H, String> + Sync)
             // The proposal's own brand does the edit, also when that brand is off now.
             match brand(&by)? {
                 "claude" => claude_cli::link(ctx).ok_or(NO_CLAUDE)?,
-                _ => codex_cli::link(ctx).ok_or(NO_CODEX)?,
+                "chatgpt" => codex_cli::link(ctx).ok_or(NO_CODEX)?,
+                _ => gemini_cli::link(ctx).ok_or(NO_GEMINI)?,
             };
             apply(ctx, id(&n)?, &by).await?;
         }
         Op::Run { mode } => {
             let i = review_of(&mode)?;
             installed()?;
-            let (claude, codex) = commands(ctx);
+            let (claude, codex, gemini) = commands(ctx);
             let hub = hub()?;
             let _one = CHANGING.lock().await;
             let jobs = jobs(&hub).await.map_err(|e| hub_msg(&e))?;
@@ -837,11 +870,11 @@ pub async fn run<H: Hub>(ctx: &Ctx, hub: &(dyn Fn() -> Result<H, String> + Sync)
                 return Err("Enable Retro first.".into());
             }
             let view = script(ctx, &["--view"], None, None).await?;
-            // One brand that can run is enough: the script ends the other one by itself.
-            let (claude_on, chatgpt_on) = on(&view);
-            if !(claude_on && claude.is_some() || chatgpt_on && codex.is_some()) {
-                let both = claude.is_none() && codex.is_none();
-                return Err(if both { NO_COMMAND } else if claude_on { NO_CLAUDE } else { NO_CODEX }.into());
+            // One brand that can run is enough: the script ends the other ones by itself.
+            let (claude_on, chatgpt_on, gemini_on) = on(&view);
+            if !(claude_on && claude.is_some() || chatgpt_on && codex.is_some() || gemini_on && gemini.is_some()) {
+                let none = claude.is_none() && codex.is_none() && gemini.is_none();
+                return Err(if none { NO_COMMAND } else if claude_on { NO_CLAUDE } else if chatgpt_on { NO_CODEX } else { NO_GEMINI }.into());
             }
             let last = newest(&view);
             // One job for every review takes the asked one from the queue.

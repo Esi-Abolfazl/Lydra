@@ -1,4 +1,5 @@
 //! Which account to use next. Pure: it reads statuses and returns an index. No files, no clock.
+use super::accounts::AccountKind;
 use super::limits::LimitRow;
 use super::status::{AccountStatus, Source};
 
@@ -17,10 +18,15 @@ use super::status::{AccountStatus, Source};
 /// - Fewer than 2 candidates (blocked ones count): no badge. Otherwise the best unblocked one wins;
 ///   if every candidate is blocked, no badge.
 pub fn pick(accounts: &[AccountStatus]) -> Option<usize> {
+    pick_kind(accounts, AccountKind::Claude)
+}
+
+/// Like `pick`, scoped to one account kind (Claude or Antigravity).
+pub fn pick_kind(accounts: &[AccountStatus], kind: AccountKind) -> Option<usize> {
     let cands: Vec<(usize, Cand)> = accounts
         .iter()
         .enumerate()
-        .filter_map(|(i, a)| Cand::of(a).map(|c| (i, c)))
+        .filter_map(|(i, a)| Cand::of(a, kind).map(|c| (i, c)))
         .collect();
     if cands.len() < 2 {
         return None;
@@ -41,14 +47,14 @@ struct Cand {
 }
 
 impl Cand {
-    fn of(a: &AccountStatus) -> Option<Cand> {
-        if !a.resolved || a.same_login.is_some() || a.state != "ok" {
+    fn of(a: &AccountStatus, kind: AccountKind) -> Option<Cand> {
+        if a.kind != kind || !a.resolved || a.same_login.is_some() || a.state != "ok" {
             return None;
         }
         let row = |kind: &str| a.limits.iter().find(|r: &&LimitRow| r.kind == kind);
         let (five, week) = (row("five_hour"), row("seven_day"));
         five.or(week)?;
-        let reset_dropped = a.source == Source::UsageBand;
+        let reset_dropped = matches!(a.source, Source::UsageBand | Source::AntigravityCli);
         let pct = |r: Option<&LimitRow>| r.map(|r| r.pct).or(reset_dropped.then_some(0));
         let (f, w) = (pct(five), pct(week));
         let room = [f, w].iter().flatten().map(|p| 100 - p).min()?;
@@ -85,6 +91,7 @@ mod tests {
             group: None,
             id: id.into(),
             name: id.into(),
+            kind: AccountKind::Claude,
             label: id.into(),
             color: "#2563eb".into(),
             solid: "#1e4fbc".into(),
@@ -104,6 +111,9 @@ mod tests {
             other_running: false,
             tasks: vec![],
             same_login: None,
+            data_dir: None,
+            email: None,
+            session_count: None,
         }
     }
 

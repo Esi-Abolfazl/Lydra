@@ -158,6 +158,7 @@ fn window_label(kind: &str, label: Option<&str>) -> (String, String) {
         Some(l) if !l.is_empty() => l.to_string(),
         _ => kind
             .strip_prefix("seven_day_")
+            .or_else(|| kind.strip_prefix("five_hour_"))
             .map(|rest| {
                 rest.split('_')
                     .map(|w| {
@@ -170,7 +171,7 @@ fn window_label(kind: &str, label: Option<&str>) -> (String, String) {
             })
             .unwrap_or_default(),
     };
-    let base = if kind == "five_hour" {
+    let base = if kind == "five_hour" || kind.starts_with("five_hour_") {
         "5-hour"
     } else {
         "7-day"
@@ -227,7 +228,11 @@ pub fn from_text(text: &str, now_ms: i64) -> AccountLimits {
             Some(Value::String(s)) => Some(s.clone()),
             Some(_) => continue,
         };
-        if kind != "five_hour" && kind != "seven_day" && !kind.starts_with("seven_day_") {
+        if kind != "five_hour"
+            && !kind.starts_with("five_hour_")
+            && kind != "seven_day"
+            && !kind.starts_with("seven_day_")
+        {
             continue;
         }
         seen = true;
@@ -259,8 +264,9 @@ pub fn from_text(text: &str, now_ms: i64) -> AccountLimits {
     let fresh = at.is_some_and(|a| now_ms - a < POLLED_FRESH_MS);
     let rank = |k: &str| match k {
         "five_hour" => 0,
-        "seven_day" => 2,
-        _ => 1,
+        _ if k.starts_with("five_hour_") => 1,
+        "seven_day" => 3,
+        _ => 2,
     };
     raws.sort_by_key(|r| rank(&r.kind));
     let limits = raws.iter().map(|r| row(r, now_ms, fresh)).collect();
@@ -300,7 +306,7 @@ pub fn from_text(text: &str, now_ms: i64) -> AccountLimits {
 /// view.ts readLimit: pace is usage per elapsed ms carried forward; it warns only when the window fills before it resets,
 /// and not in the window's first PACE_FROM percent.
 fn row(r: &Raw, now_ms: i64, fresh: bool) -> LimitRow {
-    let span = if r.kind == "five_hour" {
+    let span = if r.kind == "five_hour" || r.kind.starts_with("five_hour_") {
         FIVE_HOUR_MS
     } else {
         WEEK_MS

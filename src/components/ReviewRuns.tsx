@@ -272,7 +272,7 @@ export function ReviewDetails({ view, data, all, review, dismissed, onRestore, l
                 {fixed && !readOnly && <p className="dim small">Retro updates itself first. Then you can set this review by itself.</p>}
                 {last && !fixed && view.state === "on" && <p id="review-switch-why" className="dim small">One review stays on. To stop them all, <button type="button" className="show-in" onClick={onStatus}>disable Retro<ChevronRightIcon /></button></p>}
                 {mode === "monthly" && (day ?? 1) > 28 && <p className="dim small">A shorter month uses its last day.</p>}
-                <p className="dim small">Extra proposals go to Saved.{mode === "daily" ? " Sessions it can't reach wait for the next review." : ""}{both ? " Claude and ChatGPT count separately." : ""}</p>
+                <p className="dim small">Extra proposals go to Saved.{mode === "daily" ? " Sessions it can't reach wait for the next review." : ""}{both ? ` ${named(brands)} count separately.` : ""}</p>
               </Section>
             )}
             {!readOnly && <PlaceLink onClick={() => onNotifications(JOB[fixed ? "daily" : mode])}>Show notifications</PlaceLink>}

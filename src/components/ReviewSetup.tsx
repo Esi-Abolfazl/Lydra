@@ -15,7 +15,7 @@ import { Pane } from "./TwoPane";
 import { Callout } from "./Views";
 
 export type SetupRow = "status" | Reviewer | "reads" | "about";
-export const SETUP: Record<SetupRow, string> = { status: "Status and notices", claude: "Claude sessions", chatgpt: "ChatGPT sessions", reads: "What it reads", about: "About Retro" };
+export const SETUP: Record<SetupRow, string> = { status: "Status and notices", claude: "Claude sessions", chatgpt: "ChatGPT sessions", gemini: "Gemini sessions", reads: "What it reads", about: "About Retro" };
 
 export const DEFAULT_CONFIG: ReviewConfig = {
   limits: { dailyCalls: 15, dailyProposals: 3, weeklyProposals: 3, notesProposals: 5, rulesProposals: 3, upkeepProposals: 3 },
@@ -24,6 +24,7 @@ export const DEFAULT_CONFIG: ReviewConfig = {
   notices: true,
   claude: { on: true, model: "opus", effort: "medium" },
   chatgpt: { on: false, model: "sol", effort: "medium" },
+  gemini: { on: false, model: "pro", effort: "medium" },
 };
 
 const StepList = () => (
@@ -44,8 +45,8 @@ function FactList({ config, first = false, lost = false }: { config: ReviewConfi
     [<FileIcon />, "What it reads", `Your messages, the end of the reply before each one, and your rule files, agent files, skills and notes. ${lost ? "" : readsCode(config)}`],
     [<PrivateIcon />, "Private", on.length === 1 && !lost
       ? `Your ${WHO[on[0]].name} sessions go only to ${WHO[on[0]].name}, through the ${WHO[on[0]].command} command on ${thisComputer}.`
-      : `Claude sessions go only to Claude, through the claude command on ${thisComputer}. ChatGPT sessions go only to ChatGPT, through the codex command. Rules you approve and files in your projects can be read by both.`],
-    [<NeverIcon />, "Safe", "A review never changes your files. Lydra never reads your Claude or ChatGPT tokens."],
+      : `Each brand's sessions go only to that brand, through its command (${on.length ? on.map((b) => WHO[b].command).join(", ") : "claude, codex, gemini"}) on ${thisComputer}. Rules you approve and files in your projects can be read by each enabled brand.`],
+    [<NeverIcon />, "Safe", "A review never changes your files. Lydra never reads your Claude, ChatGPT or Gemini tokens."],
     ...(lost ? [] : [[<CostIcon />, "Cost", `${first ? "" : `Usually about ${usualCalls(config)} calls a month${plans.length > 1 ? " for each" : ""}: `}${plans.map((by) => `${WHO[by].name} with ${modelName(by, config[by].model)}`).join(", ")}, on your own plan${plans.length > 1 ? "s" : ""}. ${first ? "You can choose another model in Setup." : "You set the limits in Reviews."}`] as [ReactNode, string, string]]),
     [<LimitIcon />, "Over your limit", "You see the highest level first. The rest goes to Saved and is ranked again in the next review."],
     ...(first ? [] : [
@@ -148,12 +149,17 @@ export function SetupDetails({ row, view, onMove, onBrand, onAgents, ...actions 
   const older = view.state === "older";
   const off = view.state === "disabled";
   // What was sent and has not been read back yet, so it shows at once and a second change builds on it.
-  const [sent, setSent] = useState<Partial<ReviewFolders> & { notices?: boolean; claude?: ReviewBrand; chatgpt?: ReviewBrand }>({});
+  const [sent, setSent] = useState<Partial<ReviewFolders> & { notices?: boolean; claude?: ReviewBrand; chatgpt?: ReviewBrand; gemini?: ReviewBrand }>({});
   const send = <K extends keyof typeof sent>(key: K, value: (typeof sent)[K], patch: ReviewPatch, run = act.run) => {
     setSent((s) => ({ ...s, [key]: value }));
     return run({ op: "set", patch }, "Saved.").finally(() => setSent((s) => (s[key] === value ? { ...s, [key]: undefined } : s)));
   };
-  const shown: ReviewConfig = { ...config, claude: sent.claude ?? config.claude, chatgpt: sent.chatgpt ?? config.chatgpt };
+  const shown: ReviewConfig = {
+    ...config,
+    claude: sent.claude ?? config.claude,
+    chatgpt: sent.chatgpt ?? config.chatgpt,
+    gemini: sent.gemini ?? config.gemini,
+  };
   const on = brandsOn(shown);
   const both = on.length > 1;
   const readers = on.length ? named(on) : "Claude";
@@ -189,8 +195,8 @@ export function SetupDetails({ row, view, onMove, onBrand, onAgents, ...actions 
               <div className="box about-facts">
                 <div><OkIcon /><b>Comes along</b><span>Your proposals, answers, folders and history.</span></div>
                 <div><PowerIcon /><b>Goes away</b><span>Its old schedule and notice.</span></div>
-                <div><ReadsIcon /><b>Sessions</b><span>{view.older?.chatgpt ? "ChatGPT sessions are reviewed too, on your ChatGPT plan. You can turn that off in Setup." : "Only your Claude sessions are reviewed, because the codex command was not found."}</span></div>
-                {view.older?.chatgpt && <div><PrivateIcon /><b>Private</b><span>{PROMISE}</span></div>}
+                <div><ReadsIcon /><b>Sessions</b><span>{view.older?.chatgpt || view.older?.gemini ? `${named(["claude", ...(view.older.chatgpt ? ["chatgpt" as const] : []), ...(view.older.gemini ? ["gemini" as const] : [])])} sessions are reviewed, each on its own plan. You can turn any off in Setup.` : "Only your Claude sessions are reviewed, because codex and gemini were not found."}</span></div>
+                {(view.older?.chatgpt || view.older?.gemini) && <div><PrivateIcon /><b>Private</b><span>{PROMISE}</span></div>}
               </div>
               {view.older && (
                 <>
@@ -231,7 +237,7 @@ export function SetupDetails({ row, view, onMove, onBrand, onAgents, ...actions 
                     <div className="row">
                       <div className="text">
                         <label htmlFor="review-notices">Tell me in a new Claude session</label>
-                        <span id="review-notices-hint" className="hint">{shown.chatgpt.on || data?.proposals.some((b) => b.by === "chatgpt") ? "When proposals from Claude sessions wait" : "When proposals wait"}, Claude says so at the start</span>
+                        <span id="review-notices-hint" className="hint">{shown.chatgpt.on || shown.gemini.on || data?.proposals.some((b) => b.by !== "claude") ? "When proposals from Claude sessions wait" : "When proposals wait"}, Claude says so at the start</span>
                       </div>
                       <input id="review-notices" aria-describedby="review-notices-hint" type="checkbox" role="switch" checked={sent.notices ?? config.notices} onChange={(e) => void send("notices", e.target.checked, { notices: e.target.checked }, notices.run)} />
                     </div>
@@ -250,11 +256,12 @@ export function SetupDetails({ row, view, onMove, onBrand, onAgents, ...actions 
     <Pane>
       <div className="details">
         {lost && <p className="warn-text">{view.problem ?? "Lydra can't read the settings."} No review runs until this is fixed. Fix the file. Lydra reads it again by itself.</p>}
-        {!lost && (row === "claude" || row === "chatgpt") && <BrandDetails by={row} pick={shown[row]} last={on.length === 1 && on[0] === row} readOnly={older} error={act.error} signedIn={view.brands?.[row].signedIn ?? null} raised={troubles(view).some((x) => x.by === row && x.signedOut)} save={(next, patch) => void send(row, next, { [row]: patch })} refresh={actions.refresh} />}
+        {!lost && (row === "claude" || row === "chatgpt" || row === "gemini") && <BrandDetails by={row} pick={shown[row]} last={on.length === 1 && on[0] === row} readOnly={older} error={act.error} signedIn={view.brands?.[row]?.signedIn ?? null} raised={troubles(view).some((x) => x.by === row && x.signedOut)} save={(next, patch) => void send(row, next, { [row]: patch })} refresh={actions.refresh} />}
         {!lost && row === "reads" && (
           <>
-            <p>{both ? "A review looks for changes in these places. Claude also looks at your agent files and Claude's memory notes, and may read other files in your home folder to check a finding. ChatGPT also looks at your Codex AGENTS.md, and reads only these places, your agent files and the project folders of its sessions."
+            <p>{both ? `A review looks for changes in these places. ${on.includes("claude") ? "Claude also looks at your agent files and Claude's memory notes, and may read other files in your home folder to check a finding. " : ""}${on.includes("chatgpt") ? "ChatGPT also looks at your Codex AGENTS.md, and reads only these places, your agent files and the project folders of its sessions. " : ""}${on.includes("gemini") ? "Gemini also looks at your GEMINI.md, your agent files and the folders under What it reads." : ""}`
               : on[0] === "chatgpt" ? "A review looks for changes in these places, your agent files and your Codex AGENTS.md. ChatGPT reads only these and the project folders of your sessions."
+              : on[0] === "gemini" ? "A review looks for changes in these places, your agent files and your GEMINI.md."
               : "A review looks for changes in these places, your agent files and Claude's memory notes. To check a finding, Claude may read other files in your home folder."} {readsCode(config)} A review changes none of them.</p>
             {FOLDERS.map(([key, title, add]) => (
               <Folders key={key} title={title} add={add} rows={sent[key] ?? config.folders[key]} save={older ? undefined : (next) => send(key, next, { folders: { [key]: next } })}
@@ -288,10 +295,15 @@ export function FirstTime({ view, onAgents, ...actions }: ReviewActions & { view
   const [chosen, setChosen] = useState<Partial<Record<Reviewer, boolean>>>({});
   const found = (by: Reviewer) => !lists || lists === "failed" || lists[by].found;
   const isOn = (by: Reviewer) => found(by) && (chosen[by] ?? true);
-  const shown: ReviewConfig = { ...config, claude: { ...config.claude, on: isOn("claude") }, chatgpt: { ...config.chatgpt, on: isOn("chatgpt") } };
+  const shown: ReviewConfig = {
+    ...config,
+    claude: { ...config.claude, on: isOn("claude") },
+    chatgpt: { ...config.chatgpt, on: isOn("chatgpt") },
+    gemini: { ...config.gemini, on: isOn("gemini") },
+  };
   const on = brandsOn(shown);
   const both = on.length > 1;
-  const each = both ? ", Claude and ChatGPT each" : "";
+  const each = both ? `, ${named(on)} each` : "";
   const calls_ = both ? "Most calls" : `Most ${WHO[on[0] ?? "claude"].name} calls`;
   const ids = useId();
   const badCalls = range(config.ranges.dailyCalls)(calls), badProposals = range(config.ranges.dailyProposals)(proposals);
@@ -305,7 +317,7 @@ export function FirstTime({ view, onAgents, ...actions }: ReviewActions & { view
     <Pane note={act.error ? <p className="hot-text" role="alert">{act.error}</p> : typed ? <p>Add or cancel the folder first.</p> : undefined}
       action={(
         <Btn kind="primary" busy={act.busy === "enable"} off={!lists || !on.length || !!badCalls || !!badProposals || typed}
-          onClick={() => void act.run({ op: "enable", patch: { claude: { on: isOn("claude") }, chatgpt: { on: isOn("chatgpt") }, limits: { dailyCalls: Number(calls), dailyProposals: Number(proposals) }, folders: { workRoots: folders } } }, "Retro enabled.")}>
+          onClick={() => void act.run({ op: "enable", patch: { claude: { on: isOn("claude") }, chatgpt: { on: isOn("chatgpt") }, gemini: { on: isOn("gemini") }, limits: { dailyCalls: Number(calls), dailyProposals: Number(proposals) }, folders: { workRoots: folders } } }, "Retro enabled.")}>
           {view.state !== "missing" ? "Enable Retro" : act.busy === "enable" ? "Downloading…" : "Download and enable"}
         </Btn>
       )}>
@@ -322,7 +334,7 @@ export function FirstTime({ view, onAgents, ...actions }: ReviewActions & { view
                 const reviews = `${WHO[by].name} reviews them, on ${WHO[by].plan}.`;
                 const why = !found(by) ? `${WHO[by].needs} Off for now.`
                   : lists && lists !== "failed" && lists[by].signedIn === false ? `The ${WHO[by].command} command is signed out. ${WHO[by].signIn}`
-                  : !isOn(by) ? "Not read while this is off." : both ? reviews : `${reviews} One of the two stays on.`;
+                  : !isOn(by) ? "Not read while this is off." : both ? reviews : `${reviews} One stays on.`;
                 return (
                   <div key={by} className="row">
                     <div className="text">

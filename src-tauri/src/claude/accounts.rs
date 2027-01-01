@@ -5,6 +5,21 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AccountKind {
+    #[default]
+    Claude,
+    Gemini,
+    Antigravity,
+}
+
+impl AccountKind {
+    pub fn is_claude(&self) -> bool {
+        *self == Self::Claude
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Account {
     pub id: String,
@@ -17,6 +32,21 @@ pub struct Account {
     /// The place in `PALETTE` of its default color. None: its place in the list. See `pin_colors`.
     #[serde(default, rename = "colorSlot", skip_serializing_if = "Option::is_none")]
     pub color_slot: Option<usize>,
+    /// Which tool owns this account folder. Missing in older files means Claude.
+    #[serde(default, skip_serializing_if = "AccountKind::is_claude")]
+    pub kind: AccountKind,
+}
+
+impl Account {
+    pub fn is_claude(&self) -> bool {
+        self.kind == AccountKind::Claude
+    }
+    pub fn is_gemini(&self) -> bool {
+        self.kind == AccountKind::Gemini
+    }
+    pub fn is_antigravity(&self) -> bool {
+        self.kind == AccountKind::Antigravity
+    }
 }
 
 /// Call it before an account changes its place in the list, so each one keeps the color it has now.
@@ -34,10 +64,10 @@ pub fn group_key(s: &str) -> String {
     s.trim().to_lowercase()
 }
 
-/// Groups with 2 or more accounts, sorted by key. The name is the first member's spelling.
+/// Groups with 2 or more Claude accounts, sorted by key. The name is the first member's spelling.
 pub fn sync_groups(accts: &[Account]) -> Vec<(String, Vec<&Account>)> {
     let mut by: std::collections::BTreeMap<String, (String, Vec<&Account>)> = Default::default();
-    for a in accts {
+    for a in accts.iter().filter(|a| a.is_claude()) {
         if let Some(g) = a.group.as_deref().filter(|g| !group_key(g).is_empty()) {
             by.entry(group_key(g))
                 .or_insert_with(|| (g.to_string(), vec![]))
@@ -131,8 +161,11 @@ pub fn save(path: &Path, accts: &[Account]) -> Result<(), AccountsError> {
     std::fs::rename(&tmp, path).map_err(io)
 }
 
-/// The account's uuid: `lastKnownAccountUuid` of its `config.json`, or None while unknown or signed out.
+/// The account's uuid: `lastKnownAccountUuid` of its `config.json` (Claude), or None while unknown or signed out.
 pub fn uuid(a: &Account) -> Option<String> {
+    if !a.is_claude() {
+        return None;
+    }
     login(&a.data_dir).map(|(uuid, _)| uuid)
 }
 
@@ -150,6 +183,80 @@ fn says_signed_out(config: &serde_json::Value) -> bool {
     config.get("windowSizeWasSignedIn") == Some(&false.into())
 }
 
+/// Active Google email of a Gemini CLI profile from `<dataDir>/.gemini/google_accounts.json`.
+/// Never reads `oauth_creds.json` or any token.
+pub fn gemini_email(a: &Account) -> Option<String> {
+    let bytes = std::fs::read(a.data_dir.join(".gemini").join("google_accounts.json")).ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    v.get("active")?
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+/// Number of saved Gemini CLI chat sessions under `<dataDir>/.gemini/tmp/*/chats/` and newest mtime (ms).
+pub fn gemini_sessions(a: &Account) -> (u32, Option<i64>) {
+    let tmp_dir = a.data_dir.join(".gemini").join("tmp");
+    let Ok(projects) = std::fs::read_dir(tmp_dir) else {
+        return (0, None);
+    };
+    let mut count = 0u32;
+    let mut newest: Option<i64> = None;
+    for proj in projects.flatten() {
+        let Ok(chats) = std::fs::read_dir(proj.path().join("chats")) else {
+            continue;
+        };
+        for file in chats.flatten() {
+            let name = file.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if !(name.starts_with("session-") && (name.ends_with(".jsonl") || name.ends_with(".json"))) {
+                continue;
+            }
+            count += 1;
+            if let Ok(md) = file.metadata() {
+                if let Ok(mt) = md.modified() {
+                    if let Ok(d) = mt.duration_since(std::time::UNIX_EPOCH) {
+                        let ms = d.as_millis() as i64;
+                        newest = Some(newest.map_or(ms, |cur| cur.max(ms)));
+                    }
+                }
+            }
+        }
+    }
+    (count, newest)
+}
+
+/// Number of saved Antigravity transcripts under `<dataDir>/.gemini/{antigravity,antigravity-cli,antigravity-ide}/brain/*/.system_generated/logs/transcript.jsonl`.
+/// Reads directory metadata only, never opens token or conversation content.
+pub fn antigravity_sessions(a: &Account) -> (u32, Option<i64>) {
+    let gdir = a.data_dir.join(".gemini");
+    let mut count = 0u32;
+    let mut newest: Option<i64> = None;
+    for sub in ["antigravity", "antigravity-cli", "antigravity-ide"] {
+        let Ok(convs) = std::fs::read_dir(gdir.join(sub).join("brain")) else {
+            continue;
+        };
+        for conv in convs.flatten() {
+            let log = conv.path().join(".system_generated").join("logs").join("transcript.jsonl");
+            let Ok(md) = std::fs::metadata(&log) else {
+                continue;
+            };
+            if !md.is_file() {
+                continue;
+            }
+            count += 1;
+            if let Ok(mt) = md.modified() {
+                if let Ok(d) = mt.duration_since(std::time::UNIX_EPOCH) {
+                    let ms = d.as_millis() as i64;
+                    newest = Some(newest.map_or(ms, |cur| cur.max(ms)));
+                }
+            }
+        }
+    }
+    (count, newest)
+}
+
 /// The account's uuid and its workspace. One email can own two workspaces, so the uuid alone is not a whole login.
 /// None when signed out.
 pub fn login(root: &Path) -> Option<(String, Option<String>)> {
@@ -158,13 +265,25 @@ pub fn login(root: &Path) -> Option<(String, Option<String>)> {
     Some((text("lastKnownAccountUuid")?, text("lastActiveOrgUuid")))
 }
 
-/// The first other account signed in to the same Claude account and workspace. A sign-in link that opens in the wrong
-/// window does this: it replaces that window's login.
+/// The first other account of the same kind signed in to the same login.
 pub fn same_login<'a>(all: impl IntoIterator<Item = &'a Account>, a: &Account) -> Option<&'a Account> {
+    if a.is_antigravity() {
+        return None;
+    }
+    if a.is_gemini() {
+        let own = gemini_email(a)?.to_lowercase();
+        return all.into_iter().find(|o| {
+            o.id != a.id
+                && o.is_gemini()
+                && gemini_email(o).is_some_and(|e| e.to_lowercase() == own)
+        });
+    }
     let own = login(&a.data_dir)?;
     all.into_iter().find(|o| {
         // An unknown workspace counts as the same one (fail closed).
-        o.id != a.id && login(&o.data_dir).is_some_and(|l| l.0 == own.0 && (l.1 == own.1 || l.1.is_none() || own.1.is_none()))
+        o.id != a.id
+            && o.is_claude()
+            && login(&o.data_dir).is_some_and(|l| l.0 == own.0 && (l.1 == own.1 || l.1.is_none() || own.1.is_none()))
     })
 }
 
@@ -199,6 +318,7 @@ pub fn parse_agent_setup(text: &str, home: &Path) -> Result<Vec<Account>, Accoun
                 data_dir: expand(&d, home),
                 group: None,
                 color_slot: None,
+                kind: AccountKind::Claude,
             }),
             _ => {
                 return Err(AccountsError::Invalid(
@@ -309,7 +429,31 @@ mod tests {
             data_dir: dir.to_path_buf(),
             group: None,
             color_slot: None,
+            kind: AccountKind::Claude,
         }
+    }
+
+    #[test]
+    fn gemini_accounts_read_email_detect_duplicates_and_skip_sync_groups() {
+        let t = tmp();
+        let make = |id: &str, email: Option<&str>| {
+            let dir = t.path().join(id);
+            let gdir = dir.join(".gemini");
+            std::fs::create_dir_all(gdir.join("tmp/proj/chats")).unwrap();
+            if let Some(e) = email {
+                std::fs::write(gdir.join("google_accounts.json"), format!(r#"{{"active":"{e}"}}"#)).unwrap();
+                std::fs::write(gdir.join("tmp/proj/chats/session-2026-01-01-a1b2c3d4.jsonl"), "{}\n").unwrap();
+            }
+            Account { id: id.into(), name: id.to_uppercase(), data_dir: dir, group: Some("Team".into()), color_slot: None, kind: AccountKind::Gemini }
+        };
+        let a = make("g1", Some("Dev@Example.com"));
+        let b = make("g2", Some("dev@example.com"));
+        let c = make("g3", None);
+        assert_eq!(gemini_email(&a).as_deref(), Some("Dev@Example.com"));
+        assert_eq!(gemini_email(&c), None);
+        assert_eq!(gemini_sessions(&a).0, 1);
+        assert_eq!(same_login([&a, &b, &c], &a).map(|x| x.id.as_str()), Some("g2"));
+        assert!(sync_groups(&[a, b, c]).is_empty());
     }
 
     // py: accounts: duplicate id refused

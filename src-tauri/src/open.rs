@@ -365,6 +365,7 @@ mod tests {
             data_dir: root.to_path_buf(),
             group: None,
             color_slot: None,
+            kind: crate::claude::accounts::AccountKind::Claude,
         }
     }
 
@@ -487,6 +488,7 @@ mod tests {
                 data_dir: r.clone(),
                 group: None,
                 color_slot: None,
+                kind: crate::claude::accounts::AccountKind::Claude,
             })
             .collect();
         let ops = Fake::new(None);
@@ -645,6 +647,7 @@ mod tests {
             data_dir: root.to_path_buf(),
             group: None,
             color_slot: None,
+            kind: crate::claude::accounts::AccountKind::Claude,
         }
     }
 

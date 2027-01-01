@@ -37,25 +37,29 @@ export interface Task {
   stale: boolean;
 }
 
+export type AccountKind = "claude" | "gemini" | "antigravity";
+
 export interface AccountStatus {
   id: string;
   name: string;
+  /** Which tool owns this account. Omitted means Claude. */
+  kind?: AccountKind;
   /** Sync group; null: not synced. */
   group: string | null;
   label: string;
   color: string;
   solid: string;
   side: "off" | "left" | "right";
-  /** False while Claude's config.json has no account uuid. */
+  /** False while Claude's config.json has no account uuid or Gemini has no active Google account. */
   resolved: boolean;
-  /** The name of another account with the same Claude login; null when the login is its own. */
+  /** The name of another account with the same login; null when the login is its own. */
   sameLogin: string | null;
   plan: string | null;
   newCount: number;
-  /** When the reading was taken, ms since the epoch. */
+  /** When the reading (or latest Gemini session) was taken, ms since the epoch. */
   at: number | null;
   state: "ok" | "no_data" | "unreadable";
-  source: "usage-band" | "history" | "none";
+  source: "usage-band" | "history" | "antigravity-cli" | "none";
   /** On Claude's own folder, the one a start without Lydra uses. */
   isDefault: boolean;
   /** A folder Lydra created: Remove may offer to move it to the Trash. */
@@ -69,6 +73,12 @@ export interface AccountStatus {
   /** Another Claude window is open, listed here or not. */
   otherRunning: boolean;
   tasks: Task[];
+  /** Isolated folder path for Gemini CLI profiles (`GEMINI_CLI_HOME`). */
+  dataDir?: string;
+  /** Active Google email for Gemini CLI profiles. */
+  email?: string;
+  /** Saved Gemini CLI chat sessions count in this profile. */
+  sessionCount?: number;
 }
 
 export interface LastSync {
@@ -381,7 +391,7 @@ export interface SetupView {
 /** `upkeep` is the project checkup. */
 export type ReviewMode = "daily" | "weekly" | "monthly" | "upkeep";
 export type ReviewLevel = "high" | "medium" | "low";
-export type Reviewer = "claude" | "chatgpt";
+export type Reviewer = "claude" | "chatgpt" | "gemini";
 export type ReviewEffort = "low" | "medium" | "high";
 /** `model` is an alias or a slug; ChatGPT's `sol` means the newest Sol. */
 export interface ReviewPick { model: string; effort: ReviewEffort }
@@ -395,6 +405,7 @@ export interface ReviewModelList {
 export interface ReviewModels {
   claude: ReviewModelList;
   chatgpt: ReviewModelList & { sol: string | null };
+  gemini: ReviewModelList;
 }
 
 export interface ReviewBox {
@@ -485,10 +496,12 @@ export interface ReviewConfig {
   notices: boolean;
   claude: ReviewBrand;
   chatgpt: ReviewBrand;
+  gemini: ReviewBrand;
 }
 export interface ReviewPatch {
   claude?: Partial<ReviewBrand>;
   chatgpt?: Partial<ReviewBrand>;
+  gemini?: Partial<ReviewBrand>;
   limits?: Partial<ReviewLimits>;
   folders?: Partial<ReviewFolders>;
   notices?: boolean;
@@ -508,6 +521,7 @@ export interface ReviewBrandData {
 export interface ReviewScript {
   claude: ReviewBrandData;
   chatgpt: ReviewBrandData;
+  gemini?: ReviewBrandData;
   running: { mode: ReviewMode; startedAt: string; by: Reviewer } | null;
   /** Null while the settings file cannot be read; `problem` says why. */
   config: ReviewConfig | null;
@@ -556,7 +570,7 @@ export interface ReviewView {
   reviews: ReviewJob[] | null;
   /** `problem`: why a brand that is on cannot review. Null when nothing was looked up. */
   brands: Record<Reviewer, { signedIn: boolean | null; problem: string | null }> | null;
-  older: { folder: string; proposals: number; saved: number; answers: number; reviewed: number; chatgpt: boolean } | null;
+  older: { folder: string; proposals: number; saved: number; answers: number; reviewed: number; chatgpt: boolean; gemini?: boolean } | null;
   data: ReviewData | null;
 }
 /** The view as the backend sends it, before the merge. */

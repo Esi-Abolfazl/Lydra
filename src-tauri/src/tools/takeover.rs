@@ -1,7 +1,7 @@
 //! An automation installed before Lydra: how to see it (plan D2) and how to take it over (D5). Its folder, state and
 //! code are never deleted.
 use super::review::{self, hub_msg, Hub};
-use super::{claude_cli, codex_cli, plugin, Ctx};
+use super::{claude_cli, codex_cli, gemini_cli, plugin, Ctx};
 use fs2::FileExt;
 use serde_json::{json, Value};
 use std::fs::File;
@@ -182,14 +182,16 @@ fn copy_data(ctx: &Ctx, folder: &Path) -> Result<Copied, String> {
             return Err("The copy of the old data does not match. Nothing changed.".into());
         }
     }
-    // ChatGPT's state is Lydra's own: the old automation only knew Claude.
-    let (mine, kept) = (data.join("state/chatgpt"), new.join("state/chatgpt"));
-    if mine.is_dir() {
-        if kept.exists() {
-            std::fs::remove_dir_all(&kept).map_err(fail)?;
+    // ChatGPT and Gemini state are Lydra's own: the old automation only knew Claude.
+    for sub in ["state/chatgpt", "state/gemini"] {
+        let (mine, kept) = (data.join(sub), new.join(sub));
+        if mine.is_dir() {
+            if kept.exists() {
+                std::fs::remove_dir_all(&kept).map_err(fail)?;
+            }
+            review::private_dir(&new.join("state"))?;
+            plugin::copy_tree(&mine, &kept).map_err(fail)?;
         }
-        review::private_dir(&new.join("state"))?;
-        plugin::copy_tree(&mine, &kept).map_err(fail)?;
     }
     std::fs::write(new.join(TAKEN), folder.to_string_lossy().as_bytes()).map_err(fail)?;
     let aside = match data.exists() {
@@ -312,9 +314,10 @@ pub async fn run<H: Hub>(ctx: &Ctx, hub: &H, claude: Option<&Path>) -> Result<()
         let _held = lock(&state)?;
         // 3. and 4.
         copied = Some(copy_data(ctx, &folder)?);
-        // ChatGPT only with its command here, as `older.chatgpt` of the view tells the window before the click.
+        // ChatGPT and Gemini only with their commands here, as `older` of the view tells the window before the click.
         let chatgpt = codex_cli::link(ctx).is_some();
-        review::set(ctx, &json!({ "claude": { "on": true }, "chatgpt": { "on": chatgpt }, "limits": old_limits(&folder) })).await?;
+        let gemini = gemini_cli::link_any(ctx).is_some();
+        review::set(ctx, &json!({ "claude": { "on": true }, "chatgpt": { "on": chatgpt }, "gemini": { "on": gemini }, "limits": old_limits(&folder) })).await?;
         let data = review::script(ctx, &["--view"], None, None).await?;
         review::turn_on(ctx, hub, claude, &own, &data, None).await
     }

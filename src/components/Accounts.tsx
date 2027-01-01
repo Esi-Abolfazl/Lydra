@@ -45,6 +45,11 @@ const STATUS_CLASS = { unresolved: "hot", shared: "hot", out: "hot", nearly: "ho
 export function problemOf(a: AccountStatus): { cls: string; text: string } | null {
   const [top] = attentionFor(a);
   if (top) return { cls: STATUS_CLASS[top.kind], text: top.text };
+  if (a.kind === "gemini") return null;
+  if (a.kind === "antigravity") {
+    if (a.state === "no_data") return { cls: "", text: "No quota data yet · sign in to agy, then Refresh" };
+    return null;
+  }
   if (a.state === "unreadable") return { cls: "hot", text: "Usage file unreadable · open this account once" };
   if (a.state === "no_data") return { cls: "", text: "No data yet · open this account once" };
   return null;
@@ -57,9 +62,12 @@ export const SIGN_IN_NOTE = LINUX
 const SIGN_IN_ROW = LINUX ? SIGN_IN_NOTE : "Quit your other Claude windows first.";
 
 export const SAME_LOGIN_NOTE = "One of the two has the wrong sign-in. Quit all Claude windows, open that account here, sign out in Claude, then sign in again.";
+export const GEMINI_SIGN_IN_NOTE = "Click Open to launch Gemini CLI in Terminal and sign in with Google. Each account uses its own isolated GEMINI_CLI_HOME folder.";
+export const GEMINI_SAME_LOGIN_NOTE = "One of the two has the wrong sign-in. Open that profile in Terminal and run /auth to switch Google accounts.";
+export const ANTIGRAVITY_SIGN_IN_NOTE = "Click Open to launch agy in Terminal and sign in with Google, then click Refresh to load your 5-hour and weekly limits.";
 
 /** On Linux the browser finds this account only for a while after its Open (`sign_in_route.rs`), whatever else runs. */
-export const signInNote = (a: AccountStatus) => !a.resolved && (LINUX ? !a.isDefault : a.otherRunning);
+export const signInNote = (a: AccountStatus) => (a.kind ?? "claude") === "claude" && !a.resolved && (LINUX ? !a.isDefault : a.otherRunning);
 
 export function Chip({ a }: { a: AccountStatus }) {
   return (
@@ -106,8 +114,9 @@ export interface RowProps {
 export function AccountRow({ a, selected, nowMs, opening, leaving, openError, onSelect, onShow, onOpen, sort, ordering }: RowProps) {
   const sub = useId();
   const s = problemOf(a);
+  const gemini = a.kind === "gemini";
   // An old reading shows its age on the row itself; a fresh one only in the details.
-  const old = a.at != null && nowMs - a.at > OLD_READING_MS;
+  const old = !gemini && a.at != null && nowMs - a.at > OLD_READING_MS;
   const week = a.limits.find((l) => l.kind === "seven_day");
   const minis = a.state === "ok" ? displayOrder(a.limits).filter((l) => l.kind in RANK) : [];
   const note = signInNote(a);
@@ -115,6 +124,11 @@ export function AccountRow({ a, selected, nowMs, opening, leaving, openError, on
     <>
       {s ? (
         <span className={s.cls}>{keep(s.text)}</span>
+      ) : gemini ? (
+        <>
+          <span>{a.email ?? a.plan ?? "Gemini CLI"}</span>
+          {a.sessionCount != null && a.sessionCount > 0 && <span>{keep(`${a.sessionCount} ${a.sessionCount === 1 ? "session" : "sessions"}`)}</span>}
+        </>
       ) : (
         <>
           {a.plan && <span>{a.plan}</span>}

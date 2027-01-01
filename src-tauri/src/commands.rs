@@ -1,5 +1,5 @@
 //! Tauri commands, the thin layer between the window and the Rust core. Writes return what they saved.
-use crate::claude::accounts::{self, Account};
+use crate::claude::accounts::{self, Account, AccountKind};
 use crate::claude::frames::{self, FrameError};
 use crate::claude::real_path;
 use crate::claude::status::AccountStatus;
@@ -202,20 +202,32 @@ pub fn notifier(app: &AppHandle) -> impl Fn(&str) + '_ {
 pub fn open_blocking(app: &AppHandle, id: &str) -> Result<(), String> {
     let state = app.state::<AppState>();
     let accounts = state.accounts()?;
+    if let Some(account) = accounts.iter().find(|a| a.id == id && a.is_gemini()) {
+        crate::system_ops::open_gemini_terminal(&account.data_dir)?;
+        crate::tray::refresh(app);
+        return Ok(());
+    }
+    if let Some(account) = accounts.iter().find(|a| a.id == id && a.is_antigravity()) {
+        let is_default = real_path(&account.data_dir) == real_path(&state.home);
+        crate::system_ops::open_antigravity_terminal(&account.data_dir, is_default)?;
+        crate::tray::refresh(app);
+        return Ok(());
+    }
+    let claude_accounts: Vec<Account> = accounts.into_iter().filter(|a| a.is_claude()).collect();
     let notify = notifier(app);
     let sync_then = |after: &mut dyn FnMut()| {
         state.run_sync_then(Duration::from_secs(10), &notify, after);
     };
     let ops = SystemOps {
-        roots: accounts.iter().map(|a| a.data_dir.clone()).collect(),
+        roots: claude_accounts.iter().map(|a| a.data_dir.clone()).collect(),
         default_root: state.default_root.clone(),
         state_file: state.paths.state_file(),
         sync_then: &sync_then,
     };
-    let out = open::open_guarded(&state.opening, &ops, &accounts, id, &state.default_root);
+    let out = open::open_guarded(&state.opening, &ops, &claude_accounts, id, &state.default_root);
     crate::tray::refresh(app);
     let out = out?;
-    if let Some(account) = accounts.iter().find(|a| a.id == id) {
+    if let Some(account) = claude_accounts.iter().find(|a| a.id == id) {
         route_sign_in(app, account);
     }
     match out {
@@ -265,7 +277,7 @@ const RESTART_LOCK_WAIT: Duration = Duration::from_secs(120);
 /// "Restart all Claude windows". Blocks up to `QUIT_WAIT_SECS`: call it off the main thread.
 fn restart_all_blocking(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let accounts = state.accounts()?;
+    let accounts: Vec<Account> = state.accounts()?.into_iter().filter(|a| a.is_claude()).collect();
     let notify = notifier(app);
     let sync_then = |after: &mut dyn FnMut()| {
         if state
@@ -321,16 +333,44 @@ pub async fn open_account(app: AppHandle, id: String) -> Result<(), String> {
 
 /// Creates an account: an `accounts.json` entry and its data folder. The error is the line the form shows.
 #[tauri::command(async)]
-pub fn add_account(app: AppHandle, state: State<AppState>, name: String, default_folder: bool) -> Result<(), String> {
+pub fn add_account(
+    app: AppHandle,
+    state: State<AppState>,
+    name: String,
+    default_folder: bool,
+    kind: Option<AccountKind>,
+) -> Result<(), String> {
     let _one_writer = state
         .accounts_lock
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let folder = default_folder.then_some(&*state.default_root);
-    crate::claude::manage::add_account(&state.accounts_path, &state.accounts_dir, &name, folder)?;
+    let kind = kind.unwrap_or(AccountKind::Claude);
+    let folder = match kind {
+        AccountKind::Claude if default_folder => Some(&*state.default_root),
+        AccountKind::Antigravity if default_folder => Some(&*state.home),
+        _ => None,
+    };
+    crate::claude::manage::add_account_kind(&state.accounts_path, &state.accounts_dir, &name, folder, kind)?;
+    if kind == AccountKind::Antigravity {
+        let h = app.clone();
+        std::thread::spawn(move || {
+            let st = h.state::<AppState>();
+            if st.refresh_antigravity(0) {
+                crate::tray::refresh(&h);
+            }
+        });
+    }
     crate::tray::refresh(&app);
     crate::setup::changed(&app);
     Ok(())
+}
+
+/// Probes `agy usage --json` immediately for all Antigravity accounts and refreshes the tray.
+#[tauri::command(async)]
+pub fn refresh_antigravity_usage(app: AppHandle, state: State<AppState>) {
+    if state.refresh_antigravity(0) {
+        crate::tray::refresh(&app);
+    }
 }
 
 /// Saves the order of the accounts. The tray lists them in the same order.
@@ -486,9 +526,15 @@ pub fn save_frame(
         .into_iter()
         .find(|a| a.id == id)
         .ok_or_else(|| format!("Unknown account {id:?}."))?;
-    let uuid = crate::claude::accounts::uuid(&account)
-        .ok_or("Sign in to this account in Claude first.")?;
-    let path = frames::frame_path(&state.config_dir, &uuid);
+    let frame_id = if account.is_gemini() {
+        format!("gemini-{}", account.id)
+    } else if account.is_antigravity() {
+        format!("antigravity-{}", account.id)
+    } else {
+        crate::claude::accounts::uuid(&account)
+            .ok_or("Sign in to this account in Claude first.")?
+    };
+    let path = frames::frame_path(&state.config_dir, &frame_id);
     frames::set(&path, &color, Some(&label), now_ms()).map_err(|e| match e {
         FrameError::BadColor => "That color is not allowed.".to_string(),
         FrameError::BadLabel => "Use up to 16 characters, without : or ,".to_string(),

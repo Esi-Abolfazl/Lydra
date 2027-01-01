@@ -13,6 +13,8 @@ const PRESETS: { slug: string; name: string }[] = [
   { slug: "claude-app", name: "Claude app" },
   { slug: "claude-cli", name: "Claude CLI" },
   { slug: "codex", name: "Codex" },
+  { slug: "antigravity", name: "Antigravity" },
+  { slug: "gemini-cli", name: "Gemini CLI" },
   { slug: "cursor", name: "Cursor" },
   { slug: "opencode", name: "OpenCode" },
 ];

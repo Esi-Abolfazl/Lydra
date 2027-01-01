@@ -19,6 +19,8 @@ pub struct AppState {
     pub paths: SyncPaths,
     /// `$CLAUDE_CONFIG_DIR` or `~/.claude`: Lydra Band's `limits/` and `frames/`.
     pub config_dir: PathBuf,
+    /// User's home folder, used for default Antigravity (`agy`) profiles.
+    pub home: PathBuf,
     /// Data root of the account that starts without `--user-data-dir`.
     pub default_root: PathBuf,
     /// Where new account folders go (`manage::accounts_dir`).
@@ -124,6 +126,8 @@ impl AppState {
             &StatusInput {
                 accounts: &accts,
                 config_dir: &self.config_dir,
+                state_dir: &self.paths.state_dir,
+                home: &self.home,
                 default_root: &self.default_root,
                 accounts_dir: &self.accounts_dir,
                 now_ms: now_ms(),
@@ -132,6 +136,20 @@ impl AppState {
             &SysinfoSource,
         );
         (rows, err)
+    }
+
+    /// Probes `agy usage --json` for Antigravity accounts whose cache is missing or older than `min_age_ms`.
+    pub fn refresh_antigravity(&self, min_age_ms: i64) -> bool {
+        let Ok(accts) = self.accounts() else {
+            return false;
+        };
+        crate::claude::antigravity::refresh_accounts(
+            &self.paths.state_dir,
+            &accts,
+            &self.home,
+            now_ms(),
+            min_age_ms,
+        )
     }
 
     /// One pass, unless one runs. `lock_wait` is 0 for a scheduled pass and 10 s for an Open.

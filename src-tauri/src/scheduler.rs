@@ -106,6 +106,8 @@ pub fn spawn(app: AppHandle) {
                 state.run_sync(Duration::ZERO, &notify);
                 next = Instant::now() + interval();
             }
+            // Refresh Antigravity CLI usage caches on a 5-minute cooldown, never blocking the UI.
+            state.refresh_antigravity(crate::claude::antigravity::AUTO_REFRESH_MS);
             crate::tray::refresh(&app);
             #[cfg(windows)]
             crate::daemon::revive(&|m| state.log(m));

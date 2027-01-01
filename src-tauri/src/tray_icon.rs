@@ -71,7 +71,7 @@ pub fn choose(sync_error: bool, accounts: &[AccountStatus]) -> IconChoice {
         .collect();
     let highest = |five: bool| {
         rows.iter()
-            .filter(|r| (r.kind == "five_hour") == five)
+            .filter(|r| (r.kind == "five_hour" || r.kind.starts_with("five_hour_")) == five)
             .map(|r| (r.pct as f32 / 100.0).clamp(0.0, 1.0))
             .fold(0.0, f32::max)
     };
@@ -238,6 +238,7 @@ mod tests {
             group: None,
             id: "a".into(),
             name: "A".into(),
+            kind: crate::claude::accounts::AccountKind::Claude,
             label: "A".into(),
             color: "#2563eb".into(),
             solid: "#1e4fbc".into(),
@@ -257,6 +258,9 @@ mod tests {
             other_running: false,
             tasks: vec![],
             same_login: None,
+            data_dir: None,
+            email: None,
+            session_count: None,
         }
     }
 

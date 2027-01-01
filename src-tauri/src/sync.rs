@@ -187,15 +187,16 @@ fn pass_locked(
             st.save(&sp)?;
         }
     }
-    // Every account, not only the grouped ones: one that left a group still has links to split.
+    // Every Claude account, not only the grouped ones: one that left a group still has links to split.
     let removed = State::load(&sp).removed;
-    let roots: Vec<PathBuf> = cfg.accounts.iter().map(|a| a.data_dir.clone()).chain(removed.iter().cloned()).collect();
+    let claude_accounts: Vec<Account> = cfg.accounts.iter().filter(|a| a.is_claude()).cloned().collect();
+    let roots: Vec<PathBuf> = claude_accounts.iter().map(|a| a.data_dir.clone()).chain(removed.iter().cloned()).collect();
     let mut ctx = Ctx::new(&cfg.paths, cfg.now, log);
     ctx.dry = cfg.dry;
     let probe = || running_roots(procs, &roots, &cfg.default_root);
     ctx.probe = Some(&probe);
     let mut counts = Counts::default();
-    split_groups(&cfg.accounts, &removed, &ctx, &mut counts);
+    split_groups(&claude_accounts, &removed, &ctx, &mut counts);
     if groups.is_empty() {
         if counts.any() {
             log(&format!("no group to sync: {}", counts.line()));
@@ -296,6 +297,7 @@ mod tests {
             data_dir: r.clone(),
             group: Some("Main".into()),
             color_slot: None,
+            kind: accounts::AccountKind::Claude,
         };
         let cfg = SyncConfig {
             accounts: vec![acct("personal", &ra), acct("company", &rb)],
@@ -434,6 +436,7 @@ mod tests {
             data_dir: newr,
             group: None,
             color_slot: None,
+            kind: accounts::AccountKind::Claude,
         });
         rec(&e.a, "1", json!({}));
         let r = pass(&e, &idle());
@@ -465,6 +468,7 @@ mod tests {
             data_dir: rc,
             group: None,
             color_slot: None,
+            kind: accounts::AccountKind::Claude,
         });
         for a in &mut e.cfg.accounts[..2] {
             a.group = Some("Work".into());
@@ -635,6 +639,7 @@ mod tests {
             data_dir: rc.clone(),
             group: None,
             color_slot: None,
+            kind: accounts::AccountKind::Claude,
         });
         let area = |i: usize, acct: &str| {
             let d = e.cfg.accounts[i].data_dir.join("scratch-workspaces");

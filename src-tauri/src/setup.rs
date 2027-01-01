@@ -158,7 +158,11 @@ async fn read(handle: &AppHandle, want: Want, view: Option<Value>) -> Now {
         if error.is_some() {
             now.unread.push(ACCOUNTS);
         }
-        let members: Vec<sync::Member> = rows.iter().map(|a| sync::Member { id: a.id.clone(), who: a.shown_name().into(), group: a.group.clone() }).collect();
+        let members: Vec<sync::Member> = rows
+            .iter()
+            .filter(|a| a.kind == crate::claude::accounts::AccountKind::Claude)
+            .map(|a| sync::Member { id: a.id.clone(), who: a.shown_name().into(), group: a.group.clone() })
+            .collect();
         now.fields.extend(sync::fields(&members, &s, crate::sync::OS_SYNC));
     }
     if want.channels {

@@ -474,7 +474,7 @@ fn with_removed(accts: &[Account], removed: &[PathBuf]) -> Vec<Account> {
     let mut all = accts.to_vec();
     for dir in removed.iter().filter(|d| accts.iter().all(|a| real_path(&a.data_dir) != real_path(d))) {
         let id = dir.to_string_lossy().into_owned();
-        all.push(Account { name: id.clone(), id, data_dir: dir.clone(), group: None, color_slot: None });
+        all.push(Account { name: id.clone(), id, data_dir: dir.clone(), group: None, color_slot: None, kind: super::accounts::AccountKind::Claude });
     }
     all
 }

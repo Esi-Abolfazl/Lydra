@@ -54,7 +54,7 @@ export function BrandDetails({ by, pick, last, readOnly, error: refused, signedI
 
   const effortsOf = (id: string) => list?.models.find((m) => m.id === (by === "chatgpt" && id === "sol" ? sol : id))?.efforts;
   const options: { id: string; name: string; off?: boolean }[] = !list ? []
-    : by === "claude" ? list.models
+    : by !== "chatgpt" ? list.models
     : [{ id: "sol", name: noSol ? "Sol (not on your plan)" : "Sol (newest)", off: noSol }, ...list.models.filter((m) => m.id !== "sol")];
   // The saved one is always there to show, offered or not.
   // A full Claude name is as good as an alias.
@@ -118,7 +118,7 @@ export function BrandDetails({ by, pick, last, readOnly, error: refused, signedI
             </select>
           </div>
         </div>
-        <p className="dim small">Apply uses this model too. The default is {by === "claude" ? "Opus" : "Sol"} with medium effort.</p>
+        <p className="dim small">Apply uses this model too. The default is {by === "claude" ? "Opus" : by === "gemini" ? "Pro" : "Sol"} with medium effort.</p>
         {unread && (
           <>
             <p className="hot-text" role="alert">Lydra could not read ChatGPT's models. Try again.</p>

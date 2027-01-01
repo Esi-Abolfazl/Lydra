@@ -207,7 +207,7 @@ export default function Review(p: Props) {
     const retry = <button type="button" className="btn" onClick={() => void refresh()}>Try again</button>;
     const [title, text, act]: [string, string, ReactNode] =
       view.state === "needsHub" ? ["Retro needs the background hub.", "The hub runs the reviews.", <button key="m" type="button" className="btn" onClick={p.onMachine}>Open {MAC ? ThisComputer : thisComputer}</button>]
-        : view.state === "needsClaude" ? [`Retro needs the claude or the codex command on ${thisComputer}.`, "Install Claude Code or Codex, then try again.", retry]
+        : view.state === "needsClaude" ? [`Retro needs the claude, codex or gemini command on ${thisComputer}.`, "Install Claude Code, Codex or Gemini CLI, then try again.", retry]
         : view.state === "missing" ? [`An older Retro runs on ${thisComputer}.`, "Download Lydra's Retro first. Then you see what would move. The old one stays as it is until you move it.",
           <button key="d" type="button" className="btn primary" aria-disabled={!!move.busy || undefined} data-busy={!!move.busy || undefined} onClick={() => { if (!move.busy) void move.run({ op: "download" }, "Retro downloaded."); }}>{move.busy ? "Downloading…" : "Download Retro"}</button>]
         : view.state === "unsupported" ? ["Retro works on macOS and Linux. Windows comes later.", "", null]
@@ -292,6 +292,7 @@ export default function Review(p: Props) {
       status: readOnly ? <Mark tone="amber" icon={<ClockIcon />}>Older version</Mark> : view.state === "disabled" ? idle("Disabled") : out ? bad(`${WHO[out.by].name} is signed out`) : data.noSettings ? bad("Settings can't be read") : stuck.length ? bad(waits(stuck[0].by)) : good("On"),
       claude: brandSub("claude"),
       chatgpt: brandSub("chatgpt"),
+      gemini: brandSub("gemini"),
       reads: data.noSettings ? bad("Can't be read") : <Mark tone="ink" icon={<FileIcon />}>{`${count(c.folders.workRoots.length, "project folder")}, ${count(c.folders.skillRoots.length, "skill folder")}`}</Mark>,
       about: "What it does, reads and costs",
     };
