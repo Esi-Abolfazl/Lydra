@@ -707,7 +707,9 @@ export const register: Register = (on, options) => {
               return (
                 <Box key={`area-${c.tone}`} width={`${share(from + w, svg.width) - share(from, svg.width)}%`}>
                   <Button key={`card-${top}-${c.tone}`} plain label={label} onPress={() => openSection($, SECTION[c.tone])}>
-                    <Box><Svg source={blank(w, tall)} width={w} height={tall} alt="" /></Box>
+                    {/* The Svg gives the area its height in pixels. The desktop puts the Button's label into an empty or
+                        whitespace alt and shows it over the card, so the alt is a braille blank: it draws nothing. */}
+                    <Box><Svg source={blank(w, tall)} width={w} height={tall} alt={'\u2800'} /></Box>
                   </Button>
                 </Box>
               )
